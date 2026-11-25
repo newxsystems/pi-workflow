@@ -6,6 +6,7 @@ import type { Workflow } from "../engine/context.ts";
 import type { EnvironmentDefinition } from "../engine/environments.ts";
 import type { ScheduleDefinition } from "../triggers/schedule.ts";
 import type { WebhookDefinition } from "../triggers/webhook.ts";
+import type { WebUi } from "./http.ts";
 
 /** Where the HTTP server listens; the token is read here or by `serve` from PI_WORKFLOWS_TOKEN. */
 export type AppHttp = {
@@ -26,6 +27,8 @@ export type AppDefinition = {
   readonly defaultModel: ModelRef;
   readonly limits: { readonly agents: number };
   readonly http: AppHttp;
+  /** The web UI from `ui/index.ts`; absent means no UI and no login link. */
+  readonly ui?: WebUi;
 };
 
 /** What `defineApp` returns: every optional list present, and nothing else. */
@@ -40,6 +43,7 @@ export type App = {
   readonly defaultModel: ModelRef;
   readonly limits: { readonly agents: number };
   readonly http: AppHttp;
+  readonly ui?: WebUi;
 };
 
 /** Normalizes an app definition; `serve` opens exactly the returned value. */
@@ -59,6 +63,7 @@ export function defineApp(definition: AppDefinition): App {
       ...(definition.http.hostname === undefined ? {} : { hostname: definition.http.hostname }),
       ...(definition.http.token === undefined ? {} : { token: definition.http.token }),
     },
+    ...(definition.ui === undefined ? {} : { ui: definition.ui }),
   };
   if (!isApp(app)) {
     throw new Error("defineApp() needs a database, workflows, models, defaultModel, limits and http");
@@ -84,7 +89,14 @@ export function isApp(value: unknown): value is App {
   if (typeof http.port !== "number") return false;
   if (http.hostname !== undefined && typeof http.hostname !== "string") return false;
   if (http.token !== undefined && typeof http.token !== "string") return false;
+  if (app.ui !== undefined && !isWebUi(app.ui)) return false;
   return true;
+}
+
+function isWebUi(value: unknown): value is WebUi {
+  if (typeof value !== "object" || value === null) return false;
+  const ui = value as Record<string, unknown>; // checked field by field below
+  return typeof ui.page === "string" && typeof ui.assets === "object" && ui.assets !== null;
 }
 
 function isModelRef(value: unknown): value is ModelRef {

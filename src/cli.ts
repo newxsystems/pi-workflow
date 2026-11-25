@@ -250,8 +250,10 @@ async function serveApp(args: string[]): Promise<void> {
           ...(app.http.hostname === undefined ? {} : { hostname: app.http.hostname }),
           token,
           webhooks: [...app.webhooks],
+          ...(app.ui === undefined ? {} : { ui: app.ui }),
         });
         process.stdout.write(`Listening on ${api.url}\n`);
+        if (api.loginUrl !== undefined) process.stdout.write(`UI login: ${api.loginUrl}\n`);
       }
       // A signal that arrived while the server was opening stops here; a later one resolves `stopped`.
       if (signalCount === 0) await stopped;

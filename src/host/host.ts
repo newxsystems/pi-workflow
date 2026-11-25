@@ -1,13 +1,18 @@
 // openHost(): one SQLite storage, one process lock, the workflow registry, the run operations and the schedules.
 import { randomUUID } from "node:crypto";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import {
   createRegistry,
   defineExtension,
   Harness,
   type ConversationId,
+  type ConversationWatch,
+  type Cursor,
+  type EntryQuery,
+  type EntryRecord,
   type ModelRef,
+  type Page,
   type Report,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
@@ -72,6 +77,15 @@ export type Host = {
   workflows: readonly Workflow[];
   /** One session document, by its conversation; the HTTP API refuses transcripts of anything else. */
   session(conversationId: ConversationId): Promise<Readonly<SessionDocState> | undefined>;
+  /** The session's live conversation view; the UI's event stream ends with `context`. */
+  watchSession(conversationId: ConversationId, context: Context): Promise<ConversationWatch | undefined>;
+  /** Entries of one session conversation, in the order the caller asks (the UI's earlier pages). */
+  sessionEntries(
+    conversationId: ConversationId,
+    query: Omit<EntryQuery, "conversationId">,
+    limit: number,
+    context: Context,
+  ): Promise<Page<EntryRecord, Cursor>>;
   /** Hands a host failure to `onReport`; the caller answers without details. */
   report(error: unknown, where: HostFailure): void;
   close(): Promise<void>;
@@ -222,6 +236,15 @@ export async function openHost(options: HostOptions): Promise<Host> {
       workflows: options.workflows,
       async session(conversationId) {
         return openHarness.snapshot(SessionDoc, conversationId, BACKGROUND_CONTEXT);
+      },
+      async watchSession(conversationId, context) {
+        const conversation = await openHarness.conversation(conversationId, context);
+        return conversation?.watch(context);
+      },
+      async sessionEntries(conversationId, query, limit, context) {
+        const conversation = await openHarness.conversation(conversationId, context);
+        if (conversation === undefined) return { items: [] };
+        return conversation.entries(query, limit, undefined, context);
       },
       report,
       async close() {

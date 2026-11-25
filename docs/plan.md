@@ -16,7 +16,7 @@ TypeScript.
 8. Enough recorded data, with tags, to see later what happened in every execution, grouped with all its sessions.
 
 Not goals for now: several machines, containers, hot reload of workflow code, pi CLI extensions inside agents, tests
-(owner decision), multi-tenant isolation, a web UI (the owner builds it later from the recorded data).
+(owner decision), multi-tenant isolation, a live web UI that writes (M5 is a read-only session viewer).
 
 ## 2. Decisions
 
@@ -28,7 +28,7 @@ Not goals for now: several machines, containers, hot reload of workflow code, pi
 | D4 | One machine, one writer process, protected by a process lock. | Owner decision. Durable supports one writer per storage. |
 | D5 | All `@earendil-works/*` packages pinned to exactly `1.6.0`. | Durable is experimental; `main` already differs from npm. |
 | D6 | No Chord host, plugins or RPC. `node:http` is enough. | Not needed until hot reload or a live UI. |
-| D7 | Node 24 runs the TypeScript directly (type stripping). No build step, no bundler. | Fewest moving parts. Only erasable TypeScript syntax. |
+| D7 | Node 24 runs the TypeScript directly (type stripping). No build step, no bundler, relaxed for `ui/` only: the app bundles it with esbuild in memory at start (M5). | Fewest moving parts. Only erasable TypeScript syntax. |
 | D8 | The Durable task version is the engine's state format. A workflow's own version is in its name: `feature@1`. | A breaking workflow change is a new name; old runs finish on the old code. |
 | D9 | One Durable conversation per execution (a top-level run). Everything below it is created inside it. | Durable indexes tasks by conversation and sessions by owner conversation, so one execution's tasks and sessions are two indexed queries. |
 | D10 | Every fact is written by the engine in the commit that makes it true. Search data is a copy that can be rebuilt. | Durable drops a task's checkpoint and memos when it ends; history that was not recorded cannot be recovered. |
@@ -215,18 +215,26 @@ eight model calls (24 KB of tool output). 100 such runs a day are 3.5 GB a year.
 conversations, so the answer will be rotation (new runs in a fresh database, start keys carried over, the old one kept as an
 archive). It is built when the size asks for it.
 
-### M5 Port `crm-research`
+### M5 Session viewer web UI — `docs/tasks/m5-ui.md`
+
+A read-only browser UI adopted from p2: executions, the run tree, sessions and live transcripts, served by the same host
+on the same port. It reads the HTTP API and never the Durable storage directly.
+
+### M6 Docker environments and MCP — `docs/tasks/m6-environments-mcp.md`, not started
+
+One container per workspace for an agent's shell and file tools, and MCP servers, local (inside the container) and remote,
+with OAuth sign-in. I18 and the changes to D2 and I17 come with it.
+
+### M7 Port `crm-research` — not started
 
 It acts on a real system (CRM rows). It starts only after the owner says so, and runs against test data first.
 
 ### Not planned
 
-A web UI: the owner builds it later, separately. The framework only records what it needs (M1b) and does not block it:
-sessions are ordinary Durable conversations, which can be read and watched.
+Writing from the web UI (send, cancel, retry, approve), websockets, Chord RPC beyond what the transcript renderer needs,
+and anything in the UI that reads the SQLite files.
 
 The coding workflow (`newx-coding`) is not part of this project (owner decision, 2026-11-25).
-
-MCP servers: not for now (owner decision, 2026-11-25). Nothing is built for them.
 
 ## 8. Risks
 

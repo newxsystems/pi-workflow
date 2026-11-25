@@ -1,0 +1,132 @@
+// A call's inline detail: what went in and what came out, with the framework's own finish and give_up answers made
+// readable. No plugin contributes a card, so every other tool shows its arguments and output.
+import type { ReactNode } from "react";
+import { CodeBlock } from "../Code.tsx";
+import type { ShownImage } from "../runtime/entry-images.ts";
+import { Markdown } from "../Markdown.tsx";
+import type { Step } from "./model.ts";
+
+/** A quiet line: what a section lacks, how a call ended. */
+export const DetailNote = ({ children }: { children: ReactNode }) => <p className="detail-note">{children}</p>;
+
+/** A labelled part of a detail ("Input", "Output"). */
+export const DetailSection = ({ label, children }: { label: string; children: ReactNode }) => (
+  <section className="detail-section">
+    <h4 className="detail-label">{label}</h4>
+    {children}
+  </section>
+);
+
+/** A call's detail: what went in, then what came out. */
+export const InputOutput = ({ input, output }: { input: ReactNode; output?: ReactNode }) => (
+  <>
+    <DetailSection label="Input">{input}</DetailSection>
+    {output ? <DetailSection label="Output">{output}</DetailSection> : null}
+  </>
+);
+
+/** A command in a terminal block: the prompt and the command. */
+export const CommandBlock = ({ command }: { command: string }) => (
+  <div className="detail-terminal">
+    <pre className="detail-command">
+      <span className="detail-prompt" aria-hidden="true">
+        ${" "}
+      </span>
+      {command}
+    </pre>
+  </div>
+);
+
+/** Output in a terminal block, whole; a failure is red, no louder than that. */
+export function OutputBlock({ output, failed }: { output: string; failed?: boolean }) {
+  const text = output.trimEnd();
+  if (!text) return <DetailNote>No output</DetailNote>;
+  return (
+    <div className="detail-terminal" data-failed={failed || undefined}>
+      <pre className="detail-output">{text}</pre>
+    </div>
+  );
+}
+
+/** Images a tool returned, each at the panel's width. */
+export const DetailImages = ({ images }: { images: readonly ShownImage[] }) => (
+  <div className="detail-images">
+    {images.map((image, index) => (
+      <img key={index} className="detail-image" src={image.src} alt="" />
+    ))}
+  </div>
+);
+
+/** Markdown in a detail: a message, an answer. */
+export const DetailProse = ({ text }: { text: string }) => (
+  <div className="detail-prose">
+    <Markdown text={text} />
+  </div>
+);
+
+/** Says when a restart cut a call short: it was not run again. */
+export const Interrupted = ({ step }: { step: Step }) =>
+  step.tool.status === "interrupted" ? <DetailNote>Interrupted by a restart, not run again.</DetailNote> : null;
+
+/** The answer a finish call carried: its prose or its JSON, never its schema plumbing. */
+function FinishDetail({ step }: { step: Step }) {
+  const value = step.tool.args.value;
+  if (typeof value === "string")
+    return (
+      <DetailSection label="Answer">
+        {value.trim() ? <Markdown text={value} /> : <DetailNote>The answer is empty.</DetailNote>}
+      </DetailSection>
+    );
+  return (
+    <DetailSection label="Answer">
+      <CodeBlock code={JSON.stringify(value ?? null, null, 2)} language="json" />
+    </DetailSection>
+  );
+}
+
+/** Why an agent gave up: its reason, what it attempted and its evidence, each on its own. */
+function GiveUpDetail({ step }: { step: Step }) {
+  const reason = typeof step.tool.args.reason === "string" ? step.tool.args.reason : "";
+  const attempted = typeof step.tool.args.attempted === "string" ? step.tool.args.attempted : "";
+  const evidence = typeof step.tool.args.evidence === "string" ? step.tool.args.evidence : "";
+  return (
+    <>
+      <DetailSection label="Reason">{reason ? <Markdown text={reason} /> : <DetailNote>No reason</DetailNote>}</DetailSection>
+      <DetailSection label="Attempted">
+        {attempted ? <Markdown text={attempted} /> : <DetailNote>Nothing recorded</DetailNote>}
+      </DetailSection>
+      <DetailSection label="Evidence">
+        {evidence ? <Markdown text={evidence} /> : <DetailNote>Nothing recorded</DetailNote>}
+      </DetailSection>
+      {step.tool.output.trim() && <OutputBlock output={step.tool.output} failed={step.status === "error"} />}
+    </>
+  );
+}
+
+/** The generic detail: the input as JSON, then the output and images. */
+function GenericDetail({ step }: { step: Step }) {
+  const { tool } = step;
+  return (
+    <>
+      <InputOutput
+        input={<CodeBlock code={JSON.stringify(tool.args, null, 2)} language="json" />}
+        output={
+          <>
+            {tool.images.length > 0 && <DetailImages images={tool.images} />}
+            {(tool.output.trim() || !tool.images.length) && (
+              <OutputBlock output={tool.output} failed={step.status === "error"} />
+            )}
+          </>
+        }
+      />
+      <Interrupted step={step} />
+    </>
+  );
+}
+
+/** A call's detail: finish and give_up read as what they answered; everything else generically. */
+export function StepDetail({ step }: { step: Step }) {
+  if (step.tool.name === "finish") return <FinishDetail step={step} />;
+  if (step.tool.name === "give_up") return <GiveUpDetail step={step} />;
+  return <GenericDetail step={step} />;
+}

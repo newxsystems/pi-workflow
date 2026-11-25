@@ -72,7 +72,7 @@ export type { App, AppDefinition, AppHttp } from "./host/app.ts";
 export { serveHttp } from "./host/http.ts";
 export { localEnvironment } from "./host/local-environment.ts";
 export { openModels } from "./host/models.ts";
-export type { HttpCloseOptions, HttpServer, ServeHttpOptions } from "./host/http.ts";
+export type { HttpCloseOptions, HttpServer, ServeHttpOptions, WebUi, WebUiAsset } from "./host/http.ts";
 export { bearerToken, defineWebhook, hmacSha256 } from "./triggers/webhook.ts";
 export type {
   BearerTokenOptions,
