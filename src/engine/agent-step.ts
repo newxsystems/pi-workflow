@@ -21,16 +21,16 @@ import {
   AnswerAbandoned,
   AnswerDoc,
   AnswerExtension,
-  FinishTool,
   GiveUpTool,
   MAX_FAILURES,
   type AnswerDocState,
 } from "./answer.ts";
 import { agentHost, type AgentDefinition, type AgentHost } from "./agents.ts";
-import { boundValue, errorText } from "./bounds.ts";
+import { errorText } from "./bounds.ts";
 import { appendEvents, opEndedEvent } from "./events.ts";
 import { isEnvironmentReference, sameJson } from "./environments.ts";
-import { schemaProblem } from "./schema.ts";
+import type { DeclaredFinish } from "./finish-tools.ts";
+import { forgetOpenStep, rememberOpenStep } from "./open-steps.ts";
 import { SessionDoc, type SessionDocState } from "./session-doc.ts";
 import { HostLimits, releaseSlot, SLOT_RECHECK_MS, Slots, SlotFree } from "./slots.ts";
 
@@ -66,10 +66,10 @@ type ToolPlan = {
   names: string[];
 };
 
-function extensionList(hasEnvironment: boolean, host: AgentHost) {
+function extensionList(hasEnvironment: boolean, host: AgentHost, finish: DeclaredFinish) {
   return hasEnvironment
-    ? [AnswerExtension, host.hostTools, host.environmentTools]
-    : [AnswerExtension, host.hostTools];
+    ? [finish.extension, AnswerExtension, host.hostTools, host.environmentTools]
+    : [finish.extension, AnswerExtension, host.hostTools];
 }
 
 function environmentTools(definition: AgentDefinition, host: AgentHost): ToolRegistration[] {
@@ -82,29 +82,28 @@ function environmentTools(definition: AgentDefinition, host: AgentHost): ToolReg
   return tools;
 }
 
-function planOf(definition: AgentDefinition, hasEnvironment: boolean, host: AgentHost): ToolPlan {
+function planOf(
+  definition: AgentDefinition,
+  hasEnvironment: boolean,
+  host: AgentHost,
+  finish: DeclaredFinish,
+): ToolPlan {
   const tools = [
     ...definition.tools,
-    FinishTool,
+    finish.tool,
     GiveUpTool,
     ...(hasEnvironment ? environmentTools(definition, host) : []),
   ];
   return {
-    extensions: extensionList(hasEnvironment, host),
+    extensions: extensionList(hasEnvironment, host, finish),
     tools,
     names: tools.map((tool) => tool.name),
   };
 }
 
-function promptWithSchema(prompt: string, schema: JsonValue): string {
-  return `${prompt}\n\nUse the finish tool with a JSON value matching this JSON Schema:\n${JSON.stringify(schema)}` +
-    `\nIf the step cannot be completed, use give_up with a reason, what was attempted, and evidence.`;
-}
-
-function followUp(problem: string, schema: JsonValue): string {
+function followUp(problem: string): string {
   return `The previous turn did not produce a usable answer: ${problem}` +
-    `\nCall finish again with a JSON value matching this JSON Schema:\n${JSON.stringify(schema)}` +
-    `\nIf the step cannot be completed, use give_up with a reason, what was attempted, and evidence.`;
+    `\nCall finish with the answer, or give_up if the step cannot be done.`;
 }
 
 function environmentCwd(environment: JsonValue): string | undefined {
@@ -139,7 +138,6 @@ type Prepared = {
   definition: AgentDefinition;
   model: ModelRef;
   environment: JsonValue;
-  plan: ToolPlan;
 };
 
 async function prepare(
@@ -181,7 +179,6 @@ async function prepare(
     definition,
     model: definition.model ?? host.defaultModel,
     environment,
-    plan: planOf(definition, environment !== null, host),
   };
 }
 
@@ -201,6 +198,7 @@ async function terminalFailed(
   detail?: JsonValue,
 ): Promise<NextTaskState<AgentState, JsonValue>> {
   await closeAnswer(tx, task.input.conversationId, task.input.key);
+  await forgetOpenStep(tx, task.id);
   await releaseSlot(tx, task.id);
   await appendEvents(tx, runtime.conversationId, [
     opEndedEvent(runtime.now(), task.input.runId, task.input.key, "failed", message),
@@ -218,6 +216,7 @@ async function terminalCompleted(
   value: JsonValue,
 ): Promise<NextTaskState<AgentState, JsonValue>> {
   await closeAnswer(tx, task.input.conversationId, task.input.key);
+  await forgetOpenStep(tx, task.id);
   await releaseSlot(tx, task.id);
   await appendEvents(tx, runtime.conversationId, [
     opEndedEvent(runtime.now(), task.input.runId, task.input.key, "completed", null),
@@ -232,16 +231,19 @@ async function failStep(
   message: string,
   detail?: JsonValue,
 ): Promise<void> {
+  // Resolve the host before the terminal commit; the task's runtime may refuse reads after it.
+  const host = await finishHost(runtime, context);
   await runtime.commit((tx) => terminalFailed(tx, task, runtime, message, detail), context);
+  host?.finishes.release(task.id);
 }
 
-async function finishStep(
-  task: RunningTask<AgentInput, AgentState, JsonValue>,
+/** The host that owns this step, read from the host limits document while the step is still live. */
+async function finishHost(
   runtime: TaskRuntime<AgentInput, AgentState, JsonValue, object>,
   context: Context,
-  value: JsonValue,
-): Promise<void> {
-  await runtime.commit((tx) => terminalCompleted(tx, task, runtime, value), context);
+): Promise<AgentHost | undefined> {
+  const limits = await runtime.snapshot(HostLimits, context);
+  return limits === undefined ? undefined : agentHost(limits.hostId);
 }
 
 /** A run that did not finish: an operational failure, or a normal run that simply did not call finish. */
@@ -351,19 +353,22 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
       await conversation.waitForIdle(context);
       const now = runtime.now();
       const deadline = now + task.input.timeoutMs;
+      // The extension is registered before the commit that selects it, so the model is never offered a name that is skipped.
+      const finish = prepared.host.finishes.adopt(task.id, task.input.schema);
+      const plan = planOf(prepared.definition, prepared.environment !== null, prepared.host, finish);
       await runtime.commit(async (tx) => {
         const current = await tx.doc(SessionDoc, task.input.conversationId);
         current.agent = prepared.definition.name;
         current.model = { ...prepared.model };
         current.thinking = prepared.definition.thinking;
-        current.tools = [...prepared.plan.names];
+        current.tools = [...plan.names];
         current.environment = copyJson(prepared.environment);
         current.hostId = limits.hostId;
         await configure(tx, task.input.conversationId, {
           model: prepared.model,
           thinkingLevel: prepared.definition.thinking,
-          extensions: prepared.plan.extensions,
-          tools: prepared.plan.tools,
+          extensions: plan.extensions,
+          tools: plan.tools,
           instructions: prepared.definition.instructions,
           maxTurns: prepared.definition.maxTurns,
           cwd: environmentCwd(prepared.environment) ?? null,
@@ -382,9 +387,11 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
         answer.gaveUp = null;
         answer.gaveUpAt = null;
         answer.abandoned = false;
+        // The open step and its tool selection are one commit; a restart can declare finish from either.
+        await rememberOpenStep(tx, task.id, task.input.schema);
         await conversation.submit(tx, {
           type: "input",
-          content: promptWithSchema(task.input.prompt, task.input.schema),
+          content: task.input.prompt,
           requestId: `agent-${task.id}-1`,
           notify: { taskId: task.id, key: "answer-1" },
         });
@@ -478,14 +485,18 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
         return;
       }
 
+      const host = await finishHost(runtime, context);
+      let ended = false;
       await runtime.commit(async (tx) => {
         const doc = await tx.doc(AnswerDoc, task.input.conversationId);
         const now = runtime.now();
         if (doc.answeredAt !== null && doc.answeredAt <= checkpoint.deadline) {
+          ended = true;
           return terminalCompleted(tx, task, runtime, copyJson(doc.answer));
         }
         if (doc.gaveUpAt !== null && doc.gaveUpAt <= checkpoint.deadline && doc.gaveUp !== null) {
           const gaveUp = doc.gaveUp;
+          ended = true;
           return terminalFailed(tx, task, runtime, gaveUp.reason, {
             reason: gaveUp.reason,
             attempted: gaveUp.attempted,
@@ -493,9 +504,11 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
           });
         }
         if (doc.abandoned) {
+          ended = true;
           return terminalFailed(tx, task, runtime, doc.lastProblem ?? "The agent gave no usable answer");
         }
         if (expired || now >= checkpoint.deadline) {
+          ended = true;
           return terminalFailed(
             tx,
             task,
@@ -504,15 +517,21 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
           );
         }
         const problem = await runProblem(tx, settled, doc);
-        if (problem.kind === "failed") return terminalFailed(tx, task, runtime, problem.message);
+        if (problem.kind === "failed") {
+          ended = true;
+          return terminalFailed(tx, task, runtime, problem.message);
+        }
         doc.failures++;
         doc.lastProblem = problem.message;
-        if (doc.failures >= MAX_FAILURES) return terminalFailed(tx, task, runtime, problem.message);
+        if (doc.failures >= MAX_FAILURES) {
+          ended = true;
+          return terminalFailed(tx, task, runtime, problem.message);
+        }
         const next = checkpoint.attempt + 1;
         const nextKey = `answer-${next}`;
         await conversation.submit(tx, {
           type: "input",
-          content: followUp(problem.message, task.input.schema),
+          content: followUp(problem.message),
           requestId: `agent-${task.id}-${next}`,
           notify: { taskId: task.id, key: nextKey },
         });
@@ -523,20 +542,24 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
           until: checkpoint.deadline,
         };
       }, context);
+      if (ended) host?.finishes.release(task.id);
     },
   },
   abort: async (task, runtime, context) => {
     // The session conversation, not this step, owns the model turn: stop it and wait until it is idle first.
     const conversation = await runtime.conversation(task.input.conversationId, context);
     if (conversation !== undefined) await conversation.abort(context);
+    const host = await finishHost(runtime, context);
     await runtime.commit(async (tx) => {
       await closeAnswer(tx, task.input.conversationId, task.input.key);
+      await forgetOpenStep(tx, task.id);
       await releaseSlot(tx, task.id);
       await appendEvents(tx, runtime.conversationId, [
         opEndedEvent(runtime.now(), task.input.runId, task.input.key, "aborted", null),
       ]);
       return { status: "terminal", outcome: { status: "aborted" } };
     }, context);
+    host?.finishes.release(task.id);
   },
 });
 

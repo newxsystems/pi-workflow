@@ -71,16 +71,18 @@ export const Interrupted = ({ step }: { step: Step }) =>
 /** The answer a finish call carried: its prose or its JSON, never its schema plumbing. */
 function FinishDetail({ step }: { step: Step }) {
   const value = step.tool.args.value;
-  if (typeof value === "string")
-    return (
-      <DetailSection label="Answer">
-        {value.trim() ? <Markdown text={value} /> : <DetailNote>The answer is empty.</DetailNote>}
-      </DetailSection>
-    );
+  const answer =
+    typeof value === "string"
+      ? value.trim()
+        ? <Markdown text={value} />
+        : <DetailNote>The answer is empty.</DetailNote>
+      : <CodeBlock code={JSON.stringify(value ?? null, null, 2)} language="json" />;
   return (
-    <DetailSection label="Answer">
-      <CodeBlock code={JSON.stringify(value ?? null, null, 2)} language="json" />
-    </DetailSection>
+    <>
+      <DetailSection label="Answer">{answer}</DetailSection>
+      {/* A refused finish keeps the value it tried and the Harness's or tool's reason it was refused. */}
+      {step.status === "error" && <OutputBlock output={step.tool.output} failed />}
+    </>
   );
 }
 

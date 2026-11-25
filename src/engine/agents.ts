@@ -10,6 +10,7 @@ import {
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import type { EnvironmentDefinition } from "./environments.ts";
+import type { FinishExtensions } from "./finish-tools.ts";
 
 /** A tool name the framework itself offers; a host tool may not take one. */
 export const RESERVED_TOOL_NAMES: readonly string[] = ["finish", "give_up", "read", "write", "edit", "bash"];
@@ -80,6 +81,8 @@ export type AgentHost = {
   readonly hostTools: Extension;
   readonly environmentTools: Extension;
   readonly environments: ReadonlyMap<string, EnvironmentDefinition>;
+  /** The per-schema finish extensions this host registered, and the open steps that use them. */
+  readonly finishes: FinishExtensions;
   /** The resolved agent of one session conversation, read through the host's open Harness. */
   readonly agentOf: (conversationId: ConversationId, context: Context) => Promise<Agent>;
 };

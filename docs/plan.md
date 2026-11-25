@@ -112,8 +112,9 @@ The reviewer traces each one through the code, including a crash between any two
   a message that says so.
 - **I7 Limits.** Never more than `limits.agents` agent turns at once. Slots are granted first come first served and freed
   when the turn completes, fails, is aborted, or faults. Only agent turns hold slots, so nested children cannot deadlock.
-- **I8 Schema.** An answer that does not match its schema, or a run that ends without an answer, gets at most 2 more
-  chances in the same conversation, counted together, then the step fails with the last problem.
+- **I8 Schema.** An answer that does not match its schema, a call the Harness refuses as `invalid_arguments`, or a run
+  that ends without an answer, gets at most 2 more chances in the same conversation, counted together, then the step
+  fails with the last problem.
 - **I9 Starts.** Starting the same workflow with the same start key twice gives one run. The HTTP answer is sent only
   after the run is stored.
 - **I10 Schedules.** The runs a tick starts and the sleep to the next tick are one commit. Ticks never overlap. Missed
@@ -140,6 +141,8 @@ src/
   engine/context.ts      WorkflowContext types, StepFailed
   engine/steps.ts        inline steps: store, retry, timeout
   engine/agent-step.ts   the agent turn task
+  engine/finish-tools.ts the finish tool declared with one step schema
+  engine/open-steps.ts   the durable map a restarted host declares finish from
   engine/slots.ts        agent slots
   engine/waits.ts        waitFor and sleep tasks
   engine/runs.ts         start, cancel, deliver events, read runs
@@ -186,8 +189,10 @@ deadline.
 Handed over as one task, in one session, with one review (owner decision, 2026-11-25).
 
 - Agent definitions: `defineAgent({ name, model, thinking, instructions, tools })`.
-- `finish` and `give_up` tools instead of parsing text. `finish` validates against the step's schema inside the tool, so
-  the model corrects itself in the same run. `give_up` requires a reason, attempted fixes and evidence, and fails the step.
+- `finish` and `give_up` tools instead of parsing text. `finish` is declared with the step's schema in an extension named
+  after a hash of that schema, so the model gets the schema where tool schemas are given and the prompt stays the
+  workflow's own text. The tool still checks the value the model sent and tells it what is wrong, so the model corrects
+  itself in the same run. `give_up` requires a reason, attempted fixes and evidence, and fails the step.
 - Host tools: a workflow's own tools (for example CRM operations) are Durable tools that run in the host.
 - **Environments.** `ctx.agent(..., { session, environment: { kind: "local", cwd } })` attaches an environment to the
   session. The reference is plain data stored with the session in the commit that creates it. `openHost({ environments })`

@@ -1,6 +1,7 @@
 // openHost(): one SQLite storage, one process lock, the workflow registry, the run operations and the schedules.
 import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import type { Models } from "@earendil-works/pi-ai";
 import {
   createRegistry,
@@ -14,10 +15,11 @@ import {
   type ModelRef,
   type Page,
   type Report,
+  type TaskId,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AgentStep } from "../engine/agent-step.ts";
-import { AnswerExtension } from "../engine/answer.ts";
+import { AnswerExtension, InvalidFinishTask } from "../engine/answer.ts";
 import {
   defineAgent,
   hostToolsExtension,
@@ -27,6 +29,8 @@ import {
 } from "../engine/agents.ts";
 import type { Workflow } from "../engine/context.ts";
 import { isEnvironmentReference, type EnvironmentDefinition } from "../engine/environments.ts";
+import { FinishExtensions } from "../engine/finish-tools.ts";
+import { OpenSteps } from "../engine/open-steps.ts";
 import { createRuns, type Runs } from "../engine/runs.ts";
 import { createIndexer, type Indexer } from "../index/indexer.ts";
 import type { Search } from "../index/search.ts";
@@ -138,13 +142,16 @@ export async function openHost(options: HostOptions): Promise<Host> {
     const registry = createRegistry();
     const tasks = [
       AgentStep,
+      InvalidFinishTask,
       WaitForEvent,
       Timer,
       ScheduleTick,
       ...options.workflows.map((workflow) => workflow.task),
     ];
     registry.install(defineExtension({ name: "pi-workflows", tasks }));
+    // The fixed give_up extension every step selects; the same name keeps give_up for a step opened before M5b.
     registry.install(AnswerExtension);
+    const finishes = new FinishExtensions(registry);
     registry.install(hostTools);
     registry.install(environmentTools);
     harness = await Harness.open(
@@ -203,6 +210,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
       hostTools,
       environmentTools,
       environments,
+      finishes,
       agentOf: async (conversationId, context) => {
         const conversation = await openHarness.conversation(conversationId, context);
         if (conversation === undefined) throw new Error(`Session conversation ${conversationId} is gone`);
@@ -220,6 +228,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
       startIn: runs.startIn,
     });
     schedulesInstalled = true;
+    await restoreFinishExtensions(harness, finishes);
     await reconcileSchedules({
       storage,
       harness,
@@ -273,6 +282,42 @@ export async function openHost(options: HostOptions): Promise<Host> {
     await lock.release();
     throw error;
   }
+}
+
+/** Registers the finish extension of every live open step, and drops entries whose step ended without its own code. */
+async function restoreFinishExtensions(harness: Harness, finishes: FinishExtensions): Promise<void> {
+  const doc = await harness.snapshot(OpenSteps, BACKGROUND_CONTEXT);
+  if (doc === undefined) return;
+  const stale: string[] = [];
+  const live: { id: number; schema: JsonValue }[] = [];
+  for (const [key, step] of Object.entries(doc.steps)) {
+    const id = Number(key);
+    const record = Number.isInteger(id) && id > 0 ? await harness.getTask(id as TaskId, BACKGROUND_CONTEXT) : undefined; // a stored key is a task ID
+    if (
+      !Number.isInteger(id) ||
+      id <= 0 ||
+      !isSchemaValue(step.schema) ||
+      record === undefined ||
+      record.kind !== AgentStep.definition.name ||
+      record.state.status === "terminal" ||
+      record.state.status === "completing"
+    ) {
+      stale.push(key);
+      continue;
+    }
+    live.push({ id, schema: step.schema });
+  }
+  if (stale.length > 0) {
+    await harness.commit(async (tx) => {
+      const open = await tx.doc(OpenSteps);
+      for (const key of stale) delete open.steps[key];
+    }, BACKGROUND_CONTEXT);
+  }
+  for (const step of live) finishes.adopt(step.id as TaskId, step.schema); // a stored key is a task ID
+}
+
+function isSchemaValue(value: JsonValue): boolean {
+  return typeof value === "boolean" || (typeof value === "object" && value !== null && !Array.isArray(value));
 }
 
 function checkOptions(options: HostOptions): void {

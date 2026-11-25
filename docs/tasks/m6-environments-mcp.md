@@ -6,7 +6,7 @@ Report: `docs/reviews/m6-coder.md` (at most 150 lines).
 
 No tests of any kind. No real model call. New dependencies, exactly 1.6.0: `@earendil-works/pi-env`,
 `@earendil-works/pi-mcp`. Docker is used only through the `docker` command line, with argument arrays, never a shell string.
-Not started before M5 is accepted and the owner says so.
+Started on the owner's word (2026-11-25), after M5b's code.
 
 ## Why
 
@@ -188,7 +188,7 @@ this milestone, and the MCP paragraph of "Not planned" replaced. The crm-researc
 
 10. The session document's `environment` and `tools` already record what a session had. `runs.sessions()`, the API, `show`
    and the UI show the workspace; no new UI screen. The local environment's behaviour does not change.
-11. `examples/10-docker.ts` (scripted model, needs a local image, default `node:24`; without Docker or the image it says so
+11. `examples/11-docker.ts` (scripted model, needs a local image, default `node:24`; without Docker or the image it says so
     and ends with exit code 0): two agents in one workspace, a second workspace that does not see the first's files, no host variable, a small MCP server copied in with `copyIn` and started in the container, a host MCP server,
     `copyOut` of a result, and cleanup. `examples/mcp-servers/*.mjs` are the small servers, without dependencies.
 12. `README.md`: setting up Docker, the options, the lock file, what is lost at a crash, and the limits below.
@@ -209,11 +209,11 @@ quotas, GPU, snapshots, MCP resources, prompts, sampling, elicitation, legacy SS
 
 ## Acceptance
 
-1. `pnpm check` is clean; examples 01 to 06 and 08 to 10 run; without Docker everything but 10 and its kind is unchanged.
+1. `pnpm check` is clean; examples 01 to 06, 08, 09 and 11 run; without Docker everything but 11 and its kind is unchanged.
 2. I1 to I17 still hold and I18 holds. The report names the code that keeps I18, and what happens when the process dies
    between any two actions of: create container, first use, execution end, cleanup, `copyOut`, MCP start, MCP call, token refresh.
 3. The report shows, with commands, for a container: user, capabilities, mounts, network, limits, environment; and that no
-   container, network or process of ours is left after example 10.
+   container, network or process of ours is left after example 11.
 4. No `any`, no TODO, no tests, one concept per file, no other dependency.
 5. The orchestrator checks with real Docker: kills at random moments, cancel during a command, two hosts with two databases,
    a hostile workspace for `copyOut`, a server that changes its tools, hangs, floods output or dies, and a loopback OAuth server: login, expiry, refresh by two
