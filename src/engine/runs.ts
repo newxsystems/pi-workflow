@@ -1,0 +1,914 @@
+// Starting, reading, listing, cancelling and delivering events to workflow runs.
+import type { JsonValue } from "@earendil-works/chord/json";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import {
+  configure,
+  defineDocFamily,
+  type ConversationId,
+  type Cursor,
+  type EntryId,
+  type EntryRecord,
+  type Harness,
+  type ModelRef,
+  type Storage,
+  type TaskId,
+  type TaskOutcome,
+  type TaskRecord,
+  type TaskState,
+  type Tx,
+  UsageDoc,
+  type UsageState,
+} from "@earendil-works/pi-durable";
+import { boundValue } from "./bounds.ts";
+import type { Workflow } from "./context.ts";
+import { appendEvents, EventEntry, type WorkflowEvent } from "./events.ts";
+import { initialRunDoc, RunDoc, type RunDocState, type Trigger } from "./run-doc.ts";
+import { schemaProblem } from "./schema.ts";
+import { SessionDoc } from "./session-doc.ts";
+import type { OpKind, RunTaskInput } from "./state.ts";
+import { mergeTags, tagsProblem } from "./tags.ts";
+import { emptyInbox, EventInbox, EventSignal, type WaitTaskInput } from "./waits.ts";
+
+export type RunStatus = "running" | "waiting" | "completed" | "failed" | "cancelled";
+
+/** A run is one Durable task. */
+export type RunId = TaskId;
+
+export type RunInfo = {
+  id: RunId;
+  workflow: string;
+  version: number;
+  startKey: string;
+  status: RunStatus;
+  input: JsonValue;
+  result?: JsonValue;
+  error?: string;
+  startedAt?: number;
+  endedAt?: number;
+};
+
+export type StartOptions = {
+  tags?: Record<string, string>;
+  trigger?: Trigger;
+};
+
+export type StartResult = { id: RunId; started: boolean };
+
+export type DeliverOptions = {
+  /** Who answered; recorded in the event log. */
+  by?: string;
+};
+
+export type DeliverStatus = "delivered" | "duplicate" | "invalid" | "too_large" | "closed" | "not_found";
+
+/** A delivery either succeeded (or was refused by the task) or failed with a reason the sender can read. */
+export type DeliverResult =
+  | { result: "delivered" | "duplicate" | "closed" | "not_found" }
+  | { result: "invalid" | "too_large"; message: string };
+
+export type ListQuery = {
+  status?: RunStatus;
+  workflow?: string;
+  limit?: number;
+  cursor?: string;
+};
+
+export type ListResult = { runs: RunInfo[]; cursor?: string };
+
+export type PageQuery = { limit?: number; cursor?: string };
+
+export type OperationStatus =
+  | "pending"
+  | "running"
+  | "waiting"
+  | "sleeping"
+  | "completed"
+  | "failed"
+  | "aborted"
+  | "orphaned"
+  | "faulted";
+
+/** One operation of a run, from the run document and the task record that carries its result. */
+export type ExecutionOperation = {
+  kind: OpKind | "step";
+  key: string;
+  taskId: number | null;
+  session: string | null;
+  agent: string | null;
+  status: OperationStatus;
+  attempt: number | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  error: string | null;
+  /** A completed inline step's stored value; operations keep their results in their tasks and sessions. */
+  value: JsonValue | null;
+};
+
+export type ExecutionRun = {
+  id: RunId;
+  executionId: number;
+  parentRunId: number | null;
+  parentKey: string | null;
+  workflow: string;
+  version: number;
+  startKey: string;
+  trigger: Trigger | null;
+  tags: Record<string, string>;
+  createdAt: number;
+  endedAt: number | null;
+  status: RunStatus;
+  error: string | null;
+  operations: ExecutionOperation[];
+  children: ExecutionRun[];
+};
+
+export type Execution = { id: RunId; runs: ExecutionRun[] };
+
+export type SessionUsage = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  reasoning: number;
+  totalTokens: number;
+  cost: number;
+};
+
+export type SessionInfo = {
+  conversationId: ConversationId;
+  executionId: number;
+  runId: number;
+  session: string;
+  agent: string | null;
+  model: ModelRef | null;
+  thinking: string | null;
+  tools: string[];
+  environment: JsonValue;
+  tags: Record<string, string>;
+  usage: SessionUsage;
+};
+
+export type SessionGroup = { runId: number; sessions: SessionInfo[] };
+export type SessionsResult = { groups: SessionGroup[] };
+export type EventPage = { events: WorkflowEvent[]; cursor?: string };
+export type TranscriptPage = { entries: EntryRecord[]; cursor?: string };
+
+export type Runs = {
+  start(workflow: Workflow, key: string, input: JsonValue, options?: StartOptions): Promise<StartResult>;
+  /**
+   * Starts a run inside the caller's transaction, so a schedule's runs can share one commit with its next sleep.
+   * Only documents are read after the first write, so a commit may start several runs.
+   */
+  startIn(tx: Tx, workflow: Workflow, key: string, input: JsonValue, options?: StartOptions): Promise<StartResult>;
+  /** The run a start key belongs to, from the start index; undefined when the key was never started. */
+  find(workflow: Workflow, startKey: string): Promise<RunId | undefined>;
+  /** Why this start would be refused, or undefined when it is ready. Writes nothing and reads no table. */
+  startProblem(workflow: Workflow, key: string, input: JsonValue, options?: StartOptions): string | undefined;
+  cancel(id: RunId): Promise<RunStatus | undefined>;
+  deliver(id: RunId, stepKey: string, value: JsonValue, options?: DeliverOptions): Promise<DeliverResult>;
+  get(id: RunId): Promise<RunInfo | undefined>;
+  list(query?: ListQuery): Promise<ListResult>;
+  execution(id: RunId): Promise<Execution | undefined>;
+  sessions(id: RunId): Promise<SessionsResult | undefined>;
+  events(id: RunId, query?: PageQuery): Promise<EventPage | undefined>;
+  transcript(conversationId: ConversationId, query?: PageQuery): Promise<TranscriptPage>;
+};
+
+/** One document per start key: the run a repeated start must find instead of starting another. */
+const StartIndex = defineDocFamily<{ runId: number }, { runId: number }>({
+  kind: "wf.start-index",
+  version: 1,
+  scope: "session",
+  family: true,
+  initial: (seed) => seed,
+  checkpointWhen: () => false,
+});
+
+export type RunsOptions = {
+  storage: Storage;
+  harness: Harness;
+  now: () => number;
+  defaultModel: ModelRef;
+  workflows: readonly Workflow[];
+};
+
+/** Builds the run operations of one open host. */
+export function createRuns(options: RunsOptions): Runs {
+  const { storage, harness, now, defaultModel } = options;
+  const registered = new Set(options.workflows);
+
+  const startIndexKey = (workflow: Workflow, startKey: string): string =>
+    `${workflow.name}@${workflow.version}:${startKey}`;
+
+  type PreparedStart = { input: JsonValue; tags: Record<string, string>; trigger: Trigger };
+  type StartCheck = { ok: true; value: PreparedStart } | { ok: false; message: string };
+
+  /** Every refusal a start can have before anything is stored, so callers can refuse one start and keep the others. */
+  const prepareStart = (
+    workflow: Workflow,
+    key: string,
+    input: JsonValue,
+    startOptions: StartOptions | undefined,
+  ): StartCheck => {
+    if (typeof key !== "string" || key === "") {
+      return { ok: false, message: "A start key must be a non-empty string" };
+    }
+    if (
+      typeof workflow !== "object" ||
+      workflow === null ||
+      typeof workflow.name !== "string" ||
+      typeof workflow.version !== "number"
+    ) {
+      return { ok: false, message: "A start needs a workflow definition" };
+    }
+    if (!registered.has(workflow)) {
+      return {
+        ok: false,
+        message: `Workflow "${workflow.name}@${workflow.version}" is not registered in this host`,
+      };
+    }
+    const tags = mergeTags(workflow.tags, startOptions?.tags ?? {});
+    const tagIssue = tagsProblem(tags);
+    if (tagIssue !== undefined) return { ok: false, message: tagIssue };
+    let trigger: Trigger;
+    try {
+      trigger = startTrigger(startOptions?.trigger);
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) };
+    }
+    const bounded = boundValue(input, "Workflow input");
+    if ("message" in bounded) return { ok: false, message: bounded.message };
+    const problem = workflow.checkInput(bounded.value);
+    if (problem !== undefined) {
+      return {
+        ok: false,
+        message: `Input of workflow "${workflow.name}" does not match its schema: ${problem}`,
+      };
+    }
+    return { ok: true, value: { input: bounded.value, tags, trigger } };
+  };
+
+  const startIn = async (
+    tx: Tx,
+    workflow: Workflow,
+    key: string,
+    input: JsonValue,
+    startOptions: StartOptions | undefined,
+  ): Promise<StartResult> => {
+    // The index is a document, so reading it after another start's writes is allowed; a repeated start returns
+    // the stored run even when the repeated input would not validate.
+    const index = await tx.doc(StartIndex, startIndexKey(workflow, key), { runId: 0 });
+    // A start index document stores the numeric task ID; 0 means no run was started under this key.
+    if (index.runId !== 0) return { id: index.runId as TaskId, started: false };
+    const check = prepareStart(workflow, key, input, startOptions);
+    if (!check.ok) throw new Error(check.message);
+    const { input: bounded, tags, trigger } = check.value;
+    // One ownerless conversation per execution: the run, its children and its sessions live in it (D9).
+    const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
+    await configure(tx, conversation.id, { model: defaultModel });
+    const createdAt = now();
+    const id = await tx.createTask(
+      workflow.task,
+      {
+        workflow: workflow.name,
+        version: workflow.version,
+        startKey: key,
+        input: bounded,
+      },
+      { ownership: { kind: "conversation" }, conversationId: conversation.id, background: true },
+    );
+    await tx.doc(
+      RunDoc,
+      conversation.id,
+      String(id),
+      initialRunDoc({
+        id,
+        executionId: id,
+        parentRunId: null,
+        parentKey: null,
+        workflow: workflow.name,
+        version: workflow.version,
+        startKey: key,
+        trigger,
+        creationTags: tags,
+        tags,
+        tagCalls: 0,
+        createdAt,
+      }),
+    );
+    // The start index and the run are one commit: a commit that rolls back starts nothing, and a repeated
+    // commit finds the index and starts nothing twice.
+    index.runId = id;
+    const events: WorkflowEvent[] = [{ at: createdAt, runId: id, type: "run.started" }];
+    for (const [tagKey, tagValue] of Object.entries(tags)) {
+      events.push({ at: createdAt, runId: id, type: "tag.set", key: tagKey, value: tagValue });
+    }
+    await appendEvents(tx, conversation.id, events);
+    return { id, started: true };
+  };
+
+  return {
+    async start(workflow, key, input, startOptions) {
+      return harness.commit((tx) => startIn(tx, workflow, key, input, startOptions), BACKGROUND_CONTEXT);
+    },
+
+    startIn,
+
+    async find(workflow, startKey) {
+      const index = await harness.snapshot(StartIndex, startIndexKey(workflow, startKey), BACKGROUND_CONTEXT);
+      if (index === undefined || index.runId === 0) return undefined;
+      // A start index document stores the numeric task ID.
+      return index.runId as TaskId;
+    },
+
+    startProblem(workflow, key, input, startOptions) {
+      const check = prepareStart(workflow, key, input, startOptions);
+      return check.ok ? undefined : check.message;
+    },
+
+    async cancel(id) {
+      const record = await harness.getTask(id, BACKGROUND_CONTEXT);
+      if (record === undefined || !isRunRecord(record)) return undefined;
+      await harness.abortTask(id, BACKGROUND_CONTEXT);
+      await harness.waitForTask(id, BACKGROUND_CONTEXT);
+      const after = await harness.getTask(id, BACKGROUND_CONTEXT);
+      return after === undefined ? undefined : statusOf(after);
+    },
+
+    async deliver(id, stepKey, value, deliverOptions) {
+      if (typeof stepKey !== "string") return { result: "not_found" };
+      const by = deliverOptions?.by ?? null;
+      if (by !== null && typeof by !== "string") throw new Error("A delivery's by must be a string");
+      const bounded = boundValue(value, "Event value");
+      if ("message" in bounded) {
+        return {
+          result: bounded.problem.kind === "too_large" ? "too_large" : "invalid",
+          message: bounded.message,
+        };
+      }
+      return harness.commit(async (tx) => {
+        const run = await tx.task(id);
+        if (run === undefined || !isRunRecord(run)) return { result: "not_found" };
+        if (run.state.status === "terminal" || run.state.status === "completing") return { result: "closed" };
+        const runDoc = await tx.doc(RunDoc, run.conversationId, String(id), runDocSeed(run));
+        const op = runDoc.ops[stepKey];
+        if (op !== undefined && op.kind !== "wait") return { result: "not_found" };
+        // The delivered flag answers a repeated delivery even after the wait task has ended.
+        const inbox = await tx.doc(EventInbox, `${id}:${stepKey}`, emptyInbox());
+        if (inbox.delivered) return { result: "duplicate" };
+        if (op !== undefined) {
+          const wait = await tx.task(op.taskId);
+          if (wait === undefined) return { result: "closed" };
+          if (wait.state.status === "terminal") return { result: "closed" };
+          const input = wait.input as WaitTaskInput; // this task was created by createWaitTask
+          const schema = input.schema;
+          const isSchema = typeof schema === "boolean" || (typeof schema === "object" && schema !== null);
+          if (!isSchema) return { result: "invalid", message: "The wait schema is not a JSON Schema" };
+          const problem = schemaProblem(schema, bounded.value);
+          if (problem !== undefined) return { result: "invalid", message: problem };
+          const delivered = await tx.signal(op.taskId, EventSignal, "event", { value: bounded.value });
+          if (delivered === "delivered" || delivered === "duplicate") {
+            inbox.delivered = true;
+            inbox.empty = true;
+            inbox.value = null;
+            inbox.by = by;
+            if (delivered === "delivered") {
+              await appendEvents(tx, run.conversationId, [
+                { at: now(), runId: id, type: "event.delivered", key: stepKey, by },
+              ]);
+            }
+            return { result: delivered };
+          }
+          if (delivered === "invalid") return { result: "invalid", message: "The wait task refused the value" };
+          return { result: delivered };
+        }
+        if (!inbox.empty) return { result: "duplicate" };
+        inbox.empty = false;
+        inbox.value = bounded.value;
+        inbox.delivered = true;
+        inbox.by = by;
+        await appendEvents(tx, run.conversationId, [
+          { at: now(), runId: id, type: "event.delivered", key: stepKey, by },
+        ]);
+        return { result: "delivered" };
+      }, BACKGROUND_CONTEXT);
+    },
+
+    async get(id) {
+      const record = await harness.getTask(id, BACKGROUND_CONTEXT);
+      if (record === undefined || !isRunRecord(record)) return undefined;
+      return runInfo(record);
+    },
+
+    async list(query = {}) {
+      const limit = query.limit ?? 50;
+      if (!Number.isInteger(limit) || limit < 1) throw new Error(`Invalid list limit: ${String(query.limit)}`);
+      const after = query.cursor === undefined ? undefined : Number(query.cursor);
+      if (after !== undefined && !Number.isFinite(after)) throw new Error(`Invalid list cursor: ${query.cursor}`);
+      const kinds = listKinds(options.workflows, query.workflow);
+      if (kinds.length === 0) return { runs: [] };
+      const perKind: RunInfo[][] = [];
+      for (const kind of kinds) {
+        perKind.push(await scanKind(storage, kind, limit + 1, after, query.status));
+      }
+      const all = perKind.flat().sort((left, right) => right.id - left.id);
+      const runs = all.slice(0, limit);
+      const last = runs.at(-1);
+      return { runs, ...(all.length > limit && last !== undefined ? { cursor: String(last.id) } : {}) };
+    },
+
+    async execution(id) {
+      const top = await harness.getTask(id, BACKGROUND_CONTEXT);
+      if (top === undefined || !isRunRecord(top)) return undefined;
+      const conversationId = top.conversationId;
+      const tasks = await tasksOfConversation(storage, conversationId);
+      const runTasks = [...tasks.values()].filter(isRunTask);
+      const nodes = new Map<number, ExecutionRun>();
+      for (const record of runTasks) {
+        const doc = await harness.snapshot(RunDoc, conversationId, String(record.id), BACKGROUND_CONTEXT)
+          ?? runDocSeed(record);
+        nodes.set(record.id, executionRun(record, doc, tasks));
+      }
+      const roots: ExecutionRun[] = [];
+      for (const node of nodes.values()) {
+        const parent = node.parentRunId === null ? undefined : nodes.get(node.parentRunId);
+        if (parent === undefined) roots.push(node);
+        else parent.children.push(node);
+      }
+      roots.sort((left, right) => left.id - right.id);
+      for (const node of nodes.values()) node.children.sort((left, right) => left.id - right.id);
+      return { id, runs: roots };
+    },
+
+    async sessions(id) {
+      const top = await harness.getTask(id, BACKGROUND_CONTEXT);
+      if (top === undefined || !isRunRecord(top)) return undefined;
+      const ownerConversationId = top.conversationId;
+      const sessions: SessionInfo[] = [];
+      let cursor: Cursor | undefined;
+      do {
+        const page = await storage.scanConversations(
+          { ownerConversationId, order: "ascending" },
+          1_000,
+          cursor,
+          BACKGROUND_CONTEXT,
+        );
+        for (const record of page.items) {
+          const doc = await harness.snapshot(SessionDoc, record.id, BACKGROUND_CONTEXT);
+          if (doc === undefined) continue;
+          const usage = await harness.snapshot(UsageDoc, record.id, BACKGROUND_CONTEXT);
+          sessions.push({
+            conversationId: record.id,
+            executionId: doc.executionId,
+            runId: doc.runId,
+            session: doc.session,
+            agent: doc.agent,
+            model: doc.model === null ? null : { ...doc.model },
+            thinking: doc.thinking,
+            tools: [...doc.tools],
+            environment: structuredClone(doc.environment),
+            tags: { ...doc.tags },
+            usage: sumUsage(usage),
+          });
+        }
+        cursor = page.next;
+      } while (cursor !== undefined);
+      const grouped = new Map<number, SessionInfo[]>();
+      for (const session of sessions) {
+        const group = grouped.get(session.runId);
+        if (group === undefined) grouped.set(session.runId, [session]);
+        else group.push(session);
+      }
+      const groups = [...grouped.entries()]
+        .sort((left, right) => left[0] - right[0])
+        .map(([runId, runSessions]) => ({ runId, sessions: runSessions }));
+      return { groups };
+    },
+
+    async events(id, query = {}) {
+      const top = await harness.getTask(id, BACKGROUND_CONTEXT);
+      if (top === undefined || !isRunRecord(top)) return undefined;
+      const limit = pageLimit(query.limit, 100, "events");
+      const after = pageCursor(query.cursor);
+      const conversationId = top.conversationId;
+      const found: { event: WorkflowEvent; id: EntryId }[] = [];
+      let cursor: Cursor | undefined;
+      let exhausted = false;
+      while (found.length <= limit && !exhausted) {
+        const page = await storage.scanEntries(
+          {
+            conversationId,
+            order: "ascending",
+            ...(after === undefined ? {} : { minEntryId: entryAfter(after) }),
+          },
+          1_000,
+          cursor,
+          BACKGROUND_CONTEXT,
+        );
+        for (const record of page.items) {
+          if (!EventEntry.is(record)) continue;
+          found.push({ event: record.data, id: record.id });
+          if (found.length > limit) break;
+        }
+        cursor = page.next;
+        exhausted = cursor === undefined;
+      }
+      const events = found.slice(0, limit);
+      const last = events.at(-1);
+      return {
+        events: events.map((foundEvent) => foundEvent.event),
+        ...(found.length > limit && last !== undefined ? { cursor: String(last.id) } : {}),
+      };
+    },
+
+    async transcript(conversationId, query = {}) {
+      const limit = pageLimit(query.limit, 100, "transcript");
+      const after = pageCursor(query.cursor);
+      const page = await storage.scanEntries(
+        {
+          conversationId,
+          order: "ascending",
+          ...(after === undefined ? {} : { minEntryId: entryAfter(after) }),
+        },
+        limit,
+        undefined,
+        BACKGROUND_CONTEXT,
+      );
+      const last = page.items.at(-1);
+      return {
+        entries: [...page.items],
+        ...(page.next !== undefined && last !== undefined ? { cursor: String(last.id) } : {}),
+      };
+    },
+  };
+}
+
+type AnyTaskRecord = TaskRecord<JsonValue, JsonValue, unknown>;
+
+/** A run task, top-level or child: its kind and input identify it; its owner says which. */
+function isRunTask(record: AnyTaskRecord): boolean {
+  return record.kind.startsWith("wf.run.") && parseInput(record.input) !== undefined;
+}
+
+function isRunRecord(record: AnyTaskRecord): boolean {
+  return record.owner === undefined && record.background === true && isRunTask(record);
+}
+
+function parseInput(value: JsonValue): RunTaskInput | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const workflow = value.workflow;
+  const version = value.version;
+  const startKey = value.startKey;
+  const input = value.input;
+  const executionId = value.executionId;
+  const runId = value.runId;
+  const key = value.key;
+  if (typeof workflow !== "string") return undefined;
+  if (typeof version !== "number") return undefined;
+  if (typeof startKey !== "string") return undefined;
+  if (input === undefined) return undefined;
+  if (executionId !== undefined && typeof executionId !== "number") return undefined;
+  if (runId !== undefined && typeof runId !== "number") return undefined;
+  if (key !== undefined && typeof key !== "string") return undefined;
+  return {
+    workflow,
+    version,
+    startKey,
+    input,
+    ...(typeof executionId === "number" ? { executionId } : {}),
+    ...(typeof runId === "number" ? { runId } : {}),
+    ...(typeof key === "string" ? { key } : {}),
+  };
+}
+
+/** The run document a task record must already have; used as the seed if a reader finds it missing. */
+function runDocSeed(record: AnyTaskRecord): RunDocState {
+  const input = parseInput(record.input);
+  if (input === undefined) throw new Error(`Run task ${String(record.id)} has an invalid input`);
+  return initialRunDoc({
+    id: record.id,
+    executionId: input.executionId ?? record.id,
+    parentRunId: input.runId ?? null,
+    parentKey: input.key ?? null,
+    workflow: input.workflow,
+    version: input.version,
+    startKey: input.startKey,
+    trigger: null,
+    creationTags: {},
+    tags: {},
+    tagCalls: 0,
+    createdAt: record.startedAt ?? 0,
+  });
+}
+
+function startTrigger(trigger: Trigger | undefined): Trigger {
+  if (trigger === undefined) return { kind: "manual" };
+  if (
+    trigger.kind !== "manual" &&
+    trigger.kind !== "webhook" &&
+    trigger.kind !== "schedule" &&
+    trigger.kind !== "retry"
+  ) {
+    throw new Error(`Invalid trigger kind: ${String(trigger.kind)}`);
+  }
+  if (trigger.name !== undefined && typeof trigger.name !== "string") {
+    throw new Error("A trigger name must be a string");
+  }
+  if (trigger.ref !== undefined && typeof trigger.ref !== "string") {
+    throw new Error("A trigger ref must be a string");
+  }
+  return trigger;
+}
+
+function statusOf(record: AnyTaskRecord): RunStatus {
+  return statusFromState(record.state);
+}
+
+function statusFromState(state: TaskState<JsonValue, unknown>): RunStatus {
+  if (state.status === "terminal") {
+    if (state.outcome.status === "completed") return "completed";
+    if (state.outcome.status === "aborted") return "cancelled";
+    return "failed";
+  }
+  if (state.status === "waiting" || state.status === "sleeping") return "waiting";
+  return "running";
+}
+
+function runInfo(record: AnyTaskRecord): RunInfo {
+  const input = parseInput(record.input);
+  if (input === undefined) throw new Error(`Run task ${record.id} has an invalid input`);
+  const status = statusOf(record);
+  const state = record.state;
+  const outcome =
+    state.status === "terminal" ? (state.outcome as TaskOutcome<JsonValue>) : undefined; // run results are JSON
+  return {
+    id: record.id,
+    workflow: input.workflow,
+    version: input.version,
+    startKey: input.startKey,
+    status,
+    input: structuredClone(input.input),
+    ...(status === "completed" && outcome?.status === "completed"
+      ? { result: structuredClone(outcome.result) }
+      : {}),
+    ...(status === "failed" && outcome !== undefined && outcome.status !== "completed" && outcome.status !== "aborted"
+      ? { error: outcome.status === "orphaned" ? outcome.reason : outcome.error.message }
+      : {}),
+    ...(status === "cancelled" && outcome?.status === "aborted" && outcome.reason !== undefined
+      ? { error: outcome.reason }
+      : {}),
+    ...(record.startedAt === undefined ? {} : { startedAt: record.startedAt }),
+    ...(record.endedAt === undefined ? {} : { endedAt: record.endedAt }),
+  };
+}
+
+function listKinds(workflows: readonly Workflow[], name: string | undefined): string[] {
+  const kinds = new Set<string>();
+  for (const workflow of workflows) {
+    if (name !== undefined && workflow.name !== name) continue;
+    kinds.add(workflow.task.definition.name);
+  }
+  return [...kinds];
+}
+
+async function scanKind(
+  storage: Storage,
+  kind: string,
+  need: number,
+  after: number | undefined,
+  status: RunStatus | undefined,
+): Promise<RunInfo[]> {
+  const found: RunInfo[] = [];
+  let cursor: Cursor | undefined;
+  while (found.length < need) {
+    const page = await storage.scanTasks({ kind, order: "descending" }, 1_000, cursor, BACKGROUND_CONTEXT);
+    for (const record of page.items) {
+      if (after !== undefined && record.id >= after) continue;
+      if (!isRunRecord(record)) continue;
+      const info = runInfo(record);
+      if (status !== undefined && info.status !== status) continue;
+      found.push(info);
+      if (found.length >= need) break;
+    }
+    cursor = page.next;
+    if (cursor === undefined) break;
+  }
+  return found;
+}
+
+async function tasksOfConversation(
+  storage: Storage,
+  conversationId: ConversationId,
+): Promise<Map<number, AnyTaskRecord>> {
+  const tasks = new Map<number, AnyTaskRecord>();
+  let cursor: Cursor | undefined;
+  do {
+    const page = await storage.scanTasks({ conversationId, order: "ascending" }, 1_000, cursor, BACKGROUND_CONTEXT);
+    for (const record of page.items) tasks.set(record.id, record);
+    cursor = page.next;
+  } while (cursor !== undefined);
+  return tasks;
+}
+
+function executionRun(
+  record: AnyTaskRecord,
+  doc: Readonly<RunDocState>,
+  tasks: Map<number, AnyTaskRecord>,
+): ExecutionRun {
+  return {
+    id: record.id,
+    executionId: doc.executionId,
+    parentRunId: doc.parentRunId,
+    parentKey: doc.parentKey,
+    workflow: doc.workflow,
+    version: doc.version,
+    startKey: doc.startKey,
+    trigger: doc.trigger,
+    tags: { ...doc.tags },
+    createdAt: doc.createdAt,
+    endedAt: record.endedAt ?? doc.endedAt,
+    status: statusOf(record),
+    error: runError(record) ?? doc.error,
+    operations: operationsOf(doc, tasks),
+    children: [],
+  };
+}
+
+function runError(record: AnyTaskRecord): string | null {
+  const state = record.state;
+  if (state.status !== "terminal") return null;
+  const outcome = state.outcome;
+  if (outcome.status === "completed") return null;
+  if (outcome.status === "aborted") return outcome.reason ?? null;
+  if (outcome.status === "orphaned") return outcome.reason;
+  return outcome.error.message;
+}
+
+function operationsOf(
+  doc: Readonly<RunDocState>,
+  tasks: Map<number, AnyTaskRecord>,
+): ExecutionOperation[] {
+  const operations: ExecutionOperation[] = [];
+  const seen = new Set<string>();
+  const push = (key: string): void => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    const op = doc.ops[key];
+    if (op !== undefined) {
+      const record = tasks.get(op.taskId);
+      operations.push({
+        kind: op.kind,
+        key,
+        taskId: op.taskId,
+        session: op.session ?? null,
+        agent: op.agent ?? null,
+        status: record === undefined ? "faulted" : operationStatus(record),
+        attempt: null,
+        startedAt: record?.startedAt ?? null,
+        endedAt: record?.endedAt ?? null,
+        error: record === undefined ? `Operation "${key}" lost its Durable task` : operationError(record),
+        value: null,
+      });
+      return;
+    }
+    const state = doc.steps[key];
+    if (state === undefined) return;
+    operations.push(stepOperation(key, state));
+  };
+  for (const key of doc.order) push(key);
+  for (const [key] of Object.entries(doc.ops).sort((left, right) => left[1].taskId - right[1].taskId)) push(key);
+  for (const key of Object.keys(doc.steps).sort()) push(key);
+  return operations;
+}
+
+function operationStatus(record: AnyTaskRecord): OperationStatus {
+  const state = record.state;
+  if (state.status === "terminal") return state.outcome.status;
+  if (state.status === "completing") return "running";
+  return state.status;
+}
+
+function operationError(record: AnyTaskRecord): string | null {
+  const state = record.state;
+  if (state.status !== "terminal") return null;
+  const outcome = state.outcome;
+  if (outcome.status === "completed") return null;
+  if (outcome.status === "aborted") return outcome.reason ?? null;
+  if (outcome.status === "orphaned") return outcome.reason;
+  return outcome.error.message;
+}
+
+function stepOperation(key: string, state: RunDocState["steps"][string]): ExecutionOperation {
+  if (state.status === "done") {
+    return {
+      kind: "step",
+      key,
+      taskId: null,
+      session: null,
+      agent: null,
+      status: "completed",
+      attempt: state.attempt,
+      startedAt: null,
+      endedAt: state.finishedAt,
+      error: null,
+      value: state.value,
+    };
+  }
+  if (state.status === "failed") {
+    return {
+      kind: "step",
+      key,
+      taskId: null,
+      session: null,
+      agent: null,
+      status: "failed",
+      attempt: state.attempt,
+      startedAt: null,
+      endedAt: state.finishedAt,
+      error: state.message,
+      value: null,
+    };
+  }
+  if (state.status === "retrying") {
+    return {
+      kind: "step",
+      key,
+      taskId: null,
+      session: null,
+      agent: null,
+      status: "waiting",
+      attempt: state.nextAttempt,
+      startedAt: null,
+      endedAt: null,
+      error: state.lastError,
+      value: null,
+    };
+  }
+  return {
+    kind: "step",
+    key,
+    taskId: null,
+    session: null,
+    agent: null,
+    status: "running",
+    attempt: state.attempt,
+    startedAt: null,
+    endedAt: null,
+    error: null,
+    value: null,
+  };
+}
+
+type UsageCounters = {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  reasoning?: number;
+  totalTokens?: number;
+  cost?: { total?: number };
+};
+
+function sumUsage(state: Readonly<UsageState> | undefined): SessionUsage {
+  const total: SessionUsage = {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    reasoning: 0,
+    totalTokens: 0,
+    cost: 0,
+  };
+  if (state === undefined) return total;
+  for (const usage of Object.values(state.models)) addUsage(total, usage);
+  for (const usage of Object.values(state.tools)) addUsage(total, usage);
+  return total;
+}
+
+function addUsage(total: SessionUsage, usage: UsageCounters): void {
+  total.input += usage.input ?? 0;
+  total.output += usage.output ?? 0;
+  total.cacheRead += usage.cacheRead ?? 0;
+  total.cacheWrite += usage.cacheWrite ?? 0;
+  total.reasoning += usage.reasoning ?? 0;
+  total.totalTokens += usage.totalTokens ?? 0;
+  total.cost += usage.cost?.total ?? 0;
+}
+
+function pageLimit(value: number | undefined, fallback: number, what: string): number {
+  if (value === undefined) return fallback;
+  if (!Number.isInteger(value) || value < 1) throw new Error(`Invalid ${what} limit: ${String(value)}`);
+  return value;
+}
+
+function pageCursor(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const after = Number(value);
+  if (!Number.isInteger(after) || after < 0) throw new Error(`Invalid page cursor: ${value}`);
+  return after;
+}
+
+/** The first entry after a cursor, since scans take an inclusive oldest entry ID. */
+function entryAfter(after: number): EntryId {
+  return (after + 1) as EntryId; // entry IDs are positive integers
+}

@@ -1,0 +1,247 @@
+# pi-workflows: plan
+
+A light framework for durable AI workflows: one Node process, one SQLite file, workflows written as plain `async`
+TypeScript.
+
+## 1. Goals
+
+1. Many workflow types in one place. A workflow is one file plus one registry line.
+2. Plain control flow: `if`, `for`, `Promise.all`, `try/catch`. No phase machines in workflow code.
+3. Everything durable: kill the process at any point, start it again, and every run continues. Finished agent calls are
+   never paid for twice.
+4. Triggers: webhook, schedule (for example every 2 minutes), manual start.
+5. Child workflows, in parallel or in sequence, with joins.
+6. Waiting for a person or an outside system, with a deadline, for days, without running code meanwhile.
+7. Limits on how many agents run at once.
+8. Enough recorded data, with tags, to see later what happened in every execution, grouped with all its sessions.
+
+Not goals for now: several machines, containers, hot reload of workflow code, pi CLI extensions inside agents, tests
+(owner decision), multi-tenant isolation, a web UI (the owner builds it later from the recorded data).
+
+## 2. Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | `@earendil-works/pi-durable` is the engine. A thin layer on top gives plain-code workflows. | Raw `defineTask` phase machines get hard to follow with loops and parallel branches. |
+| D2 | Agents run in the host process on Durable. A session may have an **environment** attached, which its shell and file tools use. No containers yet; a container is later one more kind of environment. | Owner decision. Agents resume mid-session after a crash. |
+| D3 | One shared SQLite database. `openHost()` takes the path, so splitting per project later is configuration. | Owner decision. The agent limit is then global without extra work. |
+| D4 | One machine, one writer process, protected by a process lock. | Owner decision. Durable supports one writer per storage. |
+| D5 | All `@earendil-works/*` packages pinned to exactly `1.6.0`. | Durable is experimental; `main` already differs from npm. |
+| D6 | No Chord host, plugins or RPC. `node:http` is enough. | Not needed until hot reload or a live UI. |
+| D7 | Node 24 runs the TypeScript directly (type stripping). No build step, no bundler. | Fewest moving parts. Only erasable TypeScript syntax. |
+| D8 | The Durable task version is the engine's state format. A workflow's own version is in its name: `feature@1`. | A breaking workflow change is a new name; old runs finish on the old code. |
+| D9 | One Durable conversation per execution (a top-level run). Everything below it is created inside it. | Durable indexes tasks by conversation and sessions by owner conversation, so one execution's tasks and sessions are two indexed queries. |
+| D10 | Every fact is written by the engine in the commit that makes it true. Search data is a copy that can be rebuilt. | Durable drops a task's checkpoint and memos when it ends; history that was not recorded cannot be recovered. |
+| D11 | No tests. Quality comes from review by reading, type checks, and running the examples. | Owner decision. |
+| D12 | A run that completes cancels its leftover work (for example the loser of a `Promise.race`). | Owner decision. Otherwise the run and its parent stay `running` until that work ends by itself. |
+
+## 3. How it works
+
+A **run** is one Durable task. It executes the workflow function from the top each time it wakes. Every durable operation
+(`agent`, `child`, `waitFor`, `sleep`) is a **child task** found again by its **key**. `step` runs inline and stores its
+result in the run.
+
+Trace of `plan → code → review`, killed while the reviewer works:
+
+1. The run starts. `ctx.agent("plan")` has no child task. The function can go no further, so the run commits
+   `waiting on [plan]` together with the new child task, and stops.
+2. The `plan` task ends. The run wakes and executes from the top. `plan` resolves at once from its stored result;
+   `ctx.agent("code")` creates its child. The run waits again.
+3. The same for `review`. The process is killed. On restart the `review` task continues; its conversation is stored.
+4. `review` ends. The run executes from the top: `plan`, `code` and `review` all resolve from stored results.
+
+Why it is safe: creating children and parking are one commit, and a result is stored in the commit that ends its task.
+
+`docs/spike/` holds a throwaway proof of this design. It passed kill tests on 1.6.0 with a scripted model. Use it as a
+reference for the Durable calls; do not import it or extend it. It has known gaps that this plan fixes: failed steps were not stored,
+`Promise.race` was not deterministic, there was no step retry, no result size limit, the run index was one growing
+document, and cancellation was untested.
+
+## 4. Public API
+
+```ts
+export const feature = defineWorkflow({
+  name: "feature", version: 1,
+  input: obj({ id: str(), text: str() }),        // pi-schema, checked when a run starts
+  async run(ctx, input) {
+    const triage = await ctx.agent("triage", { agent: "triager", prompt: input.text, schema: Triage });
+    if (triage.complexity === "low") return ctx.agent("worker", { agent: "worker", prompt: input.text, schema: Done });
+
+    const plan = await ctx.agent("plan", { agent: "planner", prompt: input.text, schema: Plan });
+    let issues: string[] = [];
+    for (let round = 1; round <= 3; round++) {
+      const code = await ctx.agent(`code-${round}`, { agent: "coder", session: "coder", prompt: ..., schema: Code });
+      const review = await ctx.agent(`review-${round}`, { agent: "reviewer", session: "reviewer", prompt: ..., schema: Review });
+      if (review.issues.length === 0) {
+        const answer = await ctx.waitFor("approve", { schema: Approval, timeoutMs: DAY });
+        if (answer.kind === "value" && answer.value.approved) await ctx.step("publish", () => publish(code));
+        return { rounds: round };
+      }
+      issues = review.issues;
+    }
+    throw new Error("Review did not pass");
+  },
+});
+```
+
+| Operation | Meaning |
+|---|---|
+| `ctx.runId`, `ctx.signal` | Run identity; aborted when this execution ends |
+| `ctx.step(key, fn, { attempts?, backoffMs?, timeoutMs? })` | Host code. Result or final failure is stored. At least once across a crash |
+| `ctx.agent(key, { agent, prompt, schema, session?, environment?, tags? })` | One agent turn with a schema-checked answer |
+| `ctx.child(key, workflow, input)` | A child run |
+| `ctx.waitFor(key, { schema?, timeoutMs? })` | An outside event: `{ kind: "value", value }` or `{ kind: "expired" }` |
+| `ctx.sleep(key, ms)` | Durable sleep |
+| `ctx.tag({ key: value })` | Adds tags to the execution (M1b) |
+| `ctx.note(key, data)` | One entry in the execution's event log (M1b) |
+
+A failed operation throws `StepFailed` with `key` and `outcome`. A workflow may catch it and take another path.
+
+## 5. Rules every milestone must keep (invariants)
+
+The reviewer traces each one through the code, including a crash between any two statements.
+
+- **I1 Keys.** A key used twice in one execution fails the run with a message naming the key.
+- **I2 No repeats.** A finished `agent`, `child`, `waitFor`, `sleep` or `step` never runs again, also after `SIGKILL`.
+- **I3 Steps.** `step` results and final failures are both stored. A step that failed and was caught fails the same way on
+  every later execution. A crash between the effect and its store runs the step again (documented at-least-once).
+- **I4 Determinism.** Results are delivered to the workflow in the order they were first observed, and this order is
+  stored, so `Promise.race`, `Promise.any` and interleaved branches take the same path on every execution.
+- **I5 Parking.** A run that only waits holds no invocation. It survives more process kills than Durable's restart limit.
+- **I6 Not a step.** A workflow that awaits something other than `ctx` operations, with nothing else pending, fails with
+  a message that says so.
+- **I7 Limits.** Never more than `limits.agents` agent turns at once. Slots are granted first come first served and freed
+  when the turn completes, fails, is aborted, or faults. Only agent turns hold slots, so nested children cannot deadlock.
+- **I8 Schema.** An answer that does not match its schema, or a run that ends without an answer, gets at most 2 more
+  chances in the same conversation, counted together, then the step fails with the last problem.
+- **I9 Starts.** Starting the same workflow with the same start key twice gives one run. The HTTP answer is sent only
+  after the run is stored.
+- **I10 Schedules.** The runs a tick starts and the sleep to the next tick are one commit. Ticks never overlap. Missed
+  ticks become one tick. A failing poll is reported and the schedule continues.
+- **I11 Cancel.** Cancelling a run aborts its whole tree bottom up, ends running agents, frees their slots, and leaves
+  the run `cancelled`. A run that fails or completes cancels the work it still has running, before it ends.
+- **I12 Edits.** Adding an operation to a workflow that has live runs does not disturb results they already have.
+- **I13 Bounds.** A stored `step` result, input, event value or agent answer above 256 KiB fails that operation with a
+  clear message. More than 2,000 operations in one run fails the run and suggests child workflows.
+- **I14 One writer.** A second process on the same database refuses to start.
+- **I15 Nothing lost at the end.** After a run completes, fails, is cancelled or faults, its operations, sessions, step
+  results, tags and events can still be read (M1b).
+- **I16 Tools.** A session is offered exactly its agent's tools plus `finish` and `give_up`, and the agent's environment
+  tools only when an environment is attached (M3).
+- **I17 Secrets.** The framework never stores, logs or returns a credential, and a command in a `local` environment gets
+  only the listed variables of the host (M3).
+
+## 6. Source layout
+
+```
+src/
+  index.ts               public API only
+  engine/workflow.ts     defineWorkflow: the run task and its executor
+  engine/context.ts      WorkflowContext types, StepFailed
+  engine/steps.ts        inline steps: store, retry, timeout
+  engine/agent-step.ts   the agent turn task
+  engine/slots.ts        agent slots
+  engine/waits.ts        waitFor and sleep tasks
+  engine/runs.ts         start, cancel, deliver events, read runs
+  triggers/schedule.ts   schedules
+  triggers/webhook.ts    webhook definitions
+  host/host.ts           openHost(): storage, registry, harness, schedules
+  host/http.ts           HTTP server
+  host/lock.ts           process lock
+  agents/                agent definitions (M3)
+  env/                   environments a session can have attached (M3)
+  cli.ts                 command line
+examples/                one runnable example per feature, scripted model, no network
+```
+
+## 7. Milestones
+
+A milestone is finished when its acceptance list holds and the reviewer passes it. Each is handed over with its own file
+in `docs/tasks/`, written when the milestone before it is accepted.
+
+### M1 Core engine — `docs/tasks/m1-core.md`
+
+`defineWorkflow`, executor, `step`, `agent` (no tools), `child`, `waitFor`, `sleep`, slots, start/cancel/deliver,
+`openHost()` without HTTP, process lock. Invariants I1–I9, I11–I14 (I9 without HTTP).
+
+### M1b Execution records — `docs/tasks/m1b-records.md`
+
+One conversation per execution, tags, the event log, and everything I15 needs. Before M2, while no data exists yet.
+
+### M2 Triggers and HTTP — `docs/tasks/m2-triggers.md`
+
+- Webhooks: `defineWebhook({ path, verify, start })`. `verify` checks an HMAC signature over the raw body, in constant
+  time. 1 MiB body limit. `start` maps the request to `{ key, workflow, input }` or `null` to ignore it.
+- Schedules: `defineSchedule({ name, everyMs, poll })`. `poll` returns starts. Invariant I10.
+- API: start, list, get, cancel, `POST /runs/:id/events/:key`. Bearer token. Binds to loopback by default.
+- CLI: `serve`, `start`, `runs`, `show`, `cancel`, `send`.
+- Graceful stop: `SIGTERM` closes the harness; a stop is not counted as a crash.
+
+The review traces: duplicate webhook deliveries, bad signature, oversized body, a crash between two ticks, a crash between
+a poll and its commit, missed ticks, an event before the run waits for it, an event delivered twice, an event after the
+deadline.
+
+### M3 Agents, tools, environments
+
+Handed over as one task, in one session, with one review (owner decision, 2026-11-25).
+
+- Agent definitions: `defineAgent({ name, model, thinking, instructions, tools })`.
+- `finish` and `give_up` tools instead of parsing text. `finish` validates against the step's schema inside the tool, so
+  the model corrects itself in the same run. `give_up` requires a reason, attempted fixes and evidence, and fails the step.
+- Host tools: a workflow's own tools (for example CRM operations) are Durable tools that run in the host.
+- **Environments.** `ctx.agent(..., { session, environment: { kind: "local", cwd } })` attaches an environment to the
+  session. The reference is plain data stored with the session in the commit that creates it. `openHost({ environments })`
+  maps a kind to a Durable `ExecutionEnv`. A session without one has no shell or file tools. First kind: `local`. A
+  container or a remote machine is later one more kind, with no change to workflows.
+- Models and credentials from pi-ai with the owner's existing `auth.json`, read only by the host.
+
+Acceptance: one real model call through `finish`, and one session with a `local` environment.
+
+Owner decisions (2026-11-25): the real call uses `opencode-go` / `deepseek-v4.1-flash` with the key pi itself uses; the
+host may read pi's `auth.json` at run time, the coder and the reviewer never read it and make no real call; the `local`
+environment has no sandbox, its folder is a starting directory and not a protection.
+
+### M4 Search, inspection and retention
+
+- `index.sqlite`: executions, runs, tags, operations, sessions and events, filled from committed changes. Filter by workflow
+  type, status, tag, trigger and time, with paging. It is a copy: deleting it and starting the host rebuilds it.
+- `show` prints the run tree with status, timings, cost and errors; `log` prints an agent's transcript.
+- Failed runs keep their evidence. `retry` starts a new run with a link to the previous one.
+- Retention: Durable 1.6.0 cannot delete tasks or conversations (only documents can be retired). Measure growth per run
+  first, then build rotation: new runs go to a fresh database, the old one drains and is archived. Start keys carry over.
+
+### M5 Port `crm-research`
+
+It acts on a real system (CRM rows). It starts only after the owner says so, and runs against test data first.
+
+### Not planned
+
+A web UI: the owner builds it later, separately. The framework only records what it needs (M1b) and does not block it:
+sessions are ordinary Durable conversations, which can be read and watched.
+
+The coding workflow (`newx-coding`) is not part of this project (owner decision, 2026-11-25).
+
+MCP servers: not for now (owner decision, 2026-11-25). Nothing is built for them.
+
+## 8. Risks
+
+| Risk | Handling |
+|---|---|
+| Durable API changes | Exact pin; all Durable imports stay under `src/engine`, `src/host`, `src/env` |
+| Database growth | M4 |
+| Power loss drops the newest commits (`synchronous = NORMAL`) | Documented. Webhook senders that retry are covered by start keys |
+| Large checkpoints | I13 |
+| Agent loop in the host process: a crash there affects all runs | All runs resume |
+| No tests: a crash-safety mistake may only show in use | Invariants traced in review; examples run; kept small and simple |
+
+## 9. How the work is done
+
+- **Orchestrator** (Claude): writes task files, starts coder and reviewer, checks evidence, decides. Writes no code.
+- **Coder**: `pi`, model `opencode-go/deepseek-v4.1-flash`, thinking `high` (M1 only: `max`). Every step, and every part of a
+  step, starts in a fresh session. Only review fixes continue the session that wrote the code.
+- **Reviewer**: a Claude Sonnet 5.5 subagent, kept cheap: a fresh one per review; it gets the relevant rules in the prompt
+  and the diff since the last accepted state, reads only the files that diff touches, runs nothing, and answers with a
+  short list of findings. A fix review checks only the fixes. Nobody writes tests.
+- Loop: coder → reviewer → coder fixes → reviewer again, at most 3 review rounds, then the owner decides.
+- The orchestrator runs the checks itself before a milestone counts as accepted.
+- No commits, remotes or pushes unless the owner asks.

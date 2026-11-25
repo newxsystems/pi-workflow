@@ -1,0 +1,243 @@
+// openHost(): one SQLite storage, one process lock, the workflow registry, the run operations and the schedules.
+import { randomUUID } from "node:crypto";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Models } from "@earendil-works/pi-ai";
+import {
+  createRegistry,
+  defineExtension,
+  Harness,
+  type ConversationId,
+  type ModelRef,
+  type Report,
+} from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { AgentStep } from "../engine/agent-step.ts";
+import { AnswerExtension } from "../engine/answer.ts";
+import {
+  defineAgent,
+  hostToolsExtension,
+  installAgentHost,
+  removeAgentHost,
+  type AgentDefinition,
+} from "../engine/agents.ts";
+import type { Workflow } from "../engine/context.ts";
+import { isEnvironmentReference, type EnvironmentDefinition } from "../engine/environments.ts";
+import { createRuns, type Runs } from "../engine/runs.ts";
+import { SessionDoc, type SessionDocState } from "../engine/session-doc.ts";
+import { HostLimits } from "../engine/slots.ts";
+import { Timer, WaitForEvent } from "../engine/waits.ts";
+import {
+  installSchedulePort,
+  reconcileSchedules,
+  removeSchedulePort,
+  ScheduleTick,
+  type ScheduleDefinition,
+} from "../triggers/schedule.ts";
+import { createEnvironmentTools } from "./local-environment.ts";
+import { ProcessLock } from "./lock.ts";
+
+/** A failure of host code that is not a Durable task: the HTTP server, a webhook, or a schedule's poll. */
+export type HostFailure =
+  | { kind: "http" }
+  | { kind: "webhook"; path: string }
+  | { kind: "schedule"; name: string };
+
+/** What a host reports: Durable's own reports, plus the failures of the code the host runs around it. */
+export type HostReport =
+  | Report
+  | { readonly kind: "http_error"; readonly error: unknown }
+  | { readonly kind: "webhook_error"; readonly path: string; readonly error: unknown }
+  | { readonly kind: "schedule_error"; readonly name: string; readonly error: unknown };
+
+export type HostOptions = {
+  database: string;
+  workflows: Workflow[];
+  agents?: readonly AgentDefinition[];
+  environments?: Readonly<Record<string, EnvironmentDefinition>>;
+  schedules?: readonly ScheduleDefinition[];
+  models: Models;
+  defaultModel: ModelRef;
+  limits: { agents: number };
+  onReport?: (report: HostReport) => void;
+};
+
+export type Host = {
+  runs: Runs;
+  /** Every workflow registered in this host, for the API's workflow list and its name lookup. */
+  workflows: readonly Workflow[];
+  /** One session document, by its conversation; the HTTP API refuses transcripts of anything else. */
+  session(conversationId: ConversationId): Promise<Readonly<SessionDocState> | undefined>;
+  /** Hands a host failure to `onReport`; the caller answers without details. */
+  report(error: unknown, where: HostFailure): void;
+  close(): Promise<void>;
+};
+
+/** Opens one host. A second host on the same database is refused until this one closes. */
+export async function openHost(options: HostOptions): Promise<Host> {
+  checkOptions(options);
+  const lock = await ProcessLock.acquire(options.database);
+  const now = Date.now;
+  // A fresh id names this open of the database; no durable input holds it beyond the host limits document.
+  const hostId = randomUUID();
+  let storage: Awaited<ReturnType<typeof openNodeSqliteStorage>> | undefined;
+  let harness: Harness | undefined;
+  let schedulesInstalled = false;
+  let agentsInstalled = false;
+  const report = (error: unknown, where: HostFailure): void => {
+    if (options.onReport === undefined) return;
+    if (where.kind === "http") options.onReport({ kind: "http_error", error });
+    else if (where.kind === "webhook") options.onReport({ kind: "webhook_error", path: where.path, error });
+    else options.onReport({ kind: "schedule_error", name: where.name, error });
+  };
+  try {
+    storage = await openNodeSqliteStorage(options.database);
+    const environments = new Map<string, EnvironmentDefinition>();
+    for (const [kind, definition] of Object.entries(options.environments ?? {})) {
+      if (kind !== definition.kind) {
+        throw new Error(`Environment "${kind}" declares kind "${definition.kind}"`);
+      }
+      environments.set(kind, definition);
+    }
+    const environmentTools = createEnvironmentTools(environments);
+    const agents = new Map<string, AgentDefinition>();
+    const defaultAgent = defineAgent({
+      name: "default",
+      model: options.defaultModel,
+      thinking: "off",
+      instructions: "",
+      tools: [],
+      environmentTools: [],
+      maxTurns: 50,
+    });
+    agents.set(defaultAgent.name, defaultAgent);
+    for (const agent of options.agents ?? []) {
+      if (agents.has(agent.name)) throw new Error(`Two agents are named "${agent.name}"`);
+      agents.set(agent.name, agent);
+    }
+    const hostTools = hostToolsExtension([...agents.values()]);
+    const registry = createRegistry();
+    const tasks = [
+      AgentStep,
+      WaitForEvent,
+      Timer,
+      ScheduleTick,
+      ...options.workflows.map((workflow) => workflow.task),
+    ];
+    registry.install(defineExtension({ name: "pi-workflows", tasks }));
+    registry.install(AnswerExtension);
+    registry.install(hostTools);
+    registry.install(environmentTools);
+    harness = await Harness.open(
+      storage,
+      {
+        models: options.models,
+        registry,
+        now,
+        settings: {
+          // A provider outage of about twenty minutes is retried rather than failing the step.
+          retry: { enabled: true, maxRetries: 25, baseDelayMs: 2_000, maxAgentDelayMs: 60_000 },
+        },
+        env: async (target, context) => {
+          const session = await target.read.snapshot(SessionDoc, target.conversationId, context);
+          const reference = session?.environment;
+          if (reference === null || reference === undefined || !isEnvironmentReference(reference)) return undefined;
+          const definition = environments.get(reference.kind);
+          return definition?.create(reference);
+        },
+        onReport: (report: Report) => options.onReport?.(report),
+      },
+      BACKGROUND_CONTEXT,
+    );
+    await harness.commit(async (tx) => {
+      const settings = await tx.doc(HostLimits);
+      settings.agents = options.limits.agents;
+      settings.hostId = hostId;
+    }, BACKGROUND_CONTEXT);
+    const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model: options.defaultModel } });
+    // Runs no longer live in the root; each start makes its own ownerless conversation with this model.
+    await root.configure({ model: options.defaultModel }, BACKGROUND_CONTEXT);
+    const runs = createRuns({
+      storage,
+      harness,
+      now,
+      defaultModel: options.defaultModel,
+      workflows: options.workflows,
+    });
+    const openHarness = harness;
+    installAgentHost(hostId, {
+      definitions: agents,
+      defaultModel: options.defaultModel,
+      hostTools,
+      environmentTools,
+      environments,
+      agentOf: async (conversationId, context) => {
+        const conversation = await openHarness.conversation(conversationId, context);
+        if (conversation === undefined) throw new Error(`Session conversation ${conversationId} is gone`);
+        return conversation.agent(context);
+      },
+    });
+    agentsInstalled = true;
+    const schedules = options.schedules ?? [];
+    const definitions = new Map<string, ScheduleDefinition>();
+    for (const schedule of schedules) definitions.set(schedule.name, schedule);
+    installSchedulePort(hostId, {
+      definitions,
+      startProblem: runs.startProblem,
+      find: runs.find,
+      startIn: runs.startIn,
+    });
+    schedulesInstalled = true;
+    await reconcileSchedules({
+      storage,
+      harness,
+      conversationId: root.id,
+      schedules,
+      now,
+      report: (error, name) => report(error, { kind: "schedule", name }),
+    });
+    harness.resume();
+    let closed = false;
+    return {
+      runs,
+      workflows: options.workflows,
+      async session(conversationId) {
+        return openHarness.snapshot(SessionDoc, conversationId, BACKGROUND_CONTEXT);
+      },
+      report,
+      async close() {
+        if (closed) return;
+        closed = true;
+        try {
+          await openHarness.close(BACKGROUND_CONTEXT);
+        } finally {
+          removeSchedulePort(hostId);
+          if (agentsInstalled) removeAgentHost(hostId);
+          await lock.release();
+        }
+      },
+    };
+  } catch (error) {
+    if (schedulesInstalled) removeSchedulePort(hostId);
+    if (agentsInstalled) removeAgentHost(hostId);
+    if (harness !== undefined) await harness.close(BACKGROUND_CONTEXT).catch(() => {});
+    else if (storage !== undefined) await storage.close(BACKGROUND_CONTEXT).catch(() => {});
+    await lock.release();
+    throw error;
+  }
+}
+
+function checkOptions(options: HostOptions): void {
+  if (typeof options.database !== "string" || options.database === "") {
+    throw new Error("openHost() needs a database path");
+  }
+  const seen = new Set<string>();
+  for (const workflow of options.workflows) {
+    const key = `${workflow.name}@${workflow.version}`;
+    if (seen.has(key)) throw new Error(`Two workflows are named ${key}`);
+    seen.add(key);
+  }
+  const agents = options.limits.agents;
+  if (!Number.isInteger(agents) || agents < 1) {
+    throw new Error(`openHost() needs limits.agents to be an integer of 1 or more, not ${String(agents)}`);
+  }
+}
