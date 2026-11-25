@@ -8,7 +8,7 @@ import { sessionOf } from "../engine/session-doc.ts";
 import { isEnvironmentReference, type EnvironmentDefinition } from "../engine/environments.ts";
 
 /** Variables every local command gets from the host, before the names a host lists. */
-const BASE_ENV = ["PATH", "HOME", "USER", "SHELL", "LANG", "TMPDIR", "TERM"];
+export const LOCAL_COMMAND_ENV = ["PATH", "HOME", "USER", "SHELL", "LANG", "TMPDIR", "TERM"];
 
 /** `localEnvironment({ env: ["LANG"] })`: a local execution environment and a command environment without secrets. */
 export function localEnvironment(options?: { env?: readonly string[] }): EnvironmentDefinition {
@@ -36,7 +36,7 @@ export function localEnvironment(options?: { env?: readonly string[] }): Environ
     },
     commandEnv(reference) {
       const env: Record<string, string> = {};
-      for (const name of [...BASE_ENV, ...extra]) {
+      for (const name of [...LOCAL_COMMAND_ENV, ...extra]) {
         const value = process.env[name];
         if (value !== undefined) env[name] = value;
       }

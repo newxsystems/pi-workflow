@@ -12,7 +12,9 @@ export const OpenSteps = defineDoc<OpenStepsState>({
   version: 1,
   scope: "session",
   initial: () => ({ steps: {} }),
-  checkpointWhen: () => false,
+  // This document gets two entries per agent step, so a delta-only history would grow with every step ever run.
+  // Rebase it like RunDoc: a base stores every open step, a delta stores the one that changed.
+  checkpointWhen: (value, _ops, { deltasSinceBase }) => deltasSinceBase >= Object.keys(value.steps).length,
 });
 
 /** The map key of one agent step: its Durable task ID. */

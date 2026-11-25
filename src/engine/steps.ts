@@ -1,5 +1,6 @@
 // Inline steps: run host code, store its result or final failure, and wait durably between attempts.
 import type { JsonValue } from "@earendil-works/chord/json";
+import type { EnvironmentReference, WorkspaceHandle } from "./environments.ts";
 import type { OutcomeInfo, StepState } from "./state.ts";
 import type { StepInfo, StepOptions } from "./context.ts";
 import { boundValue, errorText } from "./bounds.ts";
@@ -23,6 +24,8 @@ export type StepHost = {
   stepChanged(key: string): void;
   /** Something changed; the executor may make progress now. */
   touch(): void;
+  /** Opens the environment a step names for host code, aborted with that step attempt. */
+  workspace(reference: EnvironmentReference, signal: AbortSignal): Promise<WorkspaceHandle>;
 };
 
 type ParsedOptions = { attempts: number; backoffMs: number; timeoutMs: number | undefined };
@@ -107,7 +110,9 @@ export class StepRunner {
     });
     let running: Promise<unknown>;
     try {
-      running = Promise.resolve(fn({ signal, attempt }));
+      running = Promise.resolve(
+        fn({ signal, attempt, workspace: (reference) => this.#host.workspace(reference, signal) }),
+      );
     } catch (error) {
       running = Promise.reject(error);
     }

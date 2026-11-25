@@ -9,9 +9,12 @@ import {
   type ExecutionPage,
   type ExecutionQuery,
   type ExecutionRow,
+  type SessionGroupRow,
+  type SessionGroupsQuery,
   type SessionPage,
   type SessionQuery,
   type SessionRow,
+  type SessionState,
   type StatusCounts,
   type SummaryQuery,
   type SummaryRow,
@@ -19,11 +22,15 @@ import {
 } from "./search.ts";
 
 /** The index schema version; another one deletes and rebuilds the file. */
-export const INDEX_SCHEMA_VERSION = "1";
+export const INDEX_SCHEMA_VERSION = "3";
 
 const META_SCHEMA = "schema";
 const META_DATABASE = "database";
 const DEFAULT_LIMIT = 50;
+/** The sidebar's page: at most this many executions, and at most this many sessions under each. */
+const DEFAULT_GROUP_LIMIT = 50;
+const GROUP_LIMIT_MAX = 100;
+const GROUP_SESSION_LIMIT = 100;
 
 const RUN_STATUSES: readonly RunStatus[] = ["running", "waiting", "completed", "failed", "cancelled"];
 const TRIGGER_KINDS: readonly TriggerKind[] = ["manual", "webhook", "schedule", "retry"];
@@ -92,6 +99,8 @@ export type IndexSession = {
   tools: readonly string[];
   created: number | null;
   ended: number | null;
+  /** From the agent operations of the same run and session: a live one wins, then failed, cancelled, done. */
+  state: SessionState;
   input: number;
   output: number;
   cacheRead: number;
@@ -133,6 +142,8 @@ CREATE TABLE IF NOT EXISTS executions (
   version INTEGER NOT NULL,
   status TEXT NOT NULL,
   start_key TEXT NOT NULL,
+  workflow_lower TEXT NOT NULL,
+  start_key_lower TEXT NOT NULL,
   trigger_kind TEXT NOT NULL,
   trigger_name TEXT,
   created INTEGER NOT NULL,
@@ -205,6 +216,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   tools TEXT NOT NULL,
   created INTEGER,
   ended INTEGER,
+  state TEXT NOT NULL,
   input INTEGER NOT NULL,
   output INTEGER NOT NULL,
   cache_read INTEGER NOT NULL,
@@ -214,10 +226,12 @@ CREATE TABLE IF NOT EXISTS sessions (
   cost REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_execution ON sessions (execution_id);
+CREATE INDEX IF NOT EXISTS sessions_execution_agent ON sessions (execution_id, agent);
 CREATE INDEX IF NOT EXISTS sessions_agent ON sessions (agent, conversation_id);
 CREATE INDEX IF NOT EXISTS sessions_model ON sessions (model_provider, model_id, conversation_id);
 CREATE INDEX IF NOT EXISTS sessions_model_id ON sessions (model_id, conversation_id);
 CREATE INDEX IF NOT EXISTS sessions_created ON sessions (created, conversation_id);
+CREATE INDEX IF NOT EXISTS sessions_running ON sessions (execution_id) WHERE state = 'running';
 CREATE TABLE IF NOT EXISTS events (
   entry_id INTEGER PRIMARY KEY,
   execution_id INTEGER NOT NULL,
@@ -322,15 +336,17 @@ export class IndexDb {
       db.prepare("DELETE FROM executions WHERE id = ?").run(executionId);
       const execution = write.execution;
       db.prepare(
-        "INSERT INTO executions (id, workflow, version, status, start_key, trigger_kind, trigger_name, created, " +
-          "ended, error, run_count, operation_count, session_count, tokens, cost, retry_of, final) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO executions (id, workflow, version, status, start_key, workflow_lower, start_key_lower, " +
+          "trigger_kind, trigger_name, created, ended, error, run_count, operation_count, session_count, tokens, cost, " +
+          "retry_of, final) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).run(
         execution.id,
         execution.workflow,
         execution.version,
         execution.status,
         execution.startKey,
+        execution.workflow.toLowerCase(),
+        execution.startKey.toLowerCase(),
         execution.trigger.kind,
         execution.trigger.name ?? null,
         execution.created,
@@ -388,8 +404,8 @@ export class IndexDb {
       }
       const insertSession = db.prepare(
         "INSERT INTO sessions (conversation_id, execution_id, run_id, session, agent, model_provider, model_id, " +
-          "thinking, tools, created, ended, input, output, cache_read, cache_write, reasoning, tokens, cost) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "thinking, tools, created, ended, state, input, output, cache_read, cache_write, reasoning, tokens, cost) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       );
       for (const session of write.sessions) {
         insertSession.run(
@@ -404,6 +420,7 @@ export class IndexDb {
           JSON.stringify(session.tools),
           session.created,
           session.ended,
+          session.state,
           session.input,
           session.output,
           session.cacheRead,
@@ -572,6 +589,111 @@ export class IndexDb {
     };
   }
 
+  /**
+   * One sidebar page: executions by start time, newest first, each with its matching sessions in start order. A page
+   * holds at most 100 executions and each execution lists at most 100 sessions; `more` counts the rest.
+   */
+  sessionGroups(query: SessionGroupsQuery = {}): { rows: SessionGroupRow[]; cursor?: string } {
+    const text = query.text;
+    if (text !== undefined && (typeof text !== "string" || text.length > 200)) {
+      throw new BadFilter("Invalid text: at most 200 characters");
+    }
+    const agents = query.agents ?? [];
+    if (!Array.isArray(agents)) throw new BadFilter("Invalid agent: it must be a list");
+    for (const agent of agents) {
+      if (typeof agent !== "string" || agent === "") throw new BadFilter("Invalid agent: it must not be empty");
+    }
+    if (query.running !== undefined && typeof query.running !== "boolean") {
+      throw new BadFilter(`Invalid running: ${String(query.running)}`);
+    }
+    const limit = groupLimit(query.limit);
+    const after = groupCursor(query.cursor);
+    const sessionConditions: string[] = [];
+    const sessionParams: Param[] = [];
+    if (agents.length > 0) {
+      sessionConditions.push(`s.agent IN (${agents.map(() => "?").join(", ")})`);
+      sessionParams.push(...agents);
+    }
+    if (query.running === true) sessionConditions.push("s.state = 'running'");
+    const sessionWhere = sessionConditions.length === 0 ? "" : ` AND ${sessionConditions.join(" AND ")}`;
+    const conditions: string[] = [];
+    const params: Param[] = [];
+    // With no agent or running filter an execution without sessions is shown too, as the sidebar draws it.
+    // A correlated exists stops at the first matching session of each execution; a subquery would collect and sort
+    // every matching execution before the page limit applies.
+    if (sessionWhere !== "") {
+      conditions.push(
+        `EXISTS (SELECT 1 FROM sessions s WHERE s.execution_id = e.id${sessionWhere} LIMIT 1)`,
+      );
+      params.push(...sessionParams);
+    }
+    if (text !== undefined && text !== "") {
+      // Both sides are folded by JavaScript, so case-insensitivity is not limited to ASCII; instr keeps `%` and `_`
+      // plain text.
+      const wanted = text.toLowerCase();
+      conditions.push("(instr(e.workflow_lower, ?) > 0 OR instr(e.start_key_lower, ?) > 0)");
+      params.push(wanted, wanted);
+    }
+    if (after !== undefined) {
+      conditions.push("(e.created < ? OR (e.created = ? AND e.id < ?))");
+      params.push(after.created, after.created, after.id);
+    }
+    const where = conditions.length === 0 ? "" : ` WHERE ${conditions.join(" AND ")}`;
+    const found = this.#db
+      .prepare(
+        "SELECT e.id, e.workflow, e.version, e.status, e.start_key, e.created " +
+          `FROM executions e${where} ORDER BY e.created DESC, e.id DESC LIMIT ?`,
+      )
+      .all(...params, limit + 1);
+    const page = found.slice(0, limit);
+    const sessions = this.#db.prepare(
+      "SELECT s.conversation_id, s.run_id, s.session, s.agent, s.state, COUNT(*) OVER () AS matched, " +
+        "SUM(CASE WHEN s.state = 'running' THEN 1 ELSE 0 END) OVER () AS running_count " +
+        `FROM sessions s WHERE s.execution_id = ?${sessionWhere} ` +
+        "ORDER BY (s.created IS NULL), s.created, s.conversation_id LIMIT ?",
+    );
+    const rows = page.map((row) => {
+      const listed = sessions.all(numberAt(row, "id"), ...sessionParams, GROUP_SESSION_LIMIT);
+      const first = listed[0];
+      const matched = first === undefined ? 0 : numberAt(first, "matched");
+      const running = first === undefined ? 0 : numberAt(first, "running_count");
+      const items = listed.map((session) => ({
+        conversation: numberAt(session, "conversation_id"),
+        run: numberAt(session, "run_id"),
+        session: textAt(session, "session"),
+        agent: optionalTextAt(session, "agent"),
+        state: sessionStateAt(textAt(session, "state")),
+      }));
+      return {
+        id: numberAt(row, "id"),
+        workflow: textAt(row, "workflow"),
+        version: numberAt(row, "version"),
+        status: statusAt(textAt(row, "status")) ?? "running",
+        startKey: textAt(row, "start_key"),
+        created: numberAt(row, "created"),
+        sessions: matched,
+        running,
+        more: matched - items.length,
+        items,
+      };
+    });
+    const last = page.at(-1);
+    return {
+      rows,
+      ...(found.length > limit && last !== undefined
+        ? { cursor: `${numberAt(last, "created")}:${numberAt(last, "id")}` }
+        : {}),
+    };
+  }
+
+  /** The agent names that have sessions, sorted; a name the app no longer defines stays while its sessions do. */
+  agents(): string[] {
+    const rows = this.#db
+      .prepare("SELECT DISTINCT agent FROM sessions WHERE agent IS NOT NULL ORDER BY agent")
+      .all();
+    return rows.map((row) => textAt(row, "agent"));
+  }
+
   summary(query: SummaryQuery = {}): SummaryRow[] {
     const conditions: string[] = [];
     const params: Param[] = [];
@@ -681,6 +803,7 @@ function sessionRow(row: Row): SessionRow {
     tools: parseNames(textAt(row, "tools")),
     created: optionalNumberAt(row, "created"),
     ended: optionalNumberAt(row, "ended"),
+    running: textAt(row, "state") === "running",
     tokens: numberAt(row, "tokens"),
     cost: numberAt(row, "cost"),
   };
@@ -713,6 +836,31 @@ function pageCursor(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) throw new BadFilter(`Invalid cursor: ${value}`);
   return Number(value);
+}
+
+/** The sidebar's page limit: 50 by default, at most 100. */
+function groupLimit(value: number | undefined): number {
+  if (value === undefined) return DEFAULT_GROUP_LIMIT;
+  if (!Number.isInteger(value) || value < 1 || value > GROUP_LIMIT_MAX) {
+    throw new BadFilter(`Invalid limit: ${String(value)} (at most ${GROUP_LIMIT_MAX})`);
+  }
+  return value;
+}
+
+/** The sidebar's cursor is the last row's start time and id, so new executions do not shift the next page. */
+function groupCursor(value: string | undefined): { created: number; id: number } | undefined {
+  if (value === undefined) return undefined;
+  const match = /^(\d+):(\d+)$/.exec(value);
+  if (match === null) throw new BadFilter(`Invalid cursor: ${value}`);
+  const created = Number(match[1]);
+  const id = Number(match[2]);
+  if (!Number.isSafeInteger(created) || !Number.isSafeInteger(id)) throw new BadFilter(`Invalid cursor: ${value}`);
+  return { created, id };
+}
+
+function sessionStateAt(text: string): SessionState {
+  if (text === "running" || text === "failed" || text === "cancelled") return text;
+  return "done";
 }
 
 function statusAt(text: string): RunStatus | undefined {

@@ -28,10 +28,17 @@ import {
   type AgentDefinition,
 } from "../engine/agents.ts";
 import type { Workflow } from "../engine/context.ts";
-import { isEnvironmentReference, type EnvironmentDefinition } from "../engine/environments.ts";
+import {
+  isEnvironmentReference,
+  type EnvironmentDefinition,
+  type EnvironmentView,
+  type WorkspaceInfo,
+  type WorkspaceRemoval,
+} from "../engine/environments.ts";
 import { FinishExtensions } from "../engine/finish-tools.ts";
 import { OpenSteps } from "../engine/open-steps.ts";
-import { createRuns, type Runs } from "../engine/runs.ts";
+import { createRuns, type Runs, type RunId } from "../engine/runs.ts";
+import { DatabaseId } from "../index/database-id.ts";
 import { createIndexer, type Indexer } from "../index/indexer.ts";
 import type { Search } from "../index/search.ts";
 import { SessionDoc, type SessionDocState } from "../engine/session-doc.ts";
@@ -46,6 +53,8 @@ import {
 } from "../triggers/schedule.ts";
 import { createEnvironmentTools } from "./local-environment.ts";
 import { ProcessLock } from "./lock.ts";
+import type { McpServerState } from "./mcp/manager.ts";
+import { buildMcpRuntime, type McpOptions, type McpRuntime } from "./mcp/runtime.ts";
 
 /** A failure of host code that is not a Durable task: the HTTP server, a webhook, or a schedule's poll. */
 export type HostFailure =
@@ -59,13 +68,16 @@ export type HostReport =
   | { readonly kind: "http_error"; readonly error: unknown }
   | { readonly kind: "webhook_error"; readonly path: string; readonly error: unknown }
   | { readonly kind: "schedule_error"; readonly name: string; readonly error: unknown }
-  | { readonly kind: "index_error"; readonly error: unknown };
+  | { readonly kind: "index_error"; readonly error: unknown }
+  | { readonly kind: "environment_error"; readonly error: unknown }
+  | { readonly kind: "mcp_error"; readonly server: string; readonly error: unknown };
 
 export type HostOptions = {
   database: string;
   workflows: Workflow[];
   agents?: readonly AgentDefinition[];
   environments?: Readonly<Record<string, EnvironmentDefinition>>;
+  mcp?: McpOptions;
   schedules?: readonly ScheduleDefinition[];
   models: Models;
   defaultModel: ModelRef;
@@ -90,6 +102,12 @@ export type Host = {
     limit: number,
     context: Context,
   ): Promise<Page<EntryRecord, Cursor>>;
+  /** Every container and volume of one database, for `workspaces` and `GET /workspaces`. */
+  workspaces(): Promise<WorkspaceInfo[]>;
+  /** Removes every workspace of an execution, refused while that execution lives. */
+  removeWorkspaces(executionId: number): Promise<WorkspaceRemoval>;
+  /** Every configured MCP server with its place, state and last error, without secrets. */
+  mcpServers(): McpServerState[];
   /** Hands a host failure to `onReport`; the caller answers without details. */
   report(error: unknown, where: HostFailure): void;
   close(): Promise<void>;
@@ -107,6 +125,10 @@ export async function openHost(options: HostOptions): Promise<Host> {
   let indexer: Indexer | undefined;
   let schedulesInstalled = false;
   let agentsInstalled = false;
+  let mcpRuntime: McpRuntime | undefined;
+  let environmentsOpened = false;
+  let databaseId = "";
+  const environments = new Map<string, EnvironmentDefinition>();
   const report = (error: unknown, where: HostFailure): void => {
     if (options.onReport === undefined) return;
     if (where.kind === "http") options.onReport({ kind: "http_error", error });
@@ -115,7 +137,6 @@ export async function openHost(options: HostOptions): Promise<Host> {
   };
   try {
     storage = await openNodeSqliteStorage(options.database);
-    const environments = new Map<string, EnvironmentDefinition>();
     for (const [kind, definition] of Object.entries(options.environments ?? {})) {
       if (kind !== definition.kind) {
         throw new Error(`Environment "${kind}" declares kind "${definition.kind}"`);
@@ -131,6 +152,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
       instructions: "",
       tools: [],
       environmentTools: [],
+      mcp: {},
       maxTurns: 50,
     });
     agents.set(defaultAgent.name, defaultAgent);
@@ -166,19 +188,28 @@ export async function openHost(options: HostOptions): Promise<Host> {
         },
         env: async (target, context) => {
           const session = await target.read.snapshot(SessionDoc, target.conversationId, context);
-          const reference = session?.environment;
-          if (reference === null || reference === undefined || !isEnvironmentReference(reference)) return undefined;
+          if (session === undefined) return undefined;
+          const reference = session.environment;
+          if (reference === null || !isEnvironmentReference(reference)) return undefined;
           const definition = environments.get(reference.kind);
-          return definition?.create(reference);
+          return definition?.create(reference, {
+            databaseId,
+            executionId: session.executionId,
+            conversationId: target.conversationId,
+          });
         },
         onReport: (report: Report) => options.onReport?.(report),
       },
       BACKGROUND_CONTEXT,
     );
     await harness.commit(async (tx) => {
+      const database = await tx.doc(DatabaseId);
+      if (database.id === "") database.id = randomUUID();
+      databaseId = database.id;
       const settings = await tx.doc(HostLimits);
       settings.agents = options.limits.agents;
       settings.hostId = hostId;
+      settings.databaseId = database.id;
     }, BACKGROUND_CONTEXT);
     const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model: options.defaultModel } });
     // Runs no longer live in the root; each start makes its own ownerless conversation with this model.
@@ -204,6 +235,37 @@ export async function openHost(options: HostOptions): Promise<Host> {
     indexer = index;
     index.start();
     const openHarness = harness;
+    const environmentView: EnvironmentView = {
+      databaseId,
+      executionEndedAt: async (executionId) => {
+        const record = await openHarness.getTask(executionId as TaskId, BACKGROUND_CONTEXT); // execution IDs are top-level run task IDs
+        return record?.endedAt;
+      },
+      executionLive: async (executionId) => {
+        const record = await openHarness.getTask(executionId as TaskId, BACKGROUND_CONTEXT); // execution IDs are top-level run task IDs
+        if (record === undefined) return false;
+        return record.state.status !== "terminal";
+      },
+      report: (error) => options.onReport?.({ kind: "environment_error", error }),
+    };
+    for (const definition of environments.values()) {
+      if (definition.open === undefined) continue;
+      environmentsOpened = true;
+      await definition.open(environmentView).catch((error: unknown) => {
+        options.onReport?.({ kind: "environment_error", error });
+      });
+    }
+    if (options.mcp !== undefined) {
+      mcpRuntime = await buildMcpRuntime({
+        options: options.mcp,
+        agents: [...agents.values()],
+        hostToolNames: (hostTools.tools ?? []).map((tool) => tool.name),
+        environments,
+        databaseId,
+        report: (server, error) => options.onReport?.({ kind: "mcp_error", server, error }),
+      });
+      registry.install(mcpRuntime.extension);
+    }
     installAgentHost(hostId, {
       definitions: agents,
       defaultModel: options.defaultModel,
@@ -211,6 +273,15 @@ export async function openHost(options: HostOptions): Promise<Host> {
       environmentTools,
       environments,
       finishes,
+      ...(mcpRuntime === undefined ? {} : { mcp: mcpRuntime.agentMcp }),
+      executionEnded: (executionId) => {
+        mcpRuntime?.executionEnded(executionId);
+        for (const definition of environments.values()) {
+          void Promise.resolve(definition.released?.(executionId)).catch((error: unknown) => {
+            options.onReport?.({ kind: "environment_error", error });
+          });
+        }
+      },
       agentOf: async (conversationId, context) => {
         const conversation = await openHarness.conversation(conversationId, context);
         if (conversation === undefined) throw new Error(`Session conversation ${conversationId} is gone`);
@@ -255,6 +326,34 @@ export async function openHost(options: HostOptions): Promise<Host> {
         if (conversation === undefined) return { items: [] };
         return conversation.entries(query, limit, undefined, context);
       },
+      async workspaces() {
+        const found: WorkspaceInfo[] = [];
+        for (const definition of environments.values()) {
+          if (definition.listWorkspaces === undefined) continue;
+          found.push(...await definition.listWorkspaces());
+        }
+        return found.sort(
+          (left, right) => left.executionId - right.executionId || left.workspace.localeCompare(right.workspace),
+        );
+      },
+      async removeWorkspaces(executionId) {
+        if (!Number.isInteger(executionId) || executionId <= 0) return { result: "not_found" };
+        const run = await runs.get(executionId as RunId); // a workspace execution is a top-level run task ID
+        if (run !== undefined && (run.status === "running" || run.status === "waiting")) {
+          return { result: "refused", message: `execution ${executionId} is ${run.status}` };
+        }
+        let removed = false;
+        for (const definition of environments.values()) {
+          if (definition.removeWorkspace === undefined) continue;
+          const answer = await definition.removeWorkspace(executionId);
+          if (answer.result === "refused") return answer;
+          if (answer.result === "removed") removed = true;
+        }
+        return removed ? { result: "removed" } : { result: "not_found" };
+      },
+      mcpServers() {
+        return mcpRuntime?.info ?? [];
+      },
       report,
       async close() {
         if (closed) return;
@@ -266,14 +365,27 @@ export async function openHost(options: HostOptions): Promise<Host> {
           try {
             await openHarness.close(BACKGROUND_CONTEXT);
           } finally {
-            removeSchedulePort(hostId);
-            if (agentsInstalled) removeAgentHost(hostId);
-            await lock.release();
+            try {
+              await mcpRuntime?.close();
+            } finally {
+              for (const definition of environments.values()) {
+                await Promise.resolve(definition.close?.()).catch((error: unknown) => {
+                  options.onReport?.({ kind: "environment_error", error });
+                });
+              }
+              removeSchedulePort(hostId);
+              if (agentsInstalled) removeAgentHost(hostId);
+              await lock.release();
+            }
           }
         }
       },
     };
   } catch (error) {
+    if (mcpRuntime !== undefined) await mcpRuntime.close().catch(() => {});
+    if (environmentsOpened) {
+      for (const definition of environments.values()) await Promise.resolve(definition.close?.()).catch(() => {});
+    }
     if (indexer !== undefined) await indexer.close().catch(() => {});
     if (schedulesInstalled) removeSchedulePort(hostId);
     if (agentsInstalled) removeAgentHost(hostId);

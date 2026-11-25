@@ -38,6 +38,41 @@ export type ExecutionRow = {
 
 export type ExecutionPage = { executions: ExecutionRow[]; cursor?: string; pending: number };
 
+export type SessionState = "running" | "done" | "failed" | "cancelled";
+
+/** One session under its execution in the sidebar. */
+export type SessionGroupSession = {
+  conversation: number;
+  run: number;
+  session: string;
+  agent: string | null;
+  state: SessionState;
+};
+
+/** One execution in the sidebar, with the sessions its filters leave in it. */
+export type SessionGroupRow = {
+  id: number;
+  workflow: string;
+  version: number;
+  status: RunStatus;
+  startKey: string;
+  created: number;
+  sessions: number;
+  running: number;
+  more: number;
+  items: SessionGroupSession[];
+};
+
+export type SessionGroupsPage = { groups: SessionGroupRow[]; cursor?: string; pending: number };
+
+export type SessionGroupsQuery = {
+  text?: string;
+  agents?: string[];
+  running?: boolean;
+  limit?: number;
+  cursor?: string;
+};
+
 export type SessionUsage = {
   input: number;
   output: number;
@@ -144,6 +179,26 @@ export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T>
 export function problemText(error: unknown): string {
   if (error instanceof ApiError && error.status === 401) return "Unauthorized. Open the link printed at start.";
   return error instanceof Error ? error.message : String(error);
+}
+
+function sessionGroupsParams(query: SessionGroupsQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  if (query.text !== undefined) params.set("text", query.text);
+  for (const agent of query.agents ?? []) params.append("agent", agent);
+  if (query.running === true) params.set("running", "true");
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.cursor !== undefined) params.set("cursor", query.cursor);
+  return params;
+}
+
+/** One page of the sidebar's executions; the cursor names the last execution of the page before. */
+export function getSessionGroups(query: SessionGroupsQuery, signal?: AbortSignal): Promise<SessionGroupsPage> {
+  return getJson<SessionGroupsPage>(`/session-groups?${sessionGroupsParams(query).toString()}`, signal);
+}
+
+/** The agent names that have sessions, sorted. */
+export function getAgents(signal?: AbortSignal): Promise<string[]> {
+  return getJson<string[]>("/agents", signal);
 }
 
 export type Polled<T> = { data?: T; error?: string; loading: boolean };

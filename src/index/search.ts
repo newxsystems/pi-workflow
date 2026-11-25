@@ -71,11 +71,57 @@ export type SessionRow = {
   created: number | null;
   /** Latest agent operation end of this session; null while none ended. */
   ended: number | null;
+  /** An agent operation of this session has not ended: working, queued for a slot, or waiting to retry. */
+  running: boolean;
   tokens: number;
   cost: number;
 };
 
 export type SessionPage = { sessions: SessionRow[]; cursor?: string; pending: number };
+
+/** A session's own state: a live agent operation, or how its agent operations ended. */
+export type SessionState = "running" | "done" | "failed" | "cancelled";
+
+/** The filters of one session-groups page; agents and running apply to sessions, text to executions. */
+export type SessionGroupsQuery = {
+  /** Text contained in the execution's workflow name or start key, case-insensitive. */
+  text?: string;
+  /** Only sessions of these agents; none means every agent. */
+  agents?: string[];
+  /** Only sessions with a live agent operation. */
+  running?: boolean;
+  limit?: number;
+  /** The last row of the previous page, as `<created>:<id>`. */
+  cursor?: string;
+};
+
+/** One session under its execution in the sidebar: the fields its line shows. */
+export type SessionGroupSession = {
+  conversation: number;
+  run: number;
+  session: string;
+  agent: string | null;
+  state: SessionState;
+};
+
+/** One workflow execution of the sidebar, with the sessions the filters leave in it. */
+export type SessionGroupRow = {
+  id: number;
+  workflow: string;
+  version: number;
+  status: RunStatus;
+  startKey: string;
+  created: number;
+  /** Matching sessions in this execution, including the ones beyond `items`. */
+  sessions: number;
+  /** How many of the matching sessions have a live agent operation. */
+  running: number;
+  /** Matching sessions left out because one group lists at most 100. */
+  more: number;
+  items: SessionGroupSession[];
+};
+
+export type SessionGroupsPage = { groups: SessionGroupRow[]; cursor?: string; pending: number };
 
 export type SummaryQuery = { since?: number; until?: number };
 
@@ -100,6 +146,9 @@ export type IndexInfo = {
 export type Search = {
   executions(query?: ExecutionQuery): Promise<ExecutionPage>;
   sessions(query?: SessionQuery): Promise<SessionPage>;
+  sessionGroups(query?: SessionGroupsQuery): Promise<SessionGroupsPage>;
+  /** The agent names that have sessions, sorted; an agent the app no longer defines stays. */
+  agents(): Promise<string[]>;
   summary(query?: SummaryQuery): Promise<SummaryAnswer>;
   info(): Promise<IndexInfo>;
 };

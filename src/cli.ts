@@ -20,6 +20,9 @@ import type {
   SessionPage,
   SummaryAnswer,
 } from "./index/search.ts";
+import type { WorkspaceInfo } from "./engine/environments.ts";
+import { pullMcp } from "./host/mcp/pull.ts";
+import { loginMcp, logoutMcp, statusMcp } from "./host/mcp/login.ts";
 import type { WorkflowEvent } from "./engine/events.ts";
 import { errorText } from "./engine/bounds.ts";
 import { isApp, type App } from "./host/app.ts";
@@ -46,6 +49,12 @@ const USAGE = `Usage:
   pi-workflows summary [--since TIME] [--until TIME] [--url URL] [--json]
   pi-workflows retry <run-id> [--by NAME] [--url URL] [--json]
   pi-workflows info [--url URL] [--json]
+  pi-workflows workspaces [--url URL] [--json]
+  pi-workflows workspaces rm <execution> [--url URL] [--json]
+  pi-workflows mcp pull <app file>
+  pi-workflows mcp login <app file> <server>
+  pi-workflows mcp logout <app file> <server>
+  pi-workflows mcp status <app file>
 
 The client commands read PI_WORKFLOWS_TOKEN; serve reads the token from the app file or that variable.
 Times are epoch milliseconds or ISO 8601.
@@ -130,6 +139,12 @@ async function run(argv: string[]): Promise<number> {
         return 0;
       case "info":
         await commandInfo(args, line.values);
+        return 0;
+      case "workspaces":
+        await commandWorkspaces(args, line.values);
+        return 0;
+      case "mcp":
+        await commandMcp(args);
         return 0;
       default:
         throw new Error(`Unknown command "${String(command)}"`);
@@ -235,6 +250,7 @@ async function serveApp(args: string[]): Promise<void> {
       workflows: [...app.workflows],
       agents: [...app.agents],
       environments: { ...app.environments },
+      ...(app.mcp === undefined ? {} : { mcp: app.mcp }),
       schedules: [...app.schedules],
       models: app.models,
       defaultModel: app.defaultModel,
@@ -427,6 +443,48 @@ async function commandInfo(args: string[], values: CommandValues): Promise<void>
   writeAnswer(client, text, (body) => infoText(asInfo(body)));
 }
 
+async function commandWorkspaces(args: string[], values: CommandValues): Promise<void> {
+  const client = clientConfig(values);
+  if (args[0] === "rm") {
+    if (args.length !== 2) throw new Error("workspaces rm needs one execution ID");
+    const id = Number(args[1]);
+    if (!Number.isInteger(id) || id <= 0) throw new Error(`Invalid execution ID "${String(args[1])}"`);
+    const text = await request(client, "DELETE", `workspaces/${String(id)}`);
+    writeAnswer(client, text, (body) => {
+      const answer = body as { execution: number; result: string };
+      return `execution ${safe(answer.execution)} workspaces ${safe(answer.result)}`;
+    });
+    return;
+  }
+  if (args.length !== 0) throw new Error("workspaces takes only rm or its options");
+  const text = await request(client, "GET", "workspaces");
+  writeAnswer(client, text, (body) => workspacesText(asWorkspaces(body)));
+}
+
+async function commandMcp(args: string[]): Promise<void> {
+  const [command, file, server] = args;
+  if (command === undefined || file === undefined) {
+    throw new Error("mcp needs pull, login, logout or status and an app file");
+  }
+  if (command !== "pull" && command !== "login" && command !== "logout" && command !== "status") {
+    throw new Error(`Unknown mcp command "${command}"`);
+  }
+  const app = await loadApp(file);
+  if (command === "pull") {
+    if (server !== undefined) throw new Error("mcp pull takes one app file");
+    const result = await pullMcp(app);
+    if (result.failed > 0 && result.pulled === 0) throw new Error("No MCP server could be pulled");
+    return;
+  }
+  if (command === "status") {
+    await statusMcp(app);
+    return;
+  }
+  if (server === undefined) throw new Error(`mcp ${command} needs a server name`);
+  if (command === "login") await loginMcp(app, server);
+  else await logoutMcp(app, server);
+}
+
 async function commandEvents(args: string[], values: CommandValues): Promise<void> {
   if (args.length !== 1) throw new Error("events needs one run ID");
   const client = clientConfig(values);
@@ -464,6 +522,21 @@ async function commandSend(args: string[], values: CommandValues): Promise<void>
   writeAnswer(client, text, () => deliverText(result));
 }
 
+type WorkspacesAnswer = { workspaces: WorkspaceInfo[] };
+
+function asWorkspaces(value: unknown): WorkspacesAnswer {
+  return value as WorkspacesAnswer; // the server this CLI talks to writes this shape
+}
+
+function workspacesText(answer: WorkspacesAnswer): string {
+  const lines = answer.workspaces.map(
+    (workspace) =>
+      `${safe(workspace.executionId)} ${safe(workspace.workspace)} image=${safe(workspace.image)} ` +
+      `state=${safe(workspace.state)} age=${safe(Math.round(workspace.ageMs / 1000))}s kept=${workspace.kept ? "yes" : "no"}`,
+  );
+  return lines.length === 0 ? "no workspaces" : lines.join("\n");
+}
+
 function clientConfig(values: CommandValues): ClientConfig {
   const baseText = values.url ?? DEFAULT_URL;
   let parsed: URL;
@@ -487,7 +560,7 @@ function clientConfig(values: CommandValues): ClientConfig {
 }
 
 /** One HTTP request; a refused connection and a non-2xx answer both become an error without a stack. */
-async function request(client: ClientConfig, method: "GET" | "POST", path: string, body?: unknown): Promise<string> {
+async function request(client: ClientConfig, method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<string> {
   let response: Response;
   try {
     response = await fetch(new URL(path, client.base), {
@@ -563,8 +636,11 @@ function asSummary(value: unknown): SummaryAnswer {
   return value as SummaryAnswer; // the server this CLI talks to writes this shape
 }
 
-function asInfo(value: unknown): IndexInfo {
-  return value as IndexInfo; // the server this CLI talks to writes this shape
+type McpInfo = { server: string; place: string; state: string; lastError: string | null };
+type InfoAnswer = IndexInfo & { mcp?: McpInfo[] };
+
+function asInfo(value: unknown): InfoAnswer {
+  return value as InfoAnswer; // the server this CLI talks to writes this shape
 }
 
 function asSessions(value: unknown): SessionsResult {
@@ -636,13 +712,19 @@ function showText(execution: Execution, sessions: SessionsResult): string {
           safe(
             `  run ${group.runId} session=${session.session} agent=${session.agent ?? "-"} model=${model} ` +
               `tokens=${session.usage.totalTokens} cost=${session.usage.cost} thinking=${session.thinking ?? "-"} ` +
-              `tools=[${session.tools.join(", ")}]`,
+              `tools=[${session.tools.join(", ")}]${workspaceSuffix(session.environment)}`,
           ),
         );
       }
     }
   }
   return lines.length === 0 ? "no runs" : lines.join("\n");
+}
+
+function workspaceSuffix(environment: unknown): string {
+  if (typeof environment !== "object" || environment === null || Array.isArray(environment)) return "";
+  const workspace = (environment as Record<string, unknown>)["workspace"]; // a stored JSON reference
+  return typeof workspace === "string" ? ` workspace=${safe(workspace)}` : "";
 }
 
 function printRun(
@@ -761,7 +843,7 @@ function summaryText(answer: SummaryAnswer): string {
   return lines.join("\n");
 }
 
-function infoText(info: IndexInfo): string {
+function infoText(info: InfoAnswer): string {
   const indexed = info.index.indexed === null ? "-" : String(info.index.indexed);
   const lines = [
     `version ${safe(info.version)}`,
@@ -776,6 +858,12 @@ function infoText(info: IndexInfo): string {
       .map(([status, count]) => `${status}=${count}`)
       .join(" ");
     lines.push(`executions ${counts}`);
+  }
+  for (const server of info.mcp ?? []) {
+    lines.push(
+      `mcp ${safe(server.server)} place=${safe(server.place)} state=${safe(server.state)}` +
+        `${server.lastError === null ? "" : ` error=${safe(server.lastError)}`}`,
+    );
   }
   return lines.join("\n");
 }
@@ -893,6 +981,8 @@ function reportWhere(report: HostReport): string {
   if (report.kind === "webhook_error") return ` webhook ${safe(report.path)}`;
   if (report.kind === "schedule_error") return ` schedule ${safe(report.name)}`;
   if (report.kind === "index_error") return " index";
+  if (report.kind === "environment_error") return " environment";
+  if (report.kind === "mcp_error") return ` mcp ${safe(report.server)}`;
   if ("task" in report && report.task !== undefined) {
     return ` task ${safe(report.task.kind)} ${safe(report.task.id)}`;
   }

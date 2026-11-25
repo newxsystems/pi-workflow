@@ -50,9 +50,14 @@ export type {
   IndexInfo,
   IndexState,
   Search,
+  SessionGroupRow,
+  SessionGroupSession,
+  SessionGroupsPage,
+  SessionGroupsQuery,
   SessionPage,
   SessionQuery,
   SessionRow,
+  SessionState,
   StatusCounts,
   SummaryAnswer,
   SummaryQuery,
@@ -60,7 +65,15 @@ export type {
   TriggerKind,
 } from "./index/search.ts";
 export type { Trigger } from "./engine/run-doc.ts";
-export type { EnvironmentDefinition, EnvironmentReference } from "./engine/environments.ts";
+export type {
+  EnvironmentDefinition,
+  EnvironmentReference,
+  EnvironmentScope,
+  WorkspaceCommandResult,
+  WorkspaceHandle,
+  WorkspaceInfo,
+  WorkspaceRemoval,
+} from "./engine/environments.ts";
 export { sessionOf } from "./engine/session-doc.ts";
 export type { SessionDocState } from "./engine/session-doc.ts";
 export type { WorkflowEvent } from "./engine/events.ts";
@@ -71,6 +84,19 @@ export { defineApp } from "./host/app.ts";
 export type { App, AppDefinition, AppHttp } from "./host/app.ts";
 export { serveHttp } from "./host/http.ts";
 export { localEnvironment } from "./host/local-environment.ts";
+export { dockerEnvironment } from "./host/docker/docker-environment.ts";
+export type { DockerEnvironmentOptions } from "./host/docker/docker-environment.ts";
+export { mcpHttp, mcpStdio } from "./host/mcp/definitions.ts";
+export type {
+  McpEnvValue,
+  McpHttpDefinition,
+  McpOAuthConfig,
+  McpServerDefinition,
+  McpStdioDefinition,
+} from "./host/mcp/definitions.ts";
+export type { McpOptions, McpRuntime } from "./host/mcp/runtime.ts";
+export type { McpServerState } from "./host/mcp/manager.ts";
+export type { AgentMcp } from "./engine/agents.ts";
 export { openModels } from "./host/models.ts";
 export type { HttpCloseOptions, HttpServer, ServeHttpOptions, WebUi, WebUiAsset } from "./host/http.ts";
 export { bearerToken, defineWebhook, hmacSha256 } from "./triggers/webhook.ts";

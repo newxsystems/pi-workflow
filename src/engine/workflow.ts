@@ -12,6 +12,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { compile, type Schema, type Static, unknown } from "@earendil-works/pi-schema";
 import { AgentStep, DEFAULT_AGENT_TIMEOUT_MS, type AgentInput } from "./agent-step.ts";
+import { agentHost } from "./agents.ts";
 import { boundValue, errorText, jsonBytes, jsonProblemText, MAX_OPERATIONS, toJsonValue } from "./bounds.ts";
 import type {
   AgentOptions,
@@ -37,8 +38,10 @@ import type {
   StepState,
   WorkflowState,
 } from "./state.ts";
+import { HostLimits } from "./slots.ts";
 import { StepRunner } from "./steps.ts";
 import { createWaitTask, Timer } from "./waits.ts";
+import { openWorkspace } from "./workspace.ts";
 
 /** The largest note data value the event log accepts. */
 const MAX_NOTE_BYTES = 64 * 1024;
@@ -116,6 +119,9 @@ export function defineWorkflow<S extends Schema, R extends JsonValue>(definition
       finish: (task, runtime, context) => finish(task, runtime, context),
     },
     abort: async (task, runtime, context) => {
+      // Resolve the host before the terminal commit; a task runtime may refuse reads after it.
+      const limits = await runtime.snapshot(HostLimits, context).catch(() => undefined);
+      const runHost = limits === undefined ? undefined : agentHost(limits.hostId);
       const seed = initialRunDoc({
         id: task.id,
         executionId: task.input.executionId ?? task.id,
@@ -143,6 +149,13 @@ export function defineWorkflow<S extends Schema, R extends JsonValue>(definition
         await appendEvents(tx, runtime.conversationId, events);
         return { status: "terminal", outcome: { status: "aborted" } };
       }, context);
+      if (task.input.runId === undefined) {
+        try {
+          runHost?.executionEnded?.(task.input.executionId ?? task.id);
+        } catch {
+          // Cleanup is background work; the next open retries it.
+        }
+      }
     },
   });
   return {
@@ -165,6 +178,18 @@ async function execute<I extends JsonValue, R extends JsonValue>(
   const checkpoint = task.state.checkpoint;
   let progress = checkpoint.progress;
   const executionId = task.input.executionId ?? task.id;
+  const limits = await runtime.snapshot(HostLimits, context).catch(() => undefined);
+  const runHost = limits === undefined ? undefined : agentHost(limits.hostId);
+  const databaseId = limits?.databaseId ?? "";
+  // Only a top-level run ends an execution; a child ending is not its execution's end.
+  const notifyEnded = (): void => {
+    if (task.input.runId !== undefined) return;
+    try {
+      runHost?.executionEnded?.(executionId);
+    } catch {
+      // Cleanup is background work; a failure is reported by the environment and retried at the next open.
+    }
+  };
   const stored = await runtime.snapshot(RunDoc, runtime.conversationId, String(task.id), context);
   if (stored === undefined) throw new Error(`Run document ${String(task.id)} is missing`);
   const seed: RunDocState = { ...stored };
@@ -569,6 +594,14 @@ async function execute<I extends JsonValue, R extends JsonValue>(
     timer,
     commitStep,
     touch,
+    workspace: (reference, signal) => {
+      if (runHost === undefined) throw new Error("The host that owns this run is not open");
+      return openWorkspace(runHost.environments, reference, {
+        databaseId,
+        executionId,
+        conversationId: runtime.conversationId,
+      }, signal);
+    },
     commitFailed: (error) => {
       stepCommitError = error;
       touch();
@@ -921,6 +954,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
       }, context),
     );
     if (written !== undefined) markWritten(written);
+    notifyEnded();
   };
 
   if (fatalMessage !== undefined) {
@@ -974,6 +1008,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
 
   await stepRunner.stop();
   let parked = false;
+  let conflictEnded = false;
   let written: WrittenChanges | undefined;
   await serialize(() =>
     runtime.commit(async (tx) => {
@@ -986,6 +1021,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
           events.push({ seq: nextEventSeq(), event });
         }
         await appendInOrder(tx, events);
+        conflictEnded = true;
         return { status: "terminal", outcome: { status: "failed", error: { message: conflict } } };
       }
       const on = new Set<TaskId>(live);
@@ -1010,6 +1046,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
   if (written !== undefined) {
     markWritten(written);
     if (parked) committed();
+    if (conflictEnded) notifyEnded();
   }
   if (parked) {
     for (const refused of refusedEvents) {
@@ -1046,6 +1083,10 @@ async function finish(
   const live = await runtime.ownedTasks(context);
   for (const owned of live) await runtime.abortOwned(owned.id, context);
   const endedAt = runtime.now();
+  const limits = task.input.runId === undefined
+    ? await runtime.snapshot(HostLimits, context).catch(() => undefined)
+    : undefined;
+  const runHost = limits === undefined ? undefined : agentHost(limits.hostId);
   const seed = initialRunDoc({
     id: task.id,
     executionId: task.input.executionId ?? task.id,
@@ -1071,6 +1112,13 @@ async function finish(
       outcome: { status: "completed", result: task.state.checkpoint.result },
     };
   }, context);
+  if (task.input.runId === undefined) {
+    try {
+      runHost?.executionEnded?.(task.input.executionId ?? task.id);
+    } catch {
+      // Cleanup is background work; the next open retries it.
+    }
+  }
 }
 
 function createAgentTask(

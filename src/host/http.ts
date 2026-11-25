@@ -15,7 +15,7 @@ import type {
 import type { Workflow } from "../engine/context.ts";
 import { tagProblem } from "../engine/tags.ts";
 import type { RunId, RunStatus } from "../engine/runs.ts";
-import { BadFilter, IndexUnavailable, type ExecutionQuery, type SummaryQuery, type SessionQuery, type TriggerKind } from "../index/search.ts";
+import { BadFilter, IndexUnavailable, type ExecutionQuery, type SessionGroupsQuery, type SummaryQuery, type SessionQuery, type TriggerKind } from "../index/search.ts";
 import { constantTimeTextEqual } from "../triggers/compare.ts";
 import { withTimeLimit } from "../triggers/timeout.ts";
 import type { WebhookAction, WebhookDefinition, WebhookRequest } from "../triggers/webhook.ts";
@@ -237,9 +237,13 @@ function apiPath(path: string): boolean {
     path === "/workflows" ||
     path === "/runs" ||
     path === "/sessions" ||
+    path === "/session-groups" ||
+    path === "/agents" ||
     path === "/executions" ||
     path === "/summary" ||
     path === "/info" ||
+    path === "/workspaces" ||
+    path.startsWith("/workspaces/") ||
     path === "/ui" ||
     path.startsWith("/ui/") ||
     path.startsWith("/workflows/") ||
@@ -327,7 +331,16 @@ function isReadPath(segments: readonly string[]): boolean {
   const first = segments[0];
   const third = segments[2];
   if (first === "workflows") return segments.length === 1;
-  if (first === "executions" || first === "summary" || first === "info") return segments.length === 1;
+  if (
+    first === "executions" ||
+    first === "summary" ||
+    first === "info" ||
+    first === "workspaces" ||
+    first === "session-groups" ||
+    first === "agents"
+  ) {
+    return segments.length === 1;
+  }
   if (first === "sessions") {
     if (segments.length === 1) return true;
     if (segments.length !== 3) return false;
@@ -497,7 +510,32 @@ async function serveApi(
   if (segments[0] === "info" && segments.length === 1) {
     if (!method(request, response, "GET")) return;
     // Info always answers, also while the index starts or is unavailable.
-    sendJson(response, 200, await host.search.info());
+    sendJson(response, 200, { ...(await host.search.info()), mcp: host.mcpServers() });
+    return;
+  }
+  if (segments[0] === "workspaces") {
+    if (segments.length === 1) {
+      if (!method(request, response, "GET")) return;
+      sendJson(response, 200, { workspaces: await host.workspaces() });
+      return;
+    }
+    if (segments.length === 2) {
+      if (request.method !== "DELETE") {
+        sendError(response, 405, "Method not allowed");
+        return;
+      }
+      const id = runId(segments[1]);
+      if (id === undefined) {
+        sendError(response, 404, "Not found");
+        return;
+      }
+      const result = await host.removeWorkspaces(id);
+      if (result.result === "not_found") sendError(response, 404, "Not found");
+      else if (result.result === "refused") sendError(response, 409, result.message);
+      else sendJson(response, 200, { execution: id, result: result.result });
+      return;
+    }
+    sendError(response, 404, "Not found");
     return;
   }
   if (segments[0] === "sessions" && segments.length === 1) {
@@ -508,6 +546,21 @@ async function serveApi(
       return;
     }
     await searchAnswer(response, () => host.search.sessions(query.value));
+    return;
+  }
+  if (segments[0] === "session-groups" && segments.length === 1) {
+    if (!method(request, response, "GET")) return;
+    const query = sessionGroupsQuery(url);
+    if ("problem" in query) {
+      sendError(response, 422, query.problem);
+      return;
+    }
+    await searchAnswer(response, () => host.search.sessionGroups(query.value));
+    return;
+  }
+  if (segments[0] === "agents" && segments.length === 1) {
+    if (!method(request, response, "GET")) return;
+    await searchAnswer(response, () => host.search.agents());
     return;
   }
   if (segments[0] === "runs") {
@@ -1295,6 +1348,47 @@ function sessionQuery(url: URL): { value: SessionQuery } | { problem: string } {
       ...page.query,
     },
   };
+}
+
+/** The sidebar's filters: text at most 200 characters, agent names, running, and a `created:id` cursor. */
+function sessionGroupsQuery(url: URL): { value: SessionGroupsQuery } | { problem: string } {
+  const text = url.searchParams.get("text");
+  if (text !== null && text.length > 200) {
+    return { problem: `Invalid text: at most 200 characters, not ${text.length}` };
+  }
+  const agents: string[] = [];
+  for (const agent of url.searchParams.getAll("agent")) {
+    if (agent === "") return { problem: "Invalid agent: it must not be empty" };
+    if (!agents.includes(agent)) agents.push(agent);
+  }
+  const runningText = url.searchParams.get("running");
+  if (runningText !== null && runningText !== "true") return { problem: `Invalid running: ${runningText}` };
+  const limitText = url.searchParams.get("limit");
+  let limit: number | undefined;
+  if (limitText !== null) {
+    const parsed = integerText(limitText);
+    if (parsed === undefined || parsed < 1 || parsed > 100) {
+      return { problem: `Invalid limit: ${limitText} (at most 100)` };
+    }
+    limit = parsed;
+  }
+  const cursor = url.searchParams.get("cursor");
+  if (cursor !== null && !groupCursorText(cursor)) return { problem: `Invalid cursor: ${cursor}` };
+  return {
+    value: {
+      ...(text === null ? {} : { text }),
+      ...(agents.length === 0 ? {} : { agents }),
+      ...(runningText === null ? {} : { running: true }),
+      ...(limit === undefined ? {} : { limit }),
+      ...(cursor === null ? {} : { cursor }),
+    },
+  };
+}
+
+function groupCursorText(text: string): boolean {
+  const match = /^(\d+):(\d+)$/.exec(text);
+  if (match === null) return false;
+  return Number.isSafeInteger(Number(match[1])) && Number.isSafeInteger(Number(match[2]));
 }
 
 function summaryQuery(url: URL): { value: SummaryQuery } | { problem: string } {

@@ -31,6 +31,13 @@ export const SparkIcon = ({ size = 18 }: { size?: number }) => (
   </Icon>
 );
 
+export const SidebarIcon = ({ size = 18 }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M9 4v16" />
+  </Icon>
+);
+
 export const CommentIcon = () => (
   <Icon>
     <path d="M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z" />

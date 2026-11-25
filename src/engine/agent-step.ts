@@ -28,7 +28,7 @@ import {
 import { agentHost, type AgentDefinition, type AgentHost } from "./agents.ts";
 import { errorText } from "./bounds.ts";
 import { appendEvents, opEndedEvent } from "./events.ts";
-import { isEnvironmentReference, sameJson } from "./environments.ts";
+import { isEnvironmentReference, sameJson, type EnvironmentScope } from "./environments.ts";
 import type { DeclaredFinish } from "./finish-tools.ts";
 import { forgetOpenStep, rememberOpenStep } from "./open-steps.ts";
 import { SessionDoc, type SessionDocState } from "./session-doc.ts";
@@ -88,14 +88,19 @@ function planOf(
   host: AgentHost,
   finish: DeclaredFinish,
 ): ToolPlan {
+  const mcpTools = host.mcp?.toolsFor(definition) ?? [];
   const tools = [
     ...definition.tools,
     finish.tool,
     GiveUpTool,
     ...(hasEnvironment ? environmentTools(definition, host) : []),
+    ...mcpTools,
   ];
   return {
-    extensions: extensionList(hasEnvironment, host, finish),
+    extensions: [
+      ...extensionList(hasEnvironment, host, finish),
+      ...(mcpTools.length > 0 && host.mcp !== undefined ? [host.mcp.extension] : []),
+    ],
     tools,
     names: tools.map((tool) => tool.name),
   };
@@ -144,6 +149,7 @@ async function prepare(
   input: AgentInput,
   session: Readonly<SessionDocState>,
   hostId: string,
+  scope: EnvironmentScope,
 ): Promise<Prepared | { problem: string }> {
   const host = agentHost(hostId);
   if (host === undefined) {
@@ -166,13 +172,17 @@ async function prepare(
     }
     let problem: string | undefined;
     try {
-      problem = await kind.check(environment);
+      problem = await kind.check(environment, scope);
     } catch (error) {
       problem = errorText(error);
     }
     if (problem !== undefined) {
       return { problem: `Environment of session "${input.session}" is refused: ${problem}` };
     }
+  }
+  const mcpProblem = host.mcp?.checkEnvironment(definition, environment);
+  if (mcpProblem !== undefined) {
+    return { problem: `MCP of session "${input.session}" is refused: ${mcpProblem}` };
   }
   return {
     host,
@@ -344,7 +354,11 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
         await failStep(task, runtime, context, "The host limits document has no host id");
         return;
       }
-      const prepared = await prepare(task.input, session, limits.hostId);
+      const prepared = await prepare(task.input, session, limits.hostId, {
+        databaseId: limits.databaseId ?? "",
+        executionId: session.executionId,
+        conversationId: task.input.conversationId,
+      });
       if ("problem" in prepared) {
         await failStep(task, runtime, context, prepared.problem);
         return;

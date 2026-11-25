@@ -15,7 +15,7 @@ TypeScript.
 7. Limits on how many agents run at once.
 8. Enough recorded data, with tags, to see later what happened in every execution, grouped with all its sessions.
 
-Not goals for now: several machines, containers, hot reload of workflow code, pi CLI extensions inside agents, tests
+Not goals for now: several machines, hot reload of workflow code, pi CLI extensions inside agents, tests
 (owner decision), multi-tenant isolation, a live web UI that writes (M5 is a read-only session viewer).
 
 ## 2. Decisions
@@ -23,7 +23,7 @@ Not goals for now: several machines, containers, hot reload of workflow code, pi
 | # | Decision | Why |
 |---|---|---|
 | D1 | `@earendil-works/pi-durable` is the engine. A thin layer on top gives plain-code workflows. | Raw `defineTask` phase machines get hard to follow with loops and parallel branches. |
-| D2 | Agents run in the host process on Durable. A session may have an **environment** attached, which its shell and file tools use. No containers yet; a container is later one more kind of environment. | Owner decision. Agents resume mid-session after a crash. |
+| D2 | Agents run in the host process on Durable. A session may have an **environment** attached, which its shell and file tools use: `local` (M3) or a Docker workspace (M6). The agent loop, models and credentials stay on the host. | Owner decision. Agents resume mid-session after a crash. |
 | D3 | One shared SQLite database. `openHost()` takes the path, so splitting per project later is configuration. | Owner decision. The agent limit is then global without extra work. |
 | D4 | One machine, one writer process, protected by a process lock. | Owner decision. Durable supports one writer per storage. |
 | D5 | All `@earendil-works/*` packages pinned to exactly `1.6.0`. | Durable is experimental; `main` already differs from npm. |
@@ -130,7 +130,9 @@ The reviewer traces each one through the code, including a crash between any two
 - **I16 Tools.** A session is offered exactly its agent's tools plus `finish` and `give_up`, and the agent's environment
   tools only when an environment is attached (M3).
 - **I17 Secrets.** The framework never stores, logs or returns a credential, and a command in a `local` environment gets
-  only the listed variables of the host (M3).
+  only the listed variables of the host (M3). M6 makes one exception: the owner's MCP OAuth file, read by the host (E9).
+- **I18 Containers.** An agent with a `docker` environment reaches only its own workspace, the network its host
+  definition allows, and the tools its definition lists. I16 and I17 hold for MCP tools too.
 
 ## 6. Source layout
 
@@ -151,6 +153,8 @@ src/
   host/host.ts           openHost(): storage, registry, harness, schedules
   host/http.ts           HTTP server
   host/lock.ts           process lock
+  host/docker/           the Docker environment kind: one container per execution and workspace
+  host/mcp/              MCP server definitions, the lock file, OAuth, the manager and its tools
   agents/                agent definitions (M3)
   env/                   environments a session can have attached (M3)
   cli.ts                 command line
@@ -225,10 +229,17 @@ archive). It is built when the size asks for it.
 A read-only browser UI adopted from p2: executions, the run tree, sessions and live transcripts, served by the same host
 on the same port. It reads the HTTP API and never the Durable storage directly.
 
-### M6 Docker environments and MCP — `docs/tasks/m6-environments-mcp.md`, not started
+### M6 Docker environments and MCP — `docs/tasks/m6-environments-mcp.md`
 
 One container per workspace for an agent's shell and file tools, and MCP servers, local (inside the container) and remote,
-with OAuth sign-in. I18 and the changes to D2 and I17 come with it.
+with OAuth sign-in. I18 and the changes to D2 and I17 come with it. The lock file is the only source of MCP tools, so a
+crash can declare them again before any server connects.
+
+### M6b A session sidebar in the web UI — `docs/tasks/m6b-ui-sidebar.md`
+
+A sidebar beside every screen lists workflow executions with their sessions, newest first. Agent toggles, a Running
+switch and a search over workflow names and start keys filter in the index; a session opens its transcript. The three
+screens, their routes and their contents stay as they are, and the UI stays read-only.
 
 ### M7 Port `crm-research` — not started
 
@@ -237,7 +248,8 @@ It acts on a real system (CRM rows). It starts only after the owner says so, and
 ### Not planned
 
 Writing from the web UI (send, cancel, retry, approve), websockets, Chord RPC beyond what the transcript renderer needs,
-and anything in the UI that reads the SQLite files.
+and anything in the UI that reads the SQLite files. MCP resources, prompts, sampling, elicitation, legacy SSE, servers
+found at run time, a UI for MCP settings, Gondolin, remote Docker and other runtimes are out of M6.
 
 The coding workflow (`newx-coding`) is not part of this project (owner decision, 2026-11-25).
 

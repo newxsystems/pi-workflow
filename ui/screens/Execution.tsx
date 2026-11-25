@@ -136,6 +136,7 @@ function OperationRow({ operation }: { operation: ExecutionOperation }) {
 }
 
 function SessionRow({ session }: { session: SessionInfo }) {
+  const workspace = workspaceOf(session.environment);
   return (
     <li>
       <a className="session-row" href={`/ui/c/${session.conversationId}?execution=${session.executionId}`}>
@@ -144,11 +145,18 @@ function SessionRow({ session }: { session: SessionInfo }) {
           agent {session.agent ?? "-"} · model{" "}
           {session.model === null ? "-" : `${session.model.provider}/${session.model.modelId}`} ·{" "}
           {session.usage.totalTokens} tokens · {session.usage.cost.toFixed(4)}
+          {workspace === undefined ? "" : ` · workspace ${workspace}`}
         </span>
         {session.tags["role"] !== undefined && <span className="tag">role={session.tags["role"]}</span>}
       </a>
     </li>
   );
+}
+
+function workspaceOf(environment: unknown): string | undefined {
+  if (typeof environment !== "object" || environment === null || Array.isArray(environment)) return undefined;
+  const workspace = (environment as Record<string, unknown>)["workspace"]; // a stored JSON reference
+  return typeof workspace === "string" ? workspace : undefined;
 }
 
 function firstLine(text: string): string {

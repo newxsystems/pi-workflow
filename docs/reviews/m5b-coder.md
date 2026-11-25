@@ -78,3 +78,10 @@ node data/m5b/restart-b.ts   # restarted result: {"text":"survived"}
 node data/m5b/schemas.ts     # schemas result: {"a":"ok","b":"ok","c":"ok","d":2}
 ```
 The probes and their databases lived under `data/m5b/`, now removed; `data/` is empty. No test file, no real model call, no `auth.json` read, no new dependency, no commit. `pnpm check`, the examples, serve, probe, schemas and restart-b exited 0; restart-a exited 137 by design (`SIGKILL`).
+
+## Two corrections made in M6
+- `src/engine/open-steps.ts`: `OpenSteps` no longer keeps `checkpointWhen: () => false`. A session-wide document that
+  gets two entries per agent step would never be rebased, so every later read would replay every step ever run. It now
+  rebases like `RunDoc`: a base stores every open step, a delta stores the entry that changed.
+- `src/engine/answer.ts`: `finishParameters` adds `$id` only when the step schema contains a `$ref` and has no root
+  `$id`. Without `$ref` the declared `value` is the step schema exactly as written, because some providers refuse `$id`.

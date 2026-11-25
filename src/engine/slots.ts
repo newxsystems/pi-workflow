@@ -23,13 +23,13 @@ export const Slots = defineDoc<SlotState>({
 export const SlotFree = defineSignal({ name: "wf.slot-free", version: 1, schema: obj({}) });
 
 /** The current host's agent limit and its fresh id, written by openHost before scheduling resumes. */
-export type HostLimitsState = { agents: number; hostId: string };
+export type HostLimitsState = { agents: number; hostId: string; databaseId: string };
 
 export const HostLimits = defineDoc<HostLimitsState>({
   kind: "wf.host-limits",
   version: 1,
   scope: "session",
-  initial: () => ({ agents: 1, hostId: "" }),
+  initial: () => ({ agents: 1, hostId: "", databaseId: "" }),
   checkpointWhen: () => false,
 });
 

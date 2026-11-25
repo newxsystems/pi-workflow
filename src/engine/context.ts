@@ -2,12 +2,15 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Task, TaskId, TaskOutcome } from "@earendil-works/pi-durable";
 import type { Schema, Static } from "@earendil-works/pi-schema";
+import type { EnvironmentReference, WorkspaceHandle } from "./environments.ts";
 import type { RunTaskInput, WorkflowState } from "./state.ts";
 
-/** What an inline step is told about its current attempt. */
+/** What an inline step is told about its current attempt, including a handle on a session's environment. */
 export type StepInfo = {
   signal: AbortSignal;
   attempt: number;
+  /** The same environment a session with this reference uses; host code runs commands and moves files there. */
+  workspace(reference: EnvironmentReference): Promise<WorkspaceHandle>;
 };
 
 /** Options of `ctx.step`. */

@@ -40,8 +40,11 @@ import {
   type ExecutionQuery,
   type IndexInfo,
   type Search,
+  type SessionGroupsPage,
+  type SessionGroupsQuery,
   type SessionPage,
   type SessionQuery,
+  type SessionState,
   type SummaryAnswer,
   type SummaryQuery,
 } from "./search.ts";
@@ -253,6 +256,7 @@ export function createIndexer(options: IndexerOptions): Indexer {
       if (record !== undefined) rememberConversation(record.conversationId, id);
       for (const session of sessionInfos) rememberConversation(session.conversationId, id);
       const times = sessionTimes(nodes);
+      const states = sessionStates(nodes);
       const sessionRows: IndexSession[] = [];
       let tokens = 0;
       let cost = 0;
@@ -272,6 +276,7 @@ export function createIndexer(options: IndexerOptions): Indexer {
           tools: session.tools,
           created: time?.created ?? null,
           ended: time?.ended ?? null,
+          state: states.get(sessionKey(session.runId, session.session)) ?? "done",
           input: session.usage.input,
           output: session.usage.output,
           cacheRead: session.usage.cacheRead,
@@ -452,6 +457,17 @@ export function createIndexer(options: IndexerOptions): Indexer {
         ...(page.cursor === undefined ? {} : { cursor: page.cursor }),
         pending: pendingCount(),
       };
+    },
+    async sessionGroups(query: SessionGroupsQuery = {}): Promise<SessionGroupsPage> {
+      const page = await withStore((store) => store.sessionGroups(query));
+      return {
+        groups: page.rows,
+        ...(page.cursor === undefined ? {} : { cursor: page.cursor }),
+        pending: pendingCount(),
+      };
+    },
+    async agents(): Promise<string[]> {
+      return withStore((store) => store.agents());
     },
     async summary(query: SummaryQuery = {}): Promise<SummaryAnswer> {
       const workflows = await withStore((store) => store.summary(query));
@@ -687,6 +703,42 @@ function flatten(runs: readonly ExecutionRun[]): ExecutionRun[] {
 
 function sessionKey(runId: number, session: string): string {
   return `${runId}:${session}`;
+}
+
+/**
+ * Each session's state from its own agent operations: a live one wins (the agent works, waits for a slot or waits to
+ * retry), then failed, cancelled and done. A session's `ended` cannot show this, because a shared session ends its
+ * first step while its second still works.
+ */
+function sessionStates(nodes: readonly ExecutionRun[]): Map<string, SessionState> {
+  const states = new Map<string, SessionState>();
+  for (const node of nodes) {
+    for (const operation of node.operations) {
+      if (operation.kind !== "agent" || operation.session === null) continue;
+      const key = sessionKey(node.id, operation.session);
+      states.set(key, strongerState(states.get(key), sessionStateOf(operation.status, node)));
+    }
+  }
+  return states;
+}
+
+function sessionStateOf(status: string, run: ExecutionRun): SessionState {
+  if (status === "pending" || status === "running" || status === "waiting" || status === "sleeping") {
+    // A run that ended while an operation still looked live did not leave that session running.
+    if (run.status === "cancelled") return "cancelled";
+    if (run.status === "completed" || run.status === "failed") return "failed";
+    return "running";
+  }
+  if (status === "aborted") return "cancelled";
+  if (status === "failed" || status === "faulted" || status === "orphaned") return "failed";
+  return "done";
+}
+
+const STATE_RANK: Record<SessionState, number> = { done: 0, cancelled: 1, failed: 2, running: 3 };
+
+function strongerState(before: SessionState | undefined, next: SessionState): SessionState {
+  if (before === undefined) return next;
+  return STATE_RANK[next] > STATE_RANK[before] ? next : before;
 }
 
 /** Earliest start and latest end of each session's agent operations, both from Durable's task records. */

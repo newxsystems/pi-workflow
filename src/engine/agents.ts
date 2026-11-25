@@ -1,5 +1,6 @@
 // Agent definitions and the per-open host binding that lets an agent step find them without mixing hosts.
 import type { Context } from "@earendil-works/chord/context";
+import type { JsonValue } from "@earendil-works/chord/json";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import {
   defineExtension,
@@ -19,7 +20,7 @@ export const RESERVED_TOOL_NAMES: readonly string[] = ["finish", "give_up", "rea
 export const ENVIRONMENT_TOOL_NAMES = ["read", "write", "edit", "bash"] as const;
 export type EnvironmentToolName = (typeof ENVIRONMENT_TOOL_NAMES)[number];
 
-/** One agent definition: its model, thinking, instructions, tools, environment tools and turn limit. */
+/** One agent definition: its model, thinking, instructions, tools, environment tools, MCP tools and turn limit. */
 export type AgentDefinition = {
   readonly name: string;
   /** Undefined: the host's default model. */
@@ -28,6 +29,8 @@ export type AgentDefinition = {
   readonly instructions: string;
   readonly tools: readonly ToolRegistration[];
   readonly environmentTools: readonly EnvironmentToolName[];
+  /** Locked MCP tools by server name, or `*` for every locked tool of that server. */
+  readonly mcp: Readonly<Record<string, readonly string[] | "*">>;
   readonly maxTurns: number;
 };
 
@@ -39,6 +42,7 @@ export function defineAgent(definition: {
   instructions?: string;
   tools?: readonly ToolRegistration[];
   environmentTools?: readonly EnvironmentToolName[];
+  mcp?: Readonly<Record<string, readonly string[] | "*">>;
   maxTurns?: number;
 }): AgentDefinition {
   if (typeof definition.name !== "string" || definition.name === "") throw new Error("An agent needs a name");
@@ -63,6 +67,21 @@ export function defineAgent(definition: {
     }
     environmentNames.add(name);
   }
+  const mcp: Record<string, readonly string[] | "*"> = {};
+  for (const [server, tools] of Object.entries(definition.mcp ?? {})) {
+    if (!/^[a-z0-9_]{1,24}$/.test(server)) {
+      throw new Error(`Agent "${definition.name}" names an MCP server "${server}"; names match [a-z0-9_]{1,24}`);
+    }
+    if (tools === "*") mcp[server] = "*";
+    else if (Array.isArray(tools) && tools.every((tool) => typeof tool === "string" && tool !== "")) {
+      if (new Set(tools).size !== tools.length) {
+        throw new Error(`Agent "${definition.name}" lists an MCP tool of "${server}" twice`);
+      }
+      mcp[server] = [...tools];
+    } else {
+      throw new Error(`Agent "${definition.name}" mcp "${server}" must be "*" or a list of tool names`);
+    }
+  }
   return {
     name: definition.name,
     ...(definition.model === undefined ? {} : { model: { ...definition.model } }),
@@ -70,9 +89,18 @@ export function defineAgent(definition: {
     instructions: definition.instructions ?? "",
     tools,
     environmentTools,
+    mcp,
     maxTurns,
   };
 }
+
+/** What an open host's MCP configuration gives an agent step: one extension and the tools one agent may use. */
+export type AgentMcp = {
+  readonly extension: Extension;
+  readonly toolsFor: (definition: AgentDefinition) => readonly ToolRegistration[];
+  /** Why this agent's sandbox servers cannot run in the session's environment, or undefined. */
+  readonly checkEnvironment: (definition: AgentDefinition, environment: JsonValue) => string | undefined;
+};
 
 /** What one open host gives its agent steps: the definitions and the tools their conversations select. */
 export type AgentHost = {
@@ -81,6 +109,10 @@ export type AgentHost = {
   readonly hostTools: Extension;
   readonly environmentTools: Extension;
   readonly environments: ReadonlyMap<string, EnvironmentDefinition>;
+  /** A top-level run ended: remove its containers and networks in the background. */
+  readonly executionEnded?: (executionId: number) => void;
+  /** The host's locked MCP tools, when it has MCP servers. */
+  readonly mcp?: AgentMcp;
   /** The per-schema finish extensions this host registered, and the open steps that use them. */
   readonly finishes: FinishExtensions;
   /** The resolved agent of one session conversation, read through the host's open Harness. */

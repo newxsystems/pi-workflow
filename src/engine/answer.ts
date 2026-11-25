@@ -242,9 +242,9 @@ type FinishParameters = {
 };
 
 /**
- * The parameter schema with the step schema under `value`. A schema without `$id` gets one on the same base directory
- * pi-schema uses for a root schema, so its local and relative `$ref`s resolve as they do alone rather than against the
- * wrapper.
+ * The parameter schema with the step schema under `value`. A schema with a `$ref` and without `$id` gets one on the
+ * same base directory pi-schema uses for a root schema, so its local and relative `$ref`s resolve as they do alone
+ * rather than against the wrapper. A schema without `$ref` stays exactly as declared: some providers refuse `$id`.
  */
 function finishParameters(schema: JsonValue, id: string): FinishParameters {
   let value = schema;
@@ -252,11 +252,20 @@ function finishParameters(schema: JsonValue, id: string): FinishParameters {
     typeof schema === "object" &&
     schema !== null &&
     !Array.isArray(schema) &&
-    !Object.hasOwn(schema, "$id")
+    !Object.hasOwn(schema, "$id") &&
+    containsRef(schema)
   ) {
     value = { ...schema, $id: id };
   }
   return { type: "object", properties: { value }, required: ["value"], additionalProperties: false };
+}
+
+/** Whether a JSON Schema uses `$ref` anywhere; only then can a new root `$id` change its meaning. */
+function containsRef(value: JsonValue): boolean {
+  if (Array.isArray(value)) return value.some(containsRef);
+  if (typeof value !== "object" || value === null) return false;
+  if (Object.hasOwn(value, "$ref")) return true;
+  return Object.values(value).some(containsRef);
 }
 
 /** The finish tool of one step schema: its value is that schema, and the answer is stored as the model sent it. */
