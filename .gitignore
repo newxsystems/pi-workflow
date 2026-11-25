@@ -5,3 +5,5 @@ data/
 *.sqlite-wal
 *.lock
 .DS_Store
+
+.env

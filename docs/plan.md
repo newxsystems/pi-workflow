@@ -241,6 +241,11 @@ A sidebar beside every screen lists workflow executions with their sessions, new
 switch and a search over workflow names and start keys filter in the index; a session opens its transcript. The three
 screens, their routes and their contents stay as they are, and the UI stays read-only.
 
+### M6c Limits for schedules — `docs/tasks/m6c-schedule-limits.md` — not started
+
+`maxActive` and `groups` on a schedule limit the runs it started that have not ended. A start that does not fit is not
+stored; the next poll offers it again. What is active is kept in a durable document and changed in the tick's commit.
+
 ### M7 Port `crm-research` — not started
 
 It acts on a real system (CRM rows). It starts only after the owner says so, and runs against test data first.

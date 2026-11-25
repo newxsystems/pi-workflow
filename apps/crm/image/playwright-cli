@@ -1,0 +1,7 @@
+#!/bin/sh
+# Keeps the CLI's config outside the read-only root: copy it to /tmp, then run the real binary.
+set -eu
+dir=/tmp/pwt/.playwright
+mkdir -p "$dir"
+cp /opt/crm/playwright-cli.config.json "$dir/cli.config.json" 2>/dev/null || true
+PWTEST_CLI_GLOBAL_CONFIG=/tmp/pwt exec /usr/local/bin/playwright-cli-real "$@"

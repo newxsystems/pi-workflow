@@ -1,0 +1,106 @@
+// The records this app reads from Twenty and the work item the schedule starts.
+import type { PlanEntry, ResearchKind, ResearchType } from "../rules.ts";
+
+export type Company = {
+  readonly id: string;
+  readonly name: string | null;
+  readonly stage: string | null;
+  readonly doNotContact: boolean | null;
+  readonly researchComplete: boolean | null;
+  readonly contactLevel: string | null;
+  readonly website: string | null;
+  readonly mainPhone: string | null;
+  readonly placeId: string | null;
+  readonly source: string | null;
+  readonly sourceDetail: string | null;
+  readonly address: {
+    readonly addressStreet1: string | null;
+    readonly addressCity: string | null;
+    readonly addressState: string | null;
+    readonly addressPostcode: string | null;
+    readonly addressCountry: string | null;
+  } | null;
+  readonly segment: string | null;
+  readonly metro: string | null;
+  readonly mobilePagespeed: number | null;
+  readonly desktopPagespeed: number | null;
+  readonly updatedAt: string | null;
+};
+
+export type ResearchRow = {
+  readonly id: string;
+  readonly companyId: string | null;
+  readonly aspect: string | null;
+  readonly status: string | null;
+  readonly skipReason: string | null;
+  readonly summary: string | null;
+  readonly resultMd: string | null;
+  readonly verdict: string | null;
+  readonly opportunity: string | null;
+  readonly checkedAt: string | null;
+  readonly evidenceFiles: string | null;
+  readonly foundBy: string | null;
+  readonly updatedAt: string | null;
+};
+
+export type Signal = {
+  readonly id: string;
+  readonly companyId: string | null;
+  readonly code: string | null;
+  readonly status: string | null;
+  readonly evidence: string | null;
+  readonly evidenceFile: string | null;
+  readonly researchStepId: string | null;
+  readonly updatedAt: string | null;
+};
+
+export type Channel = {
+  readonly id: string;
+  readonly companyId: string | null;
+  readonly personId: string | null;
+  readonly channelType: string | null;
+  readonly value: string | null;
+  readonly source: string | null;
+  readonly status: string | null;
+  readonly usable: boolean | null;
+  readonly note: string | null;
+  readonly updatedAt: string | null;
+};
+
+export type Person = {
+  readonly id: string;
+  readonly companyId: string | null;
+  readonly firstName: string | null;
+  readonly lastName: string | null;
+  readonly jobTitle: string | null;
+  readonly nameSource: string | null;
+};
+
+export type Lead = {
+  readonly company: Company;
+  readonly channels: Channel[];
+  readonly people: Person[];
+  readonly research: { aspect: string | null; status: string | null; summary: string | null; checkedAt: string | null }[];
+  readonly signals: { code: string | null; status: string | null; evidence: string | null }[];
+  readonly plan: Record<ResearchType, PlanEntry>;
+  readonly today: string;
+};
+
+export type Findings = {
+  readonly summary: string;
+  readonly resultMd: string;
+  readonly verdict: "OK" | "MINOR" | "BAD" | "BLOCKER";
+  readonly opportunity: "NONE" | "NO_WEBSITE" | "REDESIGN" | "CATALOG" | "SECURITY" | "MAINTENANCE";
+  readonly checkedAt: string;
+  readonly evidenceFiles: string[];
+};
+
+/** One (company, research type) at one attempt, as the schedule offers it. */
+export type WorkItem = {
+  readonly companyId: string;
+  readonly name: string;
+  readonly type: ResearchType;
+  readonly kind: ResearchKind;
+  readonly attempt: number;
+  readonly tags: Record<string, string>;
+};

@@ -1,0 +1,66 @@
+// The CRM app's configuration: environment, the six type prompts, the model and the research image.
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { loadEnvFile } from "node:process";
+import type { ModelRef } from "@earendil-works/pi-durable";
+import type { EnvironmentReference } from "../../src/index.ts";
+import type { ResearchType } from "./rules.ts";
+import { TwentyClient } from "./twenty/client.ts";
+
+const PROMPT_DIR = new URL("./prompts/", import.meta.url);
+
+// The app's own `.env`; a missing file means the variables are already in the environment.
+try {
+  loadEnvFile(join(import.meta.dirname, "..", "..", ".env"));
+} catch {
+  // No .env file.
+}
+
+function modelRef(value: string): ModelRef {
+  const split = value.indexOf("/");
+  const provider = split < 0 ? "" : value.slice(0, split);
+  const modelId = split < 0 ? "" : value.slice(split + 1);
+  if (provider === "" || modelId === "") throw new Error(`RESEARCH_MODEL must be provider/model, not ${JSON.stringify(value)}`);
+  return { provider, modelId };
+}
+
+export const DATA_DIR = join(import.meta.dirname, "..", "..", "data");
+export const DATABASE = join(DATA_DIR, "crm.sqlite");
+export const RESEARCH_MODEL = modelRef((process.env["RESEARCH_MODEL"] ?? "opencode-go/deepseek-v4.1-flash").trim());
+const image = (process.env["RESEARCH_IMAGE"] ?? "").trim();
+export const RESEARCH_IMAGE = image === "" ? "pi-workflows-research:1" : image;
+export const RESEARCH_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "research" };
+export const EVIDENCE_DIR = "/workspace/evidence";
+export const MAX_ATTEMPTS = 2;
+export const MAX_OFFERED = 3;
+export const MAX_AGENTS = 3;
+export const RESEARCH_STAGES = ["NEW", "CHECKED", "SCORED", "NEEDS_CHANNEL"] as const;
+
+const port = Number(process.env["CRM_PORT"] ?? 8792);
+if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error(`CRM_PORT must be a port number, not ${String(process.env["CRM_PORT"])}`);
+export const PORT = port;
+
+/** One client for the whole process; its queue serializes every request and keeps the rate. */
+export const TWENTY = new TwentyClient();
+
+export const COMMON_PROMPT = await readFile(new URL("common.md", PROMPT_DIR), "utf8");
+
+const typePrompts = new Map<ResearchType, string>();
+for (const [type, file] of [
+  ["PROFILE", "profile.md"],
+  ["BUSINESS_FIT", "business-fit.md"],
+  ["TECHNICAL", "technical.md"],
+  ["CONTENT", "content.md"],
+  ["DESIGN_REVIEW", "design-review.md"],
+  ["CHANNEL_HUNT", "channel-hunt.md"],
+] as const) {
+  typePrompts.set(type, await readFile(new URL(file, PROMPT_DIR), "utf8"));
+}
+
+/** The type prompt each agent appends to `common.md`. */
+export function typePrompt(type: ResearchType): string {
+  const prompt = typePrompts.get(type);
+  if (prompt === undefined) throw new Error(`No prompt for research type ${type}`);
+  return prompt;
+}
+

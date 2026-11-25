@@ -1,0 +1,188 @@
+// Reading companies, research rows, signals, channels, people and one complete lead from Twenty.
+import { researchPlan } from "../rules.ts";
+import type { TwentyClient } from "./client.ts";
+import { asObject, booleanField, numberField, stringField, type JsonObject } from "./json.ts";
+import type { Channel, Company, Lead, Person, ResearchRow, Signal } from "./types.ts";
+
+export const COMPANY_FIELDS =
+  "id name stage doNotContact researchComplete contactLevel website mainPhone placeId source sourceDetail " +
+  "segment metro mobilePagespeed desktopPagespeed updatedAt " +
+  "address { addressStreet1 addressCity addressState addressPostcode addressCountry }";
+export const RESEARCH_STEP_FIELDS =
+  "id companyId aspect status skipReason summary resultMd verdict opportunity checkedAt evidenceFiles foundBy updatedAt";
+export const SIGNAL_FIELDS = "id companyId researchStepId code status evidence evidenceFile updatedAt";
+export const CHANNEL_FIELDS = "id companyId personId channelType value source status usable note updatedAt";
+export const PERSON_FIELDS = "id companyId name { firstName lastName } jobTitle nameSource";
+
+const ID_BATCH = 50;
+
+function addressOf(value: JsonObject | undefined): Company["address"] {
+  if (value === undefined) return null;
+  return {
+    addressStreet1: stringField(value, "addressStreet1"),
+    addressCity: stringField(value, "addressCity"),
+    addressState: stringField(value, "addressState"),
+    addressPostcode: stringField(value, "addressPostcode"),
+    addressCountry: stringField(value, "addressCountry"),
+  };
+}
+
+export function companyOf(row: JsonObject): Company {
+  return {
+    id: stringField(row, "id") ?? "",
+    name: stringField(row, "name"),
+    stage: stringField(row, "stage"),
+    doNotContact: booleanField(row, "doNotContact"),
+    researchComplete: booleanField(row, "researchComplete"),
+    contactLevel: stringField(row, "contactLevel"),
+    website: stringField(row, "website"),
+    mainPhone: stringField(row, "mainPhone"),
+    placeId: stringField(row, "placeId"),
+    source: stringField(row, "source"),
+    sourceDetail: stringField(row, "sourceDetail"),
+    address: addressOf(asObject(row["address"])),
+    segment: stringField(row, "segment"),
+    metro: stringField(row, "metro"),
+    mobilePagespeed: numberField(row, "mobilePagespeed"),
+    desktopPagespeed: numberField(row, "desktopPagespeed"),
+    updatedAt: stringField(row, "updatedAt"),
+  };
+}
+
+function researchRowOf(row: JsonObject): ResearchRow {
+  return {
+    id: stringField(row, "id") ?? "",
+    companyId: stringField(row, "companyId"),
+    aspect: stringField(row, "aspect"),
+    status: stringField(row, "status"),
+    skipReason: stringField(row, "skipReason"),
+    summary: stringField(row, "summary"),
+    resultMd: stringField(row, "resultMd"),
+    verdict: stringField(row, "verdict"),
+    opportunity: stringField(row, "opportunity"),
+    checkedAt: stringField(row, "checkedAt"),
+    evidenceFiles: stringField(row, "evidenceFiles"),
+    foundBy: stringField(row, "foundBy"),
+    updatedAt: stringField(row, "updatedAt"),
+  };
+}
+
+function signalOf(row: JsonObject): Signal {
+  return {
+    id: stringField(row, "id") ?? "",
+    companyId: stringField(row, "companyId"),
+    code: stringField(row, "code"),
+    status: stringField(row, "status"),
+    evidence: stringField(row, "evidence"),
+    evidenceFile: stringField(row, "evidenceFile"),
+    researchStepId: stringField(row, "researchStepId"),
+    updatedAt: stringField(row, "updatedAt"),
+  };
+}
+
+function channelOf(row: JsonObject): Channel {
+  return {
+    id: stringField(row, "id") ?? "",
+    companyId: stringField(row, "companyId"),
+    personId: stringField(row, "personId"),
+    channelType: stringField(row, "channelType"),
+    value: stringField(row, "value"),
+    source: stringField(row, "source"),
+    status: stringField(row, "status"),
+    usable: booleanField(row, "usable"),
+    note: stringField(row, "note"),
+    updatedAt: stringField(row, "updatedAt"),
+  };
+}
+
+function personOf(row: JsonObject): Person {
+  const name = asObject(row["name"]);
+  return {
+    id: stringField(row, "id") ?? "",
+    companyId: stringField(row, "companyId"),
+    firstName: name === undefined ? null : stringField(name, "firstName"),
+    lastName: name === undefined ? null : stringField(name, "lastName"),
+    jobTitle: stringField(row, "jobTitle"),
+    nameSource: stringField(row, "nameSource"),
+  };
+}
+
+export async function loadCompany(client: TwentyClient, id: string): Promise<Company> {
+  const row = await client.getOne("companies", "Company", COMPANY_FIELDS, id);
+  if (row === null) throw new Error(`Company not found: ${id}`);
+  return companyOf(row);
+}
+
+/** Companies the schedule may offer work for: the configured stages, not do-not-contact, research not complete. */
+export async function loadEligibleCompanies(client: TwentyClient, stages: readonly string[]): Promise<Company[]> {
+  const rows = await client.listAll("companies", "Company", COMPANY_FIELDS, {
+    and: [
+      { stage: { in: [...stages] } },
+      { or: [{ doNotContact: { eq: false } }, { doNotContact: { is: "NULL" } }] },
+      { or: [{ researchComplete: { eq: false } }, { researchComplete: { is: "NULL" } }] },
+    ],
+  });
+  return rows.map(companyOf);
+}
+
+async function inBatches<T>(ids: readonly string[], load: (batch: string[]) => Promise<T[]>): Promise<T[]> {
+  const out: T[] = [];
+  for (let index = 0; index < ids.length; index += ID_BATCH) out.push(...(await load(ids.slice(index, index + ID_BATCH))));
+  return out;
+}
+
+export async function loadRows(client: TwentyClient, companyIds: readonly string[]): Promise<ResearchRow[]> {
+  const rows = await inBatches(companyIds, (batch) =>
+    client.listAll("researchSteps", "ResearchStep", RESEARCH_STEP_FIELDS, { companyId: { in: batch } }),
+  );
+  return rows.map(researchRowOf);
+}
+
+export async function loadSignals(client: TwentyClient, companyIds: readonly string[]): Promise<Signal[]> {
+  const rows = await inBatches(companyIds, (batch) =>
+    client.listAll("researchSignals", "ResearchSignal", SIGNAL_FIELDS, { companyId: { in: batch } }),
+  );
+  return rows.map(signalOf);
+}
+
+export async function loadChannelsFor(client: TwentyClient, companyIds: readonly string[]): Promise<Channel[]> {
+  const rows = await inBatches(companyIds, (batch) =>
+    client.listAll("contactChannels", "ContactChannel", CHANNEL_FIELDS, { companyId: { in: batch } }),
+  );
+  return rows.map(channelOf);
+}
+
+export async function loadChannels(client: TwentyClient, companyId: string): Promise<Channel[]> {
+  const rows = await client.listAll("contactChannels", "ContactChannel", CHANNEL_FIELDS, { companyId: { eq: companyId } });
+  return rows.map(channelOf);
+}
+
+export async function loadPeople(client: TwentyClient, companyId: string): Promise<Person[]> {
+  const rows = await client.listAll("people", "Person", PERSON_FIELDS, { companyId: { eq: companyId } });
+  return rows.map(personOf);
+}
+
+export function today(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+/** The company, channels, people, research rows, signals and the plan for one lead. */
+export async function loadLead(client: TwentyClient, companyId: string): Promise<Lead> {
+  const company = await loadCompany(client, companyId);
+  const [channels, people, rows, signals] = await Promise.all([
+    loadChannels(client, companyId),
+    loadPeople(client, companyId),
+    loadRows(client, [companyId]),
+    loadSignals(client, [companyId]),
+  ]);
+  return {
+    company,
+    channels,
+    people,
+    research: rows.map((row) => ({ aspect: row.aspect, status: row.status, summary: row.summary, checkedAt: row.checkedAt })),
+    signals: signals.map((signal) => ({ code: signal.code, status: signal.status, evidence: signal.evidence })),
+    plan: researchPlan({ research: rows, signals, channels, contactLevel: company.contactLevel }),
+    today: today(),
+  };
+}

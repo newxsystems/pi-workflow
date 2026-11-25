@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The command line: `serve` opens an app file; every other command talks to that server over HTTP.
 import { resolve } from "node:path";
+import { loadEnvFile } from "node:process";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { contentText, type Message } from "@earendil-works/pi-ai";
@@ -28,6 +29,13 @@ import { errorText } from "./engine/bounds.ts";
 import { isApp, type App } from "./host/app.ts";
 import { openHost, type HostReport } from "./host/host.ts";
 import { serveHttp, type HttpServer } from "./host/http.ts";
+
+// The CLI reads the repository's .env, so the API token need not be exported for every command.
+try {
+  loadEnvFile(resolve(import.meta.dirname, "..", ".env"));
+} catch {
+  // No .env file.
+}
 
 const DEFAULT_URL = "http://127.0.0.1:8787";
 const STOP_GRACE_MS = 10_000;
