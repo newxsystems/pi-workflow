@@ -23,6 +23,8 @@ import {
 import type { Workflow } from "../engine/context.ts";
 import { isEnvironmentReference, type EnvironmentDefinition } from "../engine/environments.ts";
 import { createRuns, type Runs } from "../engine/runs.ts";
+import { createIndexer, type Indexer } from "../index/indexer.ts";
+import type { Search } from "../index/search.ts";
 import { SessionDoc, type SessionDocState } from "../engine/session-doc.ts";
 import { HostLimits } from "../engine/slots.ts";
 import { Timer, WaitForEvent } from "../engine/waits.ts";
@@ -47,7 +49,8 @@ export type HostReport =
   | Report
   | { readonly kind: "http_error"; readonly error: unknown }
   | { readonly kind: "webhook_error"; readonly path: string; readonly error: unknown }
-  | { readonly kind: "schedule_error"; readonly name: string; readonly error: unknown };
+  | { readonly kind: "schedule_error"; readonly name: string; readonly error: unknown }
+  | { readonly kind: "index_error"; readonly error: unknown };
 
 export type HostOptions = {
   database: string;
@@ -63,6 +66,8 @@ export type HostOptions = {
 
 export type Host = {
   runs: Runs;
+  /** The index copy; only searches read it. */
+  search: Search;
   /** Every workflow registered in this host, for the API's workflow list and its name lookup. */
   workflows: readonly Workflow[];
   /** One session document, by its conversation; the HTTP API refuses transcripts of anything else. */
@@ -81,6 +86,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
   const hostId = randomUUID();
   let storage: Awaited<ReturnType<typeof openNodeSqliteStorage>> | undefined;
   let harness: Harness | undefined;
+  let indexer: Indexer | undefined;
   let schedulesInstalled = false;
   let agentsInstalled = false;
   const report = (error: unknown, where: HostFailure): void => {
@@ -163,6 +169,19 @@ export async function openHost(options: HostOptions): Promise<Host> {
       defaultModel: options.defaultModel,
       workflows: options.workflows,
     });
+    // The index is a copy: it starts in the background and no run, trigger, delivery or route outside search
+    // ever waits for it or fails with it.
+    const index = createIndexer({
+      database: options.database,
+      rootConversationId: root.id,
+      storage,
+      harness,
+      runs,
+      workflows: options.workflows,
+      report: (error) => options.onReport?.({ kind: "index_error", error }),
+    });
+    indexer = index;
+    index.start();
     const openHarness = harness;
     installAgentHost(hostId, {
       definitions: agents,
@@ -199,6 +218,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
     let closed = false;
     return {
       runs,
+      search: index.search,
       workflows: options.workflows,
       async session(conversationId) {
         return openHarness.snapshot(SessionDoc, conversationId, BACKGROUND_CONTEXT);
@@ -208,15 +228,21 @@ export async function openHost(options: HostOptions): Promise<Host> {
         if (closed) return;
         closed = true;
         try {
-          await openHarness.close(BACKGROUND_CONTEXT);
+          // Close the index first: it finishes the pass in progress and writes nothing after.
+          await index.close();
         } finally {
-          removeSchedulePort(hostId);
-          if (agentsInstalled) removeAgentHost(hostId);
-          await lock.release();
+          try {
+            await openHarness.close(BACKGROUND_CONTEXT);
+          } finally {
+            removeSchedulePort(hostId);
+            if (agentsInstalled) removeAgentHost(hostId);
+            await lock.release();
+          }
         }
       },
     };
   } catch (error) {
+    if (indexer !== undefined) await indexer.close().catch(() => {});
     if (schedulesInstalled) removeSchedulePort(hostId);
     if (agentsInstalled) removeAgentHost(hostId);
     if (harness !== undefined) await harness.close(BACKGROUND_CONTEXT).catch(() => {});

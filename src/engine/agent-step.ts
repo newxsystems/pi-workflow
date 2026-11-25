@@ -375,6 +375,7 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
         answer.signalKey = `abandoned-${task.id}`;
         answer.schema = task.input.schema;
         answer.failures = 0;
+        answer.refusedCalls = {};
         answer.lastProblem = null;
         answer.answer = null;
         answer.answeredAt = null;

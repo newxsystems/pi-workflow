@@ -248,5 +248,7 @@ async function until<T>(
 }
 
 async function cleanup(path: string): Promise<void> {
-  for (const suffix of ["", "-wal", "-shm", ".lock"]) await rm(`${path}${suffix}`, { force: true });
+  for (const suffix of ["", "-wal", "-shm", ".lock", ".index.sqlite", ".index.sqlite-wal", ".index.sqlite-shm"]) {
+    await rm(`${path}${suffix}`, { force: true });
+  }
 }

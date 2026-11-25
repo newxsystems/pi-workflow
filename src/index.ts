@@ -28,6 +28,8 @@ export type {
   ListResult,
   OperationStatus,
   PageQuery,
+  RetryOptions,
+  RetryResult,
   RunId,
   RunInfo,
   RunStatus,
@@ -40,6 +42,23 @@ export type {
   StartResult,
   TranscriptPage,
 } from "./engine/runs.ts";
+export { BadFilter, IndexUnavailable } from "./index/search.ts";
+export type {
+  ExecutionPage,
+  ExecutionQuery,
+  ExecutionRow,
+  IndexInfo,
+  IndexState,
+  Search,
+  SessionPage,
+  SessionQuery,
+  SessionRow,
+  StatusCounts,
+  SummaryAnswer,
+  SummaryQuery,
+  SummaryRow,
+  TriggerKind,
+} from "./index/search.ts";
 export type { Trigger } from "./engine/run-doc.ts";
 export type { EnvironmentDefinition, EnvironmentReference } from "./engine/environments.ts";
 export { sessionOf } from "./engine/session-doc.ts";

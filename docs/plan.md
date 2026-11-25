@@ -201,14 +201,19 @@ Owner decisions (2026-11-25): the real call uses `opencode-go` / `deepseek-v4.1-
 host may read pi's `auth.json` at run time, the coder and the reviewer never read it and make no real call; the `local`
 environment has no sandbox, its folder is a starting directory and not a protection.
 
-### M4 Search, inspection and retention
+### M4 Search, inspection and retry
+
+Handed over as one task. See `docs/tasks/m4-search.md`.
 
 - `index.sqlite`: executions, runs, tags, operations, sessions and events, filled from committed changes. Filter by workflow
   type, status, tag, trigger and time, with paging. It is a copy: deleting it and starting the host rebuilds it.
 - `show` prints the run tree with status, timings, cost and errors; `log` prints an agent's transcript.
 - Failed runs keep their evidence. `retry` starts a new run with a link to the previous one.
-- Retention: Durable 1.6.0 cannot delete tasks or conversations (only documents can be retired). Measure growth per run
-  first, then build rotation: new runs go to a fresh database, the old one drains and is archived. Start keys carry over.
+
+Retention is not built yet. Measured on 2026-11-25: 3.8 KB for a run without agents, 95 KB for a run with two agents and
+eight model calls (24 KB of tool output). 100 such runs a day are 3.5 GB a year. Durable 1.6.0 cannot delete tasks or
+conversations, so the answer will be rotation (new runs in a fresh database, start keys carried over, the old one kept as an
+archive). It is built when the size asks for it.
 
 ### M5 Port `crm-research`
 

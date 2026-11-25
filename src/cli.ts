@@ -3,7 +3,23 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import type { DeliverResult, Execution, ExecutionRun, EventPage, ListResult, StartResult } from "./engine/runs.ts";
+import { contentText, type Message } from "@earendil-works/pi-ai";
+import type { EntryRecord } from "@earendil-works/pi-durable";
+import type {
+  DeliverResult,
+  Execution,
+  ExecutionRun,
+  EventPage,
+  ListResult,
+  SessionsResult,
+  StartResult,
+} from "./engine/runs.ts";
+import type {
+  ExecutionPage,
+  IndexInfo,
+  SessionPage,
+  SummaryAnswer,
+} from "./index/search.ts";
 import type { WorkflowEvent } from "./engine/events.ts";
 import { errorText } from "./engine/bounds.ts";
 import { isApp, type App } from "./host/app.ts";
@@ -21,18 +37,37 @@ const USAGE = `Usage:
   pi-workflows events <run-id> [--limit N] [--cursor CURSOR] [--url URL] [--json]
   pi-workflows cancel <run-id> [--url URL] [--json]
   pi-workflows send <run-id> <key> <value-json> [--by NAME] [--url URL] [--json]
+  pi-workflows search [--workflow NAME] [--version N] [--status STATUS] [--tag KEY=VALUE]...
+                     [--trigger KIND[:NAME]] [--start-key KEY] [--since TIME] [--until TIME]
+                     [--limit N] [--cursor CURSOR] [--url URL] [--json]
+  pi-workflows sessions <run-id> [--workflow NAME] [--agent NAME] [--model PROVIDER/MODEL]
+                        [--since TIME] [--until TIME] [--limit N] [--cursor CURSOR] [--url URL] [--json]
+  pi-workflows log <session-id> [--limit N] [--full] [--url URL] [--json]
+  pi-workflows summary [--since TIME] [--until TIME] [--url URL] [--json]
+  pi-workflows retry <run-id> [--by NAME] [--url URL] [--json]
+  pi-workflows info [--url URL] [--json]
 
 The client commands read PI_WORKFLOWS_TOKEN; serve reads the token from the app file or that variable.
+Times are epoch milliseconds or ISO 8601.
 Use -- before a JSON argument that starts with "-", for example: start note N-1 -- -5`;
 
 type CommandValues = {
   readonly json: boolean;
+  readonly full: boolean;
   readonly url?: string;
   readonly workflow?: string;
+  readonly version?: string;
   readonly status?: string;
   readonly limit?: string;
   readonly cursor?: string;
   readonly by?: string;
+  readonly tags: readonly string[];
+  readonly trigger?: string;
+  readonly startKey?: string;
+  readonly since?: string;
+  readonly until?: string;
+  readonly agent?: string;
+  readonly model?: string;
 };
 
 type CommandLine = { readonly values: CommandValues; readonly positionals: string[] };
@@ -78,6 +113,24 @@ async function run(argv: string[]): Promise<number> {
       case "send":
         await commandSend(args, line.values);
         return 0;
+      case "search":
+        await commandSearch(args, line.values);
+        return 0;
+      case "sessions":
+        await commandSessions(args, line.values);
+        return 0;
+      case "log":
+        await commandLog(args, line.values);
+        return 0;
+      case "summary":
+        await commandSummary(args, line.values);
+        return 0;
+      case "retry":
+        await commandRetry(args, line.values);
+        return 0;
+      case "info":
+        await commandInfo(args, line.values);
+        return 0;
       default:
         throw new Error(`Unknown command "${String(command)}"`);
     }
@@ -92,23 +145,41 @@ function parseCommandLine(argv: string[]): CommandLine {
     allowPositionals: true,
     options: {
       json: { type: "boolean", default: false },
+      full: { type: "boolean", default: false },
       url: { type: "string" },
       workflow: { type: "string" },
+      version: { type: "string" },
       status: { type: "string" },
       limit: { type: "string" },
       cursor: { type: "string" },
       by: { type: "string" },
+      tag: { type: "string", multiple: true },
+      trigger: { type: "string" },
+      "start-key": { type: "string" },
+      since: { type: "string" },
+      until: { type: "string" },
+      agent: { type: "string" },
+      model: { type: "string" },
     },
   });
   return {
     values: {
       json: parsed.values.json,
+      full: parsed.values.full,
+      tags: parsed.values.tag ?? [],
       ...(parsed.values.url === undefined ? {} : { url: parsed.values.url }),
       ...(parsed.values.workflow === undefined ? {} : { workflow: parsed.values.workflow }),
+      ...(parsed.values.version === undefined ? {} : { version: parsed.values.version }),
       ...(parsed.values.status === undefined ? {} : { status: parsed.values.status }),
       ...(parsed.values.limit === undefined ? {} : { limit: parsed.values.limit }),
       ...(parsed.values.cursor === undefined ? {} : { cursor: parsed.values.cursor }),
       ...(parsed.values.by === undefined ? {} : { by: parsed.values.by }),
+      ...(parsed.values.trigger === undefined ? {} : { trigger: parsed.values.trigger }),
+      ...(parsed.values["start-key"] === undefined ? {} : { startKey: parsed.values["start-key"] }),
+      ...(parsed.values.since === undefined ? {} : { since: parsed.values.since }),
+      ...(parsed.values.until === undefined ? {} : { until: parsed.values.until }),
+      ...(parsed.values.agent === undefined ? {} : { agent: parsed.values.agent }),
+      ...(parsed.values.model === undefined ? {} : { model: parsed.values.model }),
     },
     positionals: parsed.positionals,
   };
@@ -251,8 +322,107 @@ async function commandRuns(args: string[], values: CommandValues): Promise<void>
 async function commandShow(args: string[], values: CommandValues): Promise<void> {
   if (args.length !== 1) throw new Error("show needs one run ID");
   const client = clientConfig(values);
-  const text = await request(client, "GET", `runs/${encodeURIComponent(args[0] ?? "")}`);
-  writeAnswer(client, text, (body) => showText(asExecution(body)));
+  const id = encodeURIComponent(args[0] ?? "");
+  const text = await request(client, "GET", `runs/${id}`);
+  const sessionText = await request(client, "GET", `runs/${id}/sessions`);
+  const execution = asExecution(parseServerJson(text));
+  const sessions = asSessions(parseServerJson(sessionText));
+  if (client.json) {
+    writeJson(JSON.stringify({ execution, sessions }));
+    return;
+  }
+  process.stdout.write(`${showText(execution, sessions)}\n`);
+}
+
+async function commandSearch(args: string[], values: CommandValues): Promise<void> {
+  if (args.length !== 0) throw new Error("search takes only its options");
+  const client = clientConfig(values);
+  const query = searchQuery(
+    [
+      ["workflow", values.workflow],
+      ["version", values.version],
+      ["status", values.status],
+      ["trigger", values.trigger],
+      ["startKey", values.startKey],
+      ["since", values.since],
+      ["until", values.until],
+      ["limit", values.limit],
+      ["cursor", values.cursor],
+    ],
+    values.tags,
+  );
+  const text = await request(client, "GET", `executions${query}`);
+  writeAnswer(client, text, (body) => executionsText(asExecutionPage(body)));
+}
+
+async function commandSessions(args: string[], values: CommandValues): Promise<void> {
+  if (args.length !== 1) throw new Error("sessions needs one run ID");
+  const client = clientConfig(values);
+  const query = queryText([
+    ["execution", args[0]],
+    ["workflow", values.workflow],
+    ["agent", values.agent],
+    ["model", values.model],
+    ["since", values.since],
+    ["until", values.until],
+    ["limit", values.limit],
+    ["cursor", values.cursor],
+  ]);
+  const text = await request(client, "GET", `sessions${query}`);
+  writeAnswer(client, text, (body) => sessionsText(asSessionPage(body)));
+}
+
+async function commandLog(args: string[], values: CommandValues): Promise<void> {
+  if (args.length !== 1) throw new Error("log needs one session ID");
+  const client = clientConfig(values);
+  const entries: EntryRecord[] = [];
+  let cursor: string | undefined = values.cursor;
+  do {
+    const query = queryText([
+      ["limit", values.limit],
+      ["cursor", cursor],
+    ]);
+    const text = await request(client, "GET", `sessions/${encodeURIComponent(args[0] ?? "")}/transcript${query}`);
+    const page = asTranscript(parseServerJson(text));
+    entries.push(...page.entries);
+    cursor = page.cursor;
+  } while (cursor !== undefined);
+  if (client.json) {
+    writeJson(JSON.stringify({ entries }));
+    return;
+  }
+  process.stdout.write(`${logText(entries, values.full)}\n`);
+}
+
+async function commandSummary(args: string[], values: CommandValues): Promise<void> {
+  if (args.length !== 0) throw new Error("summary takes only its options");
+  const client = clientConfig(values);
+  const query = queryText([
+    ["since", values.since],
+    ["until", values.until],
+  ]);
+  const text = await request(client, "GET", `summary${query}`);
+  writeAnswer(client, text, (body) => summaryText(asSummary(body)));
+}
+
+async function commandRetry(args: string[], values: CommandValues): Promise<void> {
+  if (args.length !== 1) throw new Error("retry needs one run ID");
+  const client = clientConfig(values);
+  const body = values.by === undefined ? {} : { by: values.by };
+  const text = await request(
+    client,
+    "POST",
+    `runs/${encodeURIComponent(args[0] ?? "")}/retry`,
+    body,
+  );
+  writeAnswer(client, text, (answer) => retryText(asRetry(answer)));
+}
+
+async function commandInfo(args: string[], values: CommandValues): Promise<void> {
+  if (args.length !== 0) throw new Error("info takes only its options");
+  const client = clientConfig(values);
+  const text = await request(client, "GET", "info");
+  writeAnswer(client, text, (body) => infoText(asInfo(body)));
 }
 
 async function commandEvents(args: string[], values: CommandValues): Promise<void> {
@@ -379,6 +549,38 @@ function asList(value: unknown): ListResult {
   return value as ListResult; // the server this CLI talks to writes this shape
 }
 
+function asExecutionPage(value: unknown): ExecutionPage {
+  return value as ExecutionPage; // the server this CLI talks to writes this shape
+}
+
+function asSessionPage(value: unknown): SessionPage {
+  return value as SessionPage; // the server this CLI talks to writes this shape
+}
+
+function asSummary(value: unknown): SummaryAnswer {
+  return value as SummaryAnswer; // the server this CLI talks to writes this shape
+}
+
+function asInfo(value: unknown): IndexInfo {
+  return value as IndexInfo; // the server this CLI talks to writes this shape
+}
+
+function asSessions(value: unknown): SessionsResult {
+  return value as SessionsResult; // the server this CLI talks to writes this shape
+}
+
+type Transcript = { entries: EntryRecord[]; cursor?: string };
+
+function asTranscript(value: unknown): Transcript {
+  return value as Transcript; // the server this CLI talks to writes this shape
+}
+
+type RetryAnswer = { id: number; started: boolean };
+
+function asRetry(value: unknown): RetryAnswer {
+  return value as RetryAnswer; // the server this CLI talks to writes this shape
+}
+
 function asExecution(value: unknown): Execution {
   return value as Execution; // the server this CLI talks to writes this shape
 }
@@ -411,21 +613,54 @@ function runLine(run: ListResult["runs"][number]): string {
   return `${safe(run.id)} ${safe(run.status)} created=${isoTime(run.startedAt)} ${safe(run.workflow)}@${safe(run.version)} key=${safe(run.startKey)}${error}`;
 }
 
-function showText(execution: Execution): string {
+function showText(execution: Execution, sessions: SessionsResult): string {
   const lines: string[] = [];
-  for (const run of execution.runs) printRun(run, 0, lines);
+  const costs = new Map<number, { tokens: number; cost: number }>();
+  for (const group of sessions.groups) {
+    const total = { tokens: 0, cost: 0 };
+    for (const session of group.sessions) {
+      total.tokens += session.usage.totalTokens;
+      total.cost += session.usage.cost;
+    }
+    costs.set(group.runId, total);
+  }
+  for (const run of execution.runs) printRun(run, 0, lines, costs);
+  if (sessions.groups.length > 0) {
+    lines.push("sessions:");
+    for (const group of sessions.groups) {
+      for (const session of group.sessions) {
+        const model = session.model === null ? "-" : `${session.model.provider}/${session.model.modelId}`;
+        lines.push(
+          safe(
+            `  run ${group.runId} session=${session.session} agent=${session.agent ?? "-"} model=${model} ` +
+              `tokens=${session.usage.totalTokens} cost=${session.usage.cost} thinking=${session.thinking ?? "-"} ` +
+              `tools=[${session.tools.join(", ")}]`,
+          ),
+        );
+      }
+    }
+  }
   return lines.length === 0 ? "no runs" : lines.join("\n");
 }
 
-function printRun(run: ExecutionRun, depth: number, lines: string[]): void {
+function printRun(
+  run: ExecutionRun,
+  depth: number,
+  lines: string[],
+  costs: ReadonlyMap<number, { tokens: number; cost: number }>,
+): void {
   const indent = "  ".repeat(depth);
   const trigger =
     run.trigger === null
       ? "parent"
       : `${safe(run.trigger.kind)}${run.trigger.name === undefined ? "" : ` ${safe(run.trigger.name)}`}`;
+  const duration = run.endedAt === null ? "-" : `${run.endedAt - run.createdAt}ms`;
+  const total = costs.get(run.id);
+  const cost = total === undefined ? "" : ` tokens=${total.tokens} cost=${total.cost}`;
   lines.push(
     `${indent}${safe(run.workflow)}@${safe(run.version)} run=${safe(run.id)} ${safe(run.status)} ` +
-      `key=${safe(run.startKey)} trigger=${trigger}`,
+      `key=${safe(run.startKey)} trigger=${trigger} created=${isoTime(run.createdAt)} ` +
+      `ended=${isoTime(run.endedAt)} duration=${duration}${cost}`,
   );
   if (Object.keys(run.tags).length > 0) lines.push(`${indent}  tags=${safe(JSON.stringify(run.tags))}`);
   if (run.error !== null) lines.push(`${indent}  error=${safe(run.error)}`);
@@ -433,9 +668,12 @@ function printRun(run: ExecutionRun, depth: number, lines: string[]): void {
     const session = operation.session === null ? "" : ` session=${safe(operation.session)}`;
     const agent = operation.agent === null ? "" : ` agent=${safe(operation.agent)}`;
     const error = operation.error === null ? "" : ` error=${safe(operation.error)}`;
-    lines.push(`${indent}  ${safe(operation.kind)} ${safe(operation.key)} ${safe(operation.status)}${agent}${session}${error}`);
+    lines.push(
+      `${indent}  ${safe(operation.kind)} ${safe(operation.key)} ${safe(operation.status)}${agent}${session}` +
+        ` started=${isoTime(operation.startedAt ?? undefined)} ended=${isoTime(operation.endedAt ?? undefined)}${error}`,
+    );
   }
-  for (const child of run.children) printRun(child, depth + 1, lines);
+  for (const child of run.children) printRun(child, depth + 1, lines, costs);
 }
 
 function eventsText(page: EventPage): string {
@@ -469,6 +707,131 @@ function eventLine(event: WorkflowEvent): string {
   }
 }
 
+function executionsText(page: ExecutionPage): string {
+  const lines = page.executions.map((execution) => {
+    const link =
+      execution.retryOf === null
+        ? execution.retriedBy === null
+          ? ""
+          : ` retried-by=${execution.retriedBy}`
+        : ` retry-of=${execution.retryOf}${execution.retriedBy === null ? "" : ` retried-by=${execution.retriedBy}`}`;
+    const error = execution.error === null ? "" : ` error=${safe(execution.error)}`;
+    return (
+      `${safe(execution.id)} ${safe(execution.status)} ${safe(execution.workflow)}@${safe(execution.version)}` +
+      ` created=${isoTime(execution.created)} ended=${isoTime(execution.ended)}` +
+      ` duration=${execution.duration === null ? "-" : `${execution.duration}ms`}` +
+      ` trigger=${safe(execution.trigger.kind)}${execution.trigger.name === undefined ? "" : `:${safe(execution.trigger.name)}`}` +
+      ` key=${safe(execution.startKey)} runs=${execution.runs} ops=${execution.operations}` +
+      ` sessions=${execution.sessions} tokens=${execution.tokens} cost=${execution.cost}${link}${error}`
+    );
+  });
+  if (lines.length === 0) lines.push("no executions");
+  if (page.cursor !== undefined) lines.push(`cursor ${safe(page.cursor)}`);
+  lines.push(`pending ${page.pending}`);
+  return lines.join("\n");
+}
+
+function sessionsText(page: SessionPage): string {
+  const lines = page.sessions.map((session) => {
+    const model = session.model === null ? "-" : `${session.model.provider}/${session.model.modelId}`;
+    return (
+      `${safe(session.conversation)} execution=${session.execution} run=${session.run} session=${safe(session.session)}` +
+      ` agent=${safe(session.agent ?? "-")} model=${safe(model)} thinking=${safe(session.thinking ?? "-")}` +
+      ` created=${isoTime(session.created)} ended=${isoTime(session.ended)}` +
+      ` tokens=${session.tokens} cost=${session.cost} tools=[${safe(session.tools.join(", "))}]`
+    );
+  });
+  if (lines.length === 0) lines.push("no sessions");
+  if (page.cursor !== undefined) lines.push(`cursor ${safe(page.cursor)}`);
+  lines.push(`pending ${page.pending}`);
+  return lines.join("\n");
+}
+
+function summaryText(answer: SummaryAnswer): string {
+  const lines = answer.workflows.map((workflow) => {
+    const counts = Object.entries(workflow.counts)
+      .map(([status, count]) => `${status}=${count}`)
+      .join(" ");
+    return `${safe(workflow.workflow)} ${counts} tokens=${workflow.tokens} cost=${workflow.cost}`;
+  });
+  if (lines.length === 0) lines.push("no executions");
+  lines.push(`pending ${answer.pending}`);
+  return lines.join("\n");
+}
+
+function infoText(info: IndexInfo): string {
+  const indexed = info.index.indexed === null ? "-" : String(info.index.indexed);
+  const lines = [
+    `version ${safe(info.version)}`,
+    `database ${info.databaseSize} bytes`,
+    `index ${info.indexSize} bytes`,
+    `index state=${info.index.state} indexed=${indexed} pending=${info.index.pending}`,
+  ];
+  if (info.executions === null) {
+    lines.push("executions unavailable");
+  } else {
+    const counts = Object.entries(info.executions)
+      .map(([status, count]) => `${status}=${count}`)
+      .join(" ");
+    lines.push(`executions ${counts}`);
+  }
+  return lines.join("\n");
+}
+
+function retryText(answer: RetryAnswer): string {
+  return `run ${safe(answer.id)} ${answer.started ? "started" : "already started"}`;
+}
+
+/** The transcript as readable text; tool results are cut at 2,000 characters unless `full`. */
+function logText(entries: readonly EntryRecord[], full: boolean): string {
+  const lines: string[] = [];
+  for (const entry of entries) {
+    for (const message of entry.model ?? []) logMessage(message, full, lines);
+  }
+  return lines.length === 0 ? "no messages" : lines.join("\n");
+}
+
+function logMessage(message: Message, full: boolean, lines: string[]): void {
+  if (message.role === "system") return;
+  if (message.role === "user") {
+    pushText("user", contentText(message.content), lines);
+    return;
+  }
+  if (message.role === "assistant") {
+    for (const part of message.content) {
+      if (part.type === "text") pushText("assistant", part.text, lines);
+      else if (part.type === "toolCall") {
+        lines.push(safe(`assistant tool call ${part.name} ${JSON.stringify(part.arguments)}`));
+      }
+    }
+    return;
+  }
+  const text = full ? contentText(message.content) : clipText(contentText(message.content), 2_000);
+  pushText(message.isError ? `tool ${message.toolName} error` : `tool ${message.toolName}`, text, lines);
+}
+
+function pushText(label: string, text: string, lines: string[]): void {
+  const parts = text.split("\n");
+  for (let index = 0; index < parts.length; index++) {
+    lines.push(safe(index === 0 ? `${label}: ${parts[index] ?? ""}` : `  ${parts[index] ?? ""}`));
+  }
+}
+
+function clipText(text: string, limit: number): string {
+  return text.length <= limit ? text : `${text.slice(0, limit)}\n[cut at ${limit} characters]`;
+}
+
+/** A query text with repeated tag parameters, which URLSearchParams.set would overwrite. */
+function searchQuery(pairs: readonly (readonly [string, string | undefined])[], tags: readonly string[]): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of pairs) {
+    if (value !== undefined) search.set(key, value);
+  }
+  for (const tag of tags) search.append("tag", tag);
+  const text = search.toString();
+  return text === "" ? "" : `?${text}`;
+}
+
 function cancelText(answer: CancelAnswer): string {
   return `run ${safe(answer.id)} ${safe(answer.status)}`;
 }
@@ -498,8 +861,8 @@ function parseJsonArgument(text: string, what: string): unknown {
 }
 
 /** An ISO 8601 UTC time, or "-" when the server gave no usable time. */
-function isoTime(at: number | undefined): string {
-  if (at === undefined || !Number.isFinite(at)) return "-";
+function isoTime(at: number | null | undefined): string {
+  if (at === null || at === undefined || !Number.isFinite(at)) return "-";
   return new Date(at).toISOString();
 }
 
@@ -527,6 +890,7 @@ function reportWhere(report: HostReport): string {
   if (report.kind === "http_error") return " http";
   if (report.kind === "webhook_error") return ` webhook ${safe(report.path)}`;
   if (report.kind === "schedule_error") return ` schedule ${safe(report.name)}`;
+  if (report.kind === "index_error") return " index";
   if ("task" in report && report.task !== undefined) {
     return ` task ${safe(report.task.kind)} ${safe(report.task.id)}`;
   }

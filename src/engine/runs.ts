@@ -75,6 +75,14 @@ export type ListQuery = {
 
 export type ListResult = { runs: RunInfo[]; cursor?: string };
 
+export type RetryOptions = { by?: string };
+
+/** A retry either starts (or finds) the run of its start key, or is refused with a reason. */
+export type RetryResult =
+  | { result: "started"; id: RunId; started: boolean }
+  | { result: "refused"; message: string }
+  | { result: "not_found" };
+
 export type PageQuery = { limit?: number; cursor?: string };
 
 export type OperationStatus =
@@ -165,6 +173,8 @@ export type Runs = {
   /** Why this start would be refused, or undefined when it is ready. Writes nothing and reads no table. */
   startProblem(workflow: Workflow, key: string, input: JsonValue, options?: StartOptions): string | undefined;
   cancel(id: RunId): Promise<RunStatus | undefined>;
+  /** Starts a new top-level run of the same workflow and input for a failed or cancelled run. */
+  retry(id: RunId, options?: RetryOptions): Promise<RetryResult>;
   deliver(id: RunId, stepKey: string, value: JsonValue, options?: DeliverOptions): Promise<DeliverResult>;
   get(id: RunId): Promise<RunInfo | undefined>;
   list(query?: ListQuery): Promise<ListResult>;
@@ -333,6 +343,57 @@ export function createRuns(options: RunsOptions): Runs {
       await harness.waitForTask(id, BACKGROUND_CONTEXT);
       const after = await harness.getTask(id, BACKGROUND_CONTEXT);
       return after === undefined ? undefined : statusOf(after);
+    },
+
+    async retry(id, retryOptions) {
+      const by = retryOptions?.by;
+      if (by !== undefined && (typeof by !== "string" || by === "")) {
+        throw new Error("A retry's by must be a non-empty string");
+      }
+      const record = await harness.getTask(id, BACKGROUND_CONTEXT);
+      if (record === undefined || !isRunTask(record)) return { result: "not_found" };
+      if (record.owner !== undefined) {
+        return { result: "refused", message: `Run ${id} is a child run; retry the execution's top-level run` };
+      }
+      const status = statusOf(record);
+      if (status !== "failed" && status !== "cancelled") {
+        return {
+          result: "refused",
+          message: `Run ${id} is ${status}; only a failed or cancelled run can be retried`,
+        };
+      }
+      const input = parseInput(record.input);
+      if (input === undefined) return { result: "refused", message: `Run ${id} has no readable input` };
+      const workflow = options.workflows.find(
+        (candidate) => candidate.name === input.workflow && candidate.version === input.version,
+      );
+      if (workflow === undefined) {
+        return {
+          result: "refused",
+          message: `Workflow "${input.workflow}@${input.version}" is not registered in this host`,
+        };
+      }
+      const startKey = `retry:${id}`;
+      // A second retry of the same run finds the run the first one started.
+      const existing = await harness.snapshot(StartIndex, startIndexKey(workflow, startKey), BACKGROUND_CONTEXT);
+      if (existing !== undefined && existing.runId !== 0) {
+        // A start index document stores the numeric task ID.
+        return { result: "started", id: existing.runId as TaskId, started: false };
+      }
+      const oldDoc = await harness.snapshot(RunDoc, record.conversationId, String(id), BACKGROUND_CONTEXT);
+      const tags = oldDoc?.tags ?? {};
+      const trigger: Trigger = {
+        kind: "retry",
+        ...(by === undefined ? {} : { name: by }),
+        ref: String(id),
+      };
+      const check = prepareStart(workflow, startKey, input.input, { tags, trigger });
+      if (!check.ok) return { result: "refused", message: check.message };
+      const started = await harness.commit(
+        (tx) => startIn(tx, workflow, startKey, input.input, { tags, trigger }),
+        BACKGROUND_CONTEXT,
+      );
+      return { result: "started", id: started.id, started: started.started };
     },
 
     async deliver(id, stepKey, value, deliverOptions) {

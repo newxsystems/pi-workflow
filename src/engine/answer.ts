@@ -33,6 +33,8 @@ export type AnswerDocState = {
   schema: JsonValue | null;
   /** How many chances failed, whether a refused finish or a run that ended without an answer. */
   failures: number;
+  /** Tool calls already counted: a replayed call after a crash must not count a second time. */
+  refusedCalls: Record<string, true>;
   /** The last failed chance: a refused finish or a normal run without finish. */
   lastProblem: string | null;
   answer: JsonValue;
@@ -59,6 +61,7 @@ export const AnswerDoc = defineDoc<AnswerDocState>({
     signalKey: "",
     schema: null,
     failures: 0,
+    refusedCalls: {},
     lastProblem: null,
     answer: null,
     answeredAt: null,
@@ -132,14 +135,21 @@ async function refuseAnswer(
   await api.commit(async (tx) => {
     const doc = await tx.doc(AnswerDoc, api.conversationId);
     if (!doc.open || doc.step === null) return;
-    doc.failures++;
-    doc.lastProblem = problem;
-    if (doc.failures >= MAX_FAILURES) {
-      doc.abandoned = true;
-      abandoned = true;
-      // A cast because the document stores the numeric task ID; this host wrote the agent task ID there.
-      await tx.signal(doc.agentTaskId as TaskId, AnswerAbandoned, doc.signalKey, {});
+    // A step stored by an earlier version has no call map yet.
+    const refusedCalls = doc.refusedCalls ?? {};
+    // The call ID makes a counted refusal idempotent across a crash between the count and the tool's result.
+    if (refusedCalls[api.callId] !== true) {
+      refusedCalls[api.callId] = true;
+      doc.refusedCalls = refusedCalls;
+      doc.failures++;
+      doc.lastProblem = problem;
+      if (doc.failures >= MAX_FAILURES) {
+        doc.abandoned = true;
+        // A cast because the document stores the numeric task ID; this host wrote the agent task ID there.
+        await tx.signal(doc.agentTaskId as TaskId, AnswerAbandoned, doc.signalKey, {});
+      }
     }
+    abandoned = doc.abandoned;
   }, context);
   return { abandoned };
 }
@@ -154,7 +164,12 @@ export const FinishTool = defineTool({
     const doc = await api.snapshot(AnswerDoc, api.conversationId, context);
     if (doc === undefined) return answerResult("There is no open agent step to finish.", true);
     const problem = toolProblem(doc);
-    if (problem !== undefined) return answerResult(problem.message, true);
+    if (problem !== undefined) {
+      // A step already abandoned stays abandoned on a replayed call, without counting again.
+      return doc.abandoned
+        ? { ...answerResult(problem.message, true), control: { terminate: true } }
+        : answerResult(problem.message, true);
+    }
     const schema = doc.schema;
     if (schema === null) return answerResult("There is no open agent step to finish.", true);
     const checked = finishValue(schema, args.value);

@@ -4,7 +4,9 @@ import type { Socket } from "node:net";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { Workflow } from "../engine/context.ts";
+import { tagProblem } from "../engine/tags.ts";
 import type { RunId, RunStatus } from "../engine/runs.ts";
+import { BadFilter, IndexUnavailable, type ExecutionQuery, type SummaryQuery, type SessionQuery, type TriggerKind } from "../index/search.ts";
 import { constantTimeTextEqual } from "../triggers/compare.ts";
 import { withTimeLimit } from "../triggers/timeout.ts";
 import type { WebhookAction, WebhookDefinition, WebhookRequest } from "../triggers/webhook.ts";
@@ -171,6 +173,9 @@ function apiPath(path: string): boolean {
     path === "/workflows" ||
     path === "/runs" ||
     path === "/sessions" ||
+    path === "/executions" ||
+    path === "/summary" ||
+    path === "/info" ||
     path.startsWith("/workflows/") ||
     path.startsWith("/runs/") ||
     path.startsWith("/sessions/")
@@ -253,6 +258,42 @@ async function serveApi(
     );
     return;
   }
+  if (segments[0] === "executions" && segments.length === 1) {
+    if (!method(request, response, "GET")) return;
+    const query = executionQuery(url);
+    if ("problem" in query) {
+      sendError(response, 422, query.problem);
+      return;
+    }
+    await searchAnswer(response, () => host.search.executions(query.value));
+    return;
+  }
+  if (segments[0] === "summary" && segments.length === 1) {
+    if (!method(request, response, "GET")) return;
+    const query = summaryQuery(url);
+    if ("problem" in query) {
+      sendError(response, 422, query.problem);
+      return;
+    }
+    await searchAnswer(response, () => host.search.summary(query.value));
+    return;
+  }
+  if (segments[0] === "info" && segments.length === 1) {
+    if (!method(request, response, "GET")) return;
+    // Info always answers, also while the index starts or is unavailable.
+    sendJson(response, 200, await host.search.info());
+    return;
+  }
+  if (segments[0] === "sessions" && segments.length === 1) {
+    if (!method(request, response, "GET")) return;
+    const query = sessionQuery(url);
+    if ("problem" in query) {
+      sendError(response, 422, query.problem);
+      return;
+    }
+    await searchAnswer(response, () => host.search.sessions(query.value));
+    return;
+  }
   if (segments[0] === "runs") {
     if (segments.length === 1) {
       if (request.method === "POST") {
@@ -295,6 +336,16 @@ async function serveApi(
       const status = await host.runs.cancel(id);
       if (status === undefined) sendError(response, 404, "Not found");
       else sendJson(response, 200, { id, status });
+      return;
+    }
+    if (segments.length === 3 && segments[2] === "retry") {
+      if (!method(request, response, "POST")) return;
+      const body = await readRetryBody(request, response);
+      if (!body.ok) return;
+      const result = await host.runs.retry(id, body.by === undefined ? undefined : { by: body.by });
+      if (result.result === "not_found") sendError(response, 404, "Not found");
+      else if (result.result === "refused") sendError(response, 422, result.message);
+      else sendJson(response, 202, { id: result.id, started: result.started });
       return;
     }
     if (segments.length === 4 && segments[2] === "events") {
@@ -685,6 +736,194 @@ function cursorParam(url: URL): { cursor?: string } | { problem: string } {
     return { problem: `Invalid cursor: ${cursor}` };
   }
   return { cursor };
+}
+
+/** Answers one search request; a bad filter is a 422 and an index that is not open a 503. */
+async function searchAnswer(response: ServerResponse, work: () => Promise<unknown>): Promise<void> {
+  let value: unknown;
+  try {
+    value = await work();
+  } catch (error) {
+    if (error instanceof BadFilter) {
+      sendError(response, 422, error.message);
+      return;
+    }
+    if (error instanceof IndexUnavailable) {
+      sendError(response, 503, error.message);
+      return;
+    }
+    throw error;
+  }
+  sendJson(response, 200, value);
+}
+
+function executionQuery(url: URL): { value: ExecutionQuery } | { problem: string } {
+  const workflow = url.searchParams.get("workflow");
+  if (workflow !== null && workflow === "") return { problem: "Invalid workflow: it must not be empty" };
+  const versionText = url.searchParams.get("version");
+  let version: number | undefined;
+  if (versionText !== null) {
+    const parsed = integerText(versionText);
+    if (parsed === undefined || parsed < 1) return { problem: `Invalid version: ${versionText}` };
+    version = parsed;
+  }
+  const status = url.searchParams.get("status");
+  if (status !== null && !isRunStatus(status)) return { problem: `Invalid status: ${status}` };
+  let tags: Record<string, string> | undefined;
+  for (const entry of url.searchParams.getAll("tag")) {
+    const at = entry.indexOf("=");
+    if (at <= 0) return { problem: `Invalid tag: "${entry}" must be key=value` };
+    const key = entry.slice(0, at);
+    const value = entry.slice(at + 1);
+    const problem = tagProblem(key, value);
+    if (problem !== undefined) return { problem: `Invalid tag "${key}": ${problem}` };
+    const earlier = tags?.[key];
+    if (earlier !== undefined && earlier !== value) {
+      return { problem: `Invalid tag "${key}": it is given twice with different values` };
+    }
+    tags = tags ?? {};
+    tags[key] = value;
+  }
+  let trigger: { kind: TriggerKind; name?: string } | undefined;
+  const triggerText = url.searchParams.get("trigger");
+  if (triggerText !== null) {
+    const at = triggerText.indexOf(":");
+    const kind = at === -1 ? triggerText : triggerText.slice(0, at);
+    if (!isTriggerKind(kind)) return { problem: `Invalid trigger: ${triggerText}` };
+    const name = at === -1 ? undefined : triggerText.slice(at + 1);
+    if (name !== undefined && name === "") return { problem: `Invalid trigger name: ${triggerText}` };
+    trigger = { kind, ...(name === undefined ? {} : { name }) };
+  }
+  const startKey = url.searchParams.get("startKey");
+  if (startKey !== null && startKey === "") return { problem: "Invalid startKey: it must not be empty" };
+  const since = timeParam(url, "since");
+  if ("problem" in since) return since;
+  const until = timeParam(url, "until");
+  if ("problem" in until) return until;
+  const page = pageQuery(url);
+  if ("problem" in page) return { problem: page.problem };
+  return {
+    value: {
+      ...(workflow === null ? {} : { workflow }),
+      ...(version === undefined ? {} : { version }),
+      ...(status === null ? {} : { status }),
+      ...(tags === undefined ? {} : { tags }),
+      ...(trigger === undefined ? {} : { trigger }),
+      ...(startKey === null ? {} : { startKey }),
+      ...(since.value === undefined ? {} : { since: since.value }),
+      ...(until.value === undefined ? {} : { until: until.value }),
+      ...page.query,
+    },
+  };
+}
+
+function sessionQuery(url: URL): { value: SessionQuery } | { problem: string } {
+  const executionText = url.searchParams.get("execution");
+  let execution: number | undefined;
+  if (executionText !== null) {
+    const parsed = integerText(executionText);
+    if (parsed === undefined || parsed < 1) return { problem: `Invalid execution: ${executionText}` };
+    execution = parsed;
+  }
+  const workflow = url.searchParams.get("workflow");
+  if (workflow !== null && workflow === "") return { problem: "Invalid workflow: it must not be empty" };
+  const agent = url.searchParams.get("agent");
+  if (agent !== null && agent === "") return { problem: "Invalid agent: it must not be empty" };
+  let model: { provider?: string; modelId: string } | undefined;
+  const modelText = url.searchParams.get("model");
+  if (modelText !== null) {
+    if (modelText === "") return { problem: "Invalid model: it must not be empty" };
+    const at = modelText.indexOf("/");
+    if (at === -1) model = { modelId: modelText };
+    else {
+      const provider = modelText.slice(0, at);
+      const modelId = modelText.slice(at + 1);
+      if (provider === "" || modelId === "") return { problem: `Invalid model: ${modelText}` };
+      model = { provider, modelId };
+    }
+  }
+  const since = timeParam(url, "since");
+  if ("problem" in since) return since;
+  const until = timeParam(url, "until");
+  if ("problem" in until) return until;
+  const page = pageQuery(url);
+  if ("problem" in page) return { problem: page.problem };
+  return {
+    value: {
+      ...(execution === undefined ? {} : { execution }),
+      ...(workflow === null ? {} : { workflow }),
+      ...(agent === null ? {} : { agent }),
+      ...(model === undefined ? {} : { model }),
+      ...(since.value === undefined ? {} : { since: since.value }),
+      ...(until.value === undefined ? {} : { until: until.value }),
+      ...page.query,
+    },
+  };
+}
+
+function summaryQuery(url: URL): { value: SummaryQuery } | { problem: string } {
+  const since = timeParam(url, "since");
+  if ("problem" in since) return since;
+  const until = timeParam(url, "until");
+  if ("problem" in until) return until;
+  return {
+    value: {
+      ...(since.value === undefined ? {} : { since: since.value }),
+      ...(until.value === undefined ? {} : { until: until.value }),
+    },
+  };
+}
+
+/** Times come as epoch milliseconds or ISO 8601 text. */
+function timeParam(url: URL, name: string): { value: number | undefined } | { problem: string } {
+  const text = url.searchParams.get(name);
+  if (text === null) return { value: undefined };
+  const parsed = /^\d+$/.test(text) ? Number(text) : Date.parse(text);
+  if (!Number.isFinite(parsed) || !Number.isSafeInteger(parsed)) return { problem: `Invalid ${name}: ${text}` };
+  return { value: parsed };
+}
+
+function integerText(text: string): number | undefined {
+  if (!/^\d+$/.test(text)) return undefined;
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+function isTriggerKind(value: string): value is TriggerKind {
+  return value === "manual" || value === "webhook" || value === "schedule" || value === "retry";
+}
+
+type RetryBody = { ok: true; by?: string } | { ok: false };
+
+/** The optional `by` of a retry; an empty body means no name. */
+async function readRetryBody(request: IncomingMessage, response: ServerResponse): Promise<RetryBody> {
+  const body = await readBody(request);
+  if (body.kind === "too_large") {
+    sendError(response, 413, `The body is above ${MAX_BODY_BYTES} bytes`);
+    return { ok: false };
+  }
+  if (body.kind === "error") {
+    sendError(response, 400, "The body could not be read");
+    return { ok: false };
+  }
+  if (body.bytes.length === 0) return { ok: true };
+  const json = parseJson(body.bytes);
+  if (json === undefined) {
+    sendError(response, 400, "The body is not JSON");
+    return { ok: false };
+  }
+  const object = jsonObject(json);
+  if (object === undefined) {
+    sendError(response, 400, "The body must be a JSON object");
+    return { ok: false };
+  }
+  const by = object["by"];
+  if (by === undefined) return { ok: true };
+  if (typeof by !== "string" || by === "") {
+    sendError(response, 400, "A retry's by must be a non-empty string");
+    return { ok: false };
+  }
+  return { ok: true, by };
 }
 
 /** The parsed body, or undefined after a 413, a 400 or an empty body was already answered. */
