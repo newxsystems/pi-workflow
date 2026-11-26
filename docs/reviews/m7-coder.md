@@ -4,8 +4,8 @@ Implemented under `apps/crm/`. No tests, no real model call, no new dependency, 
 
 ## What is there
 
-- `config.ts`: loads the repository `.env`, then reads `RESEARCH_MODEL`, `RESEARCH_IMAGE` (default
-  `pi-workflows-research:1`), the six prompts, stages, attempts, offered, agents, port, and the one `TwentyClient`.
+- `config.ts`: loads `apps/crm/.env`, then reads `RESEARCH_MODEL`, `RESEARCH_IMAGE` (default
+  `pi-workflows-research:1`), the six prompts, stages, attempts, agents, group limits, port, and the one `TwentyClient`.
 - `rules.ts`: the research rules and `researchPlan`, ported from the CRM repo's rules. The rules JSON is not read at
   run time; all 43 signals and the waits/skip/run-only rules are code.
 - `twenty/`: the GraphQL client, record types and queries, the eligible-company planner, PageSpeed/platform
@@ -15,14 +15,14 @@ Implemented under `apps/crm/`. No tests, no real model call, no new dependency, 
   read/signal; CHANNEL_HUNT gets read/channel/person/signal.
 - `workflow.ts`: `read-lead` → plan re-check → `write-skip` or `measure` → agent → `write-research`; every
   `StepFailed` → `save-failed` → rethrow.
-- `intake.ts`: `crm-intake`, 5 minutes, always intakes, at most 3 starts, key
-  `<companyId>:<TYPE>:<kind>:<attempt>`.
+- `intake.ts`: `crm-research` and `crm-skip`, every minute, always intaking; research capped by `maxActive` 3 and
+  the per-type group limits, skip by 10. Key `<companyId>:<TYPE>:<kind>:<attempt>`.
 - `app.ts`: database `data/crm.sqlite`, the Docker environment, six agents, the schedule, the six-prompt app UI,
   port 8792, 3 agents.
 - `image/`: a research image with curl, Python 3, Playwright CLI and Chromium, and a wrapper that keeps the CLI
   config off the read-only root.
-- `tsconfig.json` now includes `apps`; `src/cli.ts` reads the repository `.env` so client commands need no exports.
-- `docs/tasks/m7-crm-research.md`; `docs/guides/schedule-capacity-gap.md` (context for M6c); the guide links to it.
+- `tsconfig.json` now includes `apps`.
+- `docs/tasks/m7-crm-research.md`; the M6c schedule-limits task and report.
 
 ## Decisions and deviations
 
@@ -53,8 +53,8 @@ Implemented under `apps/crm/`. No tests, no real model call, no new dependency, 
   skip because `PI_WORKFLOWS_REAL` is not 1. Example 11 created and removed its Docker workspace.
 - The app was imported with dummy values and `RESEARCH_IMAGE=node:24`: one workflow, six agents, one schedule, UI
   present. No database was opened.
-- `.env` is loaded by `apps/crm/config.ts`; it is in `.gitignore`. It holds the two Twenty variables, the optional
-  `PSI_API_KEY`, and `PI_WORKFLOWS_TOKEN`. No other export is needed for `serve`.
+- `.env` lives in `apps/crm/`, is in `.gitignore`, and is loaded by `apps/crm/config.ts`. It holds the two Twenty
+  variables, the optional `PSI_API_KEY`, and `PI_WORKFLOWS_TOKEN`.
 
 ## Not verified
 
@@ -70,4 +70,4 @@ Implemented under `apps/crm/`. No tests, no real model call, no new dependency, 
   how to split the schedule afterwards.
 - `docs/plan.md` still says M7 is not started, and `README.md` has no CRM section yet; both are for acceptance.
 - No pause: after start, every tick intakes. A pause endpoint is not built (see the webhook/file workaround in
-  `docs/guides/schedule-capacity-gap.md` or a future schedule feature).
+  the M6c task or a future schedule feature).

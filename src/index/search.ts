@@ -111,6 +111,8 @@ export type SessionGroupRow = {
   version: number;
   status: RunStatus;
   startKey: string;
+  /** The lead name carried as the `lead` tag, or null for executions without one. */
+  lead: string | null;
   created: number;
   /** Matching sessions in this execution, including the ones beyond `items`. */
   sessions: number;

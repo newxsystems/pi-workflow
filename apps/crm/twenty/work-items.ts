@@ -1,19 +1,35 @@
-// What the intake schedule offers: one work item per (company, research type) that the planner says can run now.
-import { RESEARCH_TYPES, researchPlan, type ResearchType } from "../rules.ts";
+// What the intake poll and the lead workflow agree on: eligible companies, open work items, and the stop signals a
+// person decides.
+import {
+  RESEARCH_TYPES,
+  researchPlan,
+  STOP_ALL_WHEN_CONFIRMED,
+  type PlanEntry,
+  type ResearchKind,
+  type ResearchType,
+} from "../rules.ts";
 import type { TwentyClient } from "./client.ts";
 import { loadChannelsFor, loadEligibleCompanies, loadRows, loadSignals } from "./load.ts";
-import type { Channel, Company, ResearchRow, Signal, WorkItem } from "./types.ts";
+import type { Company, ResearchRow, Signal } from "./types.ts";
 
 export type WorkOptions = {
   readonly stages: readonly string[];
   readonly maxAttempts: number;
 };
 
-type Candidate = { readonly item: WorkItem; readonly oldestAt: number };
+/** One unit of work that can run now: a RUN or SKIP entry whose FAILED count is below the cap. */
+export type OpenItem = {
+  readonly type: ResearchType;
+  readonly kind: ResearchKind;
+  readonly attempt: number;
+};
 
-function failedCount(rows: readonly ResearchRow[], type: ResearchType): number {
-  return rows.filter((row) => row.aspect === type && row.status === "FAILED").length;
-}
+/** One company the poll may offer; `decided` is the number a person has decided, part of the start key. */
+export type OpenLead = {
+  readonly companyId: string;
+  readonly name: string;
+  readonly decided: number;
+};
 
 function time(value: string | null): number {
   if (value === null) return 0;
@@ -21,19 +37,62 @@ function time(value: string | null): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function oldestFirst(company: Company, rows: readonly ResearchRow[], signals: readonly Signal[], type: ResearchType): number {
-  const values = [company.updatedAt, ...rows.filter((row) => row.aspect === type).map((row) => row.updatedAt), ...signals.map((signal) => signal.updatedAt)];
-  let latest = 0;
-  for (const value of values) latest = Math.max(latest, time(value));
-  return latest;
+/** The three conditions of the poll: a listed stage, not do-not-contact, research not complete. */
+export function isEligible(company: Company, stages: readonly string[]): boolean {
+  if (company.stage === null || !stages.includes(company.stage)) return false;
+  return company.doNotContact !== true && company.researchComplete !== true;
 }
 
-// Which type leads the round-robin; advanced on every poll so a busy type cannot keep the first slots for good.
-// Only ordering depends on it, so a restart that resets it changes no result.
-let rotation = 0;
+export function failedCount(rows: readonly ResearchRow[], type: ResearchType): number {
+  return rows.filter((row) => row.aspect === type && row.status === "FAILED").length;
+}
 
-/** All open work, oldest first and interleaved across the research types so one type cannot take every slot. */
-export async function listOpenWork(client: TwentyClient, options: WorkOptions, signal?: AbortSignal): Promise<WorkItem[]> {
+/** The open work of one company, in the order of RESEARCH_TYPES. The poll and the lead read open items through this. */
+export function openItems(
+  rows: readonly ResearchRow[],
+  plan: Record<ResearchType, PlanEntry>,
+  maxAttempts: number,
+): OpenItem[] {
+  const open: OpenItem[] = [];
+  for (const type of RESEARCH_TYPES) {
+    const entry = plan[type];
+    if (entry.state !== "RUN" && entry.state !== "SKIP") continue;
+    const attempt = failedCount(rows, type);
+    if (attempt >= maxAttempts) continue;
+    open.push({ type, kind: entry.state === "SKIP" ? "skip" : "run", attempt });
+  }
+  return open;
+}
+
+/** Whether a signal code is one of the stop signals that only a person decides. */
+export function isStopSignal(code: string | null): boolean {
+  return code !== null && STOP_ALL_WHEN_CONFIRMED.some((stop) => stop === code);
+}
+
+/** Whether a stop signal waits for a person: one is proposed, and none is confirmed yet. */
+export function stopWaits(signals: readonly Signal[]): boolean {
+  let pending = false;
+  for (const signal of signals) {
+    if (!isStopSignal(signal.code)) continue;
+    if (signal.status === "CONFIRMED") return false;
+    if (signal.status === "PROPOSED") pending = true;
+  }
+  return pending;
+}
+
+/** How many stop signals a person decided (CONFIRMED or REJECTED); agents only propose, so only a person moves this. */
+export function decidedStops(signals: readonly Signal[]): number {
+  return signals.filter(
+    (signal) => isStopSignal(signal.code) && (signal.status === "CONFIRMED" || signal.status === "REJECTED"),
+  ).length;
+}
+
+/** Every eligible company with at least one open item, oldest company `updatedAt` first, ties by id. */
+export async function listOpenLeads(
+  client: TwentyClient,
+  options: WorkOptions,
+  signal?: AbortSignal,
+): Promise<OpenLead[]> {
   signal?.throwIfAborted();
   const companies = await loadEligibleCompanies(client, options.stages);
   if (companies.length === 0) return [];
@@ -45,50 +104,26 @@ export async function listOpenWork(client: TwentyClient, options: WorkOptions, s
   ]);
   signal?.throwIfAborted();
 
-  const rowsOf = (companyId: string): ResearchRow[] => rows.filter((row) => row.companyId === companyId);
-  const signalsOf = (companyId: string): Signal[] => signals.filter((value) => value.companyId === companyId);
-  const channelsOf = (companyId: string): Channel[] => channels.filter((value) => value.companyId === companyId);
-
-  const byType = new Map<ResearchType, Candidate[]>();
-  for (const type of RESEARCH_TYPES) byType.set(type, []);
-
+  const leads: { lead: OpenLead; updatedAt: number }[] = [];
   for (const company of companies) {
-    const companyRows = rowsOf(company.id);
-    const companySignals = signalsOf(company.id);
-    const companyChannels = channelsOf(company.id);
-    const plan = researchPlan({ research: companyRows, signals: companySignals, channels: companyChannels, contactLevel: company.contactLevel });
-    for (const type of RESEARCH_TYPES) {
-      const entry = plan[type];
-      if (entry.state !== "RUN" && entry.state !== "SKIP") continue;
-      const attempt = failedCount(companyRows, type);
-      if (attempt >= options.maxAttempts) continue;
-      const item: WorkItem = {
+    const companyRows = rows.filter((row) => row.companyId === company.id);
+    const companySignals = signals.filter((value) => value.companyId === company.id);
+    const plan = researchPlan({
+      research: companyRows,
+      signals: companySignals,
+      channels: channels.filter((value) => value.companyId === company.id),
+      contactLevel: company.contactLevel,
+    });
+    if (openItems(companyRows, plan, options.maxAttempts).length === 0) continue;
+    leads.push({
+      lead: {
         companyId: company.id,
         name: company.name ?? "Unnamed company",
-        type,
-        kind: entry.state === "SKIP" ? "skip" : "run",
-        attempt,
-        tags: { company: company.id, type },
-      };
-      byType.get(type)?.push({ item, oldestAt: oldestFirst(company, companyRows, companySignals, type) });
-    }
+        decided: decidedStops(companySignals),
+      },
+      updatedAt: time(company.updatedAt),
+    });
   }
-
-  for (const candidates of byType.values()) {
-    candidates.sort((left, right) => left.oldestAt - right.oldestAt || left.item.companyId.localeCompare(right.item.companyId));
-  }
-
-  const order = [...RESEARCH_TYPES.slice(rotation), ...RESEARCH_TYPES.slice(0, rotation)];
-  rotation = (rotation + 1) % RESEARCH_TYPES.length;
-  const ordered: WorkItem[] = [];
-  for (;;) {
-    let added = false;
-    for (const type of order) {
-      const next = byType.get(type)?.shift();
-      if (next === undefined) continue;
-      ordered.push(next.item);
-      added = true;
-    }
-    if (!added) return ordered;
-  }
+  leads.sort((left, right) => left.updatedAt - right.updatedAt || left.lead.companyId.localeCompare(right.lead.companyId));
+  return leads.map((entry) => entry.lead);
 }

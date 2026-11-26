@@ -631,8 +631,11 @@ export class IndexDb {
       // Both sides are folded by JavaScript, so case-insensitivity is not limited to ASCII; instr keeps `%` and `_`
       // plain text.
       const wanted = text.toLowerCase();
-      conditions.push("(instr(e.workflow_lower, ?) > 0 OR instr(e.start_key_lower, ?) > 0)");
-      params.push(wanted, wanted);
+      conditions.push(
+        "(instr(e.workflow_lower, ?) > 0 OR instr(e.start_key_lower, ?) > 0 OR " +
+          "EXISTS (SELECT 1 FROM tags t WHERE t.execution_id = e.id AND t.key = 'lead' AND instr(lower(t.value), ?) > 0))",
+      );
+      params.push(wanted, wanted, wanted);
     }
     if (after !== undefined) {
       conditions.push("(e.created < ? OR (e.created = ? AND e.id < ?))");
@@ -641,7 +644,8 @@ export class IndexDb {
     const where = conditions.length === 0 ? "" : ` WHERE ${conditions.join(" AND ")}`;
     const found = this.#db
       .prepare(
-        "SELECT e.id, e.workflow, e.version, e.status, e.start_key, e.created " +
+        "SELECT e.id, e.workflow, e.version, e.status, e.start_key, e.created, " +
+          "(SELECT value FROM tags WHERE execution_id = e.id AND key = 'lead') AS lead " +
           `FROM executions e${where} ORDER BY e.created DESC, e.id DESC LIMIT ?`,
       )
       .all(...params, limit + 1);
@@ -670,6 +674,7 @@ export class IndexDb {
         version: numberAt(row, "version"),
         status: statusAt(textAt(row, "status")) ?? "running",
         startKey: textAt(row, "start_key"),
+        lead: optionalTextAt(row, "lead"),
         created: numberAt(row, "created"),
         sessions: matched,
         running,

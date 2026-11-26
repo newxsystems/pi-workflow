@@ -1,10 +1,10 @@
 # M6c: limits for schedules
 
-Planned, not started. Waits for the owner's word. Comes before M7.
+The owner asked for it on 2026-11-26, together with the change to `apps/crm`.
 
 Read `AGENTS.md`, `docs/plan.md`, the section "Durable 1.6.0 facts" of `docs/tasks/m1-core.md`, this file, then
-`src/triggers/schedule.ts`, `src/engine/{runs,slots}.ts`, the schedule parts of `src/host/host.ts`, and
-`examples/04-triggers.ts`. One task, one session. Report: `docs/reviews/m6c-coder.md` (at most 60 lines). No tests, no real
+`src/triggers/schedule.ts`, `src/engine/{runs,slots}.ts`, the schedule parts of `src/host/host.ts`, `examples/04-triggers.ts`,
+`apps/crm/{app,config,intake}.ts`, `apps/crm/twenty/{work-items,types}.ts`. One task, one session. Report: `docs/reviews/m6c-coder.md` (at most 60 lines). No tests, no real
 model call, no new dependency, no commit.
 
 ## Problem
@@ -86,7 +86,19 @@ Known and accepted: runs started before limits were first set, or under an old n
    It prints and checks: the trace above; a group that is full while another starts; a run that failed frees its place; an
    unlisted group reported while the others start; **closing and opening the host while the schedule is full starts
    nothing more**. It uses a fresh database under `data/` with its own name, removes only that, and ends by itself.
-4. Nothing else. `docs/guides/*`, `README.md` and `docs/plan.md` are written by the orchestrator.
+4. `apps/crm`, using the limits:
+   - `intake.ts`: two schedules instead of `crm-intake`. `crm-research`: every 60 seconds, `maxActive: 3` (the app's
+     `MAX_AGENTS`), groups PROFILE, BUSINESS_FIT, TECHNICAL, CONTENT 2 each, DESIGN_REVIEW and CHANNEL_HUNT 1 each; it offers
+     only `run` items, with their type as the group. `crm-skip`: every 5 minutes, `maxActive: 2`, no groups; it offers only
+     `skip` items. Both offer everything open. The group limits name every `ResearchType`, checked by the compiler.
+   - `app.ts`: both schedules. `config.ts`: `MAX_OFFERED` goes; limits stay beside the other constants.
+   - `twenty/work-items.ts`: `listOpenWork` takes the kind it is asked for. Round-robin across the types stays, so does the
+     order inside a type. The rotation is kept per kind: one shared counter, advanced by two schedules, would let only half
+     of the types ever lead. Fix its comments.
+   - Start keys, inputs, tags, the workflow, the tools and every CRM query stay as they are. The old `crm-intake` task ends
+     by itself at the next open; nothing handles it.
+   - Nothing of `apps/crm` is run: it would reach the CRM. The type check and reading are the check. Never read `.env`.
+5. Nothing else. `docs/guides/*`, `README.md` and `docs/plan.md` are written by the orchestrator.
 
 ## Out
 
@@ -106,7 +118,7 @@ priorities, showing limits in the UI, HTTP API or CLI.
 
 - `docs/guides/schedule-intake.md`: the poll returns everything; `slice` and `MAX_OFFERED` go; limits and groups come in,
   with the warning that a waiting run keeps its place.
-- For M7: two schedules, `crm-research` (`maxActive: 3`; PROFILE, BUSINESS_FIT, TECHNICAL, CONTENT 2 each; DESIGN_REVIEW and
+- `crm-research` uses two schedules, `crm-research` (`maxActive: 3`; PROFILE, BUSINESS_FIT, TECHNICAL, CONTENT 2 each; DESIGN_REVIEW and
   CHANNEL_HUNT 1 each) and `crm-skip` (`maxActive: 2`), because skip runs use no agent and must not take research places.
   `maxActive` equals the agent limit so that no run waits for a slot with old data. The poll orders round-robin across
   types.

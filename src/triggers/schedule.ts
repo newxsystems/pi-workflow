@@ -16,8 +16,14 @@ import {
 } from "@earendil-works/pi-durable";
 import { errorText } from "../engine/bounds.ts";
 import type { Workflow } from "../engine/context.ts";
-import type { Runs } from "../engine/runs.ts";
+import type { RunId, Runs } from "../engine/runs.ts";
 import { HostLimits } from "../engine/slots.ts";
+import {
+  readScheduleLimits,
+  ScheduleStarts,
+  type ScheduleLimits,
+  type ScheduleStartEntry,
+} from "./schedule-limits.ts";
 import { withTimeLimit, type Timed } from "./timeout.ts";
 
 /** At least one second between ticks. */
@@ -32,6 +38,8 @@ export type ScheduleStart = {
   readonly key: string;
   readonly input: JsonValue;
   readonly tags?: Record<string, string>;
+  /** The group this start counts as; only a schedule with groups or groupLimit accepts one. */
+  readonly group?: string;
 };
 
 /** What a poll is told: a signal for its own I/O, and the host clock. */
@@ -40,11 +48,13 @@ export type SchedulePollRequest = {
   readonly now: number;
 };
 
-/** One schedule: a name, an interval, and a poll that returns the runs this tick wants to start. */
+/** One schedule: a name, an interval, its limits, and a poll that returns the runs this tick wants to start. */
 export type ScheduleDefinition = {
   readonly name: string;
   readonly everyMs: number;
   readonly timeoutMs: number;
+  /** Undefined when the schedule sets no limit; such a schedule counts and stores nothing. */
+  readonly limits: ScheduleLimits | undefined;
   readonly poll: (request: SchedulePollRequest) => Promise<readonly ScheduleStart[]> | readonly ScheduleStart[];
 };
 
@@ -53,6 +63,12 @@ export function defineSchedule(definition: {
   name: string;
   everyMs: number;
   timeoutMs?: number;
+  /** The most runs this schedule may have active at once, 1 to 1000. */
+  maxActive?: number;
+  /** A cap of 1 or more for each named group; needs maxActive. */
+  groups?: Readonly<Record<string, number>>;
+  /** One cap of 1 or more for every group name, counted per name; needs maxActive and excludes groups. */
+  groupLimit?: number;
   poll: (request: SchedulePollRequest) => Promise<readonly ScheduleStart[]> | readonly ScheduleStart[];
 }): ScheduleDefinition {
   if (typeof definition.name !== "string" || definition.name === "") {
@@ -72,6 +88,7 @@ export function defineSchedule(definition: {
     name: definition.name,
     everyMs: definition.everyMs,
     timeoutMs,
+    limits: readScheduleLimits(definition.name, definition.maxActive, definition.groups, definition.groupLimit),
     poll: definition.poll,
   };
 }
@@ -82,6 +99,8 @@ export type SchedulePort = {
   readonly startProblem: Runs["startProblem"];
   readonly find: Runs["find"];
   readonly startIn: Runs["startIn"];
+  /** One run's record by ID, so a tick can tell a listed run that still works from one that ended or is gone. */
+  readonly get: Runs["get"];
 };
 
 /** The host a schedule task belongs to, by the fresh host id in the host limits document. */
@@ -123,8 +142,8 @@ async function tick(
   context: Context,
 ): Promise<void> {
   const input = task.input;
-  const limits = await runtime.snapshot(HostLimits, context);
-  const port = ports.get(limits?.hostId ?? "");
+  const hostLimits = await runtime.snapshot(HostLimits, context);
+  const port = ports.get(hostLimits?.hostId ?? "");
   const definition = port?.definitions.get(input.name);
   if (port === undefined || definition === undefined) {
     // The schedule is no longer defined for this host; end quietly instead of ticking a missing poll.
@@ -161,17 +180,48 @@ async function tick(
     items = polled.value;
   }
 
-  // Look every item up and check it before the commit, so the commit holds only the starts and the sleep. A key that
-  // already has a run is skipped before its input is checked: an old item that no longer validates is not reported.
+  // What this schedule started and has not seen end. The document is read and every listed run is looked up outside
+  // the commit: only this task writes the document, ticks never overlap, and a run can only end in between, which
+  // makes more room, never less. A listed run that ended, or whose task record is gone, is dropped here.
+  const scheduleLimits = definition.limits;
+  const activeStarts = scheduleLimits === undefined
+    ? undefined
+    : await readActiveStarts(port, input.name, runtime, context);
+  const used = new Map<string, number>();
+  let active = 0;
+  if (activeStarts !== undefined) {
+    active = activeStarts.live.length;
+    for (const entry of activeStarts.live) {
+      if (entry.group === null) continue;
+      used.set(entry.group, (used.get(entry.group) ?? 0) + 1);
+    }
+  }
+
+  // The checks go in this order for every entry: a key that already has a run is skipped before anything is
+  // reported, a bad entry is reported, a full group leaves the entry without a report, and the 100th start ends the
+  // tick. A full schedule stops the scan: nothing more can start until the next tick.
   const ready: ScheduleStart[] = [];
   let fresh = 0;
   let limited = false;
   for (const item of items) {
+    if (scheduleLimits !== undefined && active >= scheduleLimits.maxActive) break;
     const check = await checkStart(port, input.name, item);
     if (check.kind === "existing") continue;
     if (check.kind === "problem") {
       reports.push(check.message);
       continue;
+    }
+    const groupProblem = checkGroup(input.name, item, scheduleLimits);
+    if (groupProblem !== undefined) {
+      reports.push(groupProblem);
+      continue;
+    }
+    const group = item.group;
+    if (group !== undefined && scheduleLimits !== undefined) {
+      // A named cap wins; groupLimit caps every name the same. A full group leaves the entry for the next poll: it
+      // is not stored, queued or reported.
+      const limit = scheduleLimits.groups?.get(group) ?? scheduleLimits.groupLimit;
+      if (limit !== undefined && (used.get(group) ?? 0) >= limit) continue;
     }
     if (fresh >= MAX_STARTS_PER_TICK) {
       limited = true;
@@ -179,6 +229,10 @@ async function tick(
     }
     ready.push(check.item);
     fresh++;
+    if (activeStarts !== undefined) {
+      active++;
+      if (group !== undefined) used.set(group, (used.get(group) ?? 0) + 1);
+    }
   }
   if (limited) {
     reports.push(
@@ -187,12 +241,23 @@ async function tick(
   }
 
   const state = task.state.checkpoint;
+  const stored = activeStarts?.stored ?? [];
+  const live = activeStarts?.live ?? [];
   await runtime.commit(async (tx) => {
+    const added: ScheduleStartEntry[] = [];
     for (const item of ready) {
-      await port.startIn(tx, item.workflow, item.key, item.input, {
+      const started = await port.startIn(tx, item.workflow, item.key, item.input, {
         tags: item.tags,
         trigger: { kind: "schedule", name: input.name },
       });
+      // A webhook or another start may have taken the key since the check; only a start this tick made is recorded.
+      if (started.started) added.push({ runId: started.id, group: item.group ?? null });
+    }
+    // Ended runs leave, new ones enter, and a schedule without limits writes nothing. The room was computed before
+    // the commit and can only grow until it, so the document never holds more than the limits allow.
+    if (scheduleLimits !== undefined && (added.length > 0 || !sameStarts(stored, live))) {
+      const doc = await tx.doc(ScheduleStarts, input.name, { starts: [] });
+      doc.starts = [...live, ...added];
     }
     // The rhythm stays on the previous due time, and ticks missed while the process was down collapse into the tick
     // that runs now. Reading the clock here keeps the next sleep in the future even after a long poll.
@@ -230,6 +295,54 @@ async function checkStart(port: SchedulePort, name: string, item: ScheduleStart)
   } catch (error) {
     return { kind: "problem", message: `Schedule "${name}" could not check a start: ${errorText(error)}` };
   }
+}
+
+type ActiveStarts = { stored: ScheduleStartEntry[]; live: ScheduleStartEntry[] };
+
+/** The stored starts, and those whose runs still work; copied and looked up outside the commit. */
+async function readActiveStarts(
+  port: SchedulePort,
+  name: string,
+  runtime: TaskRuntime<ScheduleTaskInput, ScheduleState, null, object>,
+  context: Context,
+): Promise<ActiveStarts> {
+  const doc = await runtime.snapshot(ScheduleStarts, name, context);
+  const stored = (doc?.starts ?? []).map((entry) => ({ runId: entry.runId, group: entry.group }));
+  const live: ScheduleStartEntry[] = [];
+  for (const entry of stored) {
+    const run = await port.get(entry.runId as RunId); // the document stores run IDs as plain numbers
+    // A run that waits for an event or sleeps keeps its place; one with no task record counts as ended.
+    if (run !== undefined && (run.status === "running" || run.status === "waiting")) live.push(entry);
+  }
+  return { stored, live };
+}
+
+/** The group rule: a named list or one cap for all names requires a group, and a schedule without either forbids one. */
+function checkGroup(name: string, item: ScheduleStart, limits: ScheduleLimits | undefined): string | undefined {
+  if (limits?.groupLimit !== undefined) {
+    if (typeof item.group !== "string" || item.group === "") {
+      return `Schedule "${name}" poll returned a start without a group name, but the schedule limits every group`;
+    }
+    return undefined;
+  }
+  if (limits?.groups === undefined) {
+    return item.group === undefined
+      ? undefined
+      : `Schedule "${name}" poll returned a start with group "${String(item.group)}", but the schedule defines no groups`;
+  }
+  if (typeof item.group !== "string") {
+    return `Schedule "${name}" poll returned a start without a group`;
+  }
+  if (!limits.groups.has(item.group)) {
+    return `Schedule "${name}" poll returned a start with group "${item.group}", which is not listed`;
+  }
+  return undefined;
+}
+
+/** Whether two lists hold the same starts in the same order, so the document is written only for a real change. */
+function sameStarts(left: readonly ScheduleStartEntry[], right: readonly ScheduleStartEntry[]): boolean {
+  return left.length === right.length
+    && left.every((entry, index) => entry.runId === right[index]?.runId && entry.group === right[index]?.group);
 }
 
 /** A poll item must at least be an object with the three fields a start needs; a broken item is reported, not thrown. */

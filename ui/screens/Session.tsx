@@ -3,16 +3,19 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ConversationTranscript, type ConversationView, type TranscriptView } from "@earendil-works/pi-durable";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityLayer, closeActivity } from "../activity/ActivitySheet.tsx";
+import { agentLabel } from "../agent-label.ts";
 import {
   entryLoader,
   getJson,
   mergeSession,
   openSessionView,
   problemText,
+  type SessionContext,
   type SessionStreamFailure,
   type SessionsResult,
   usePoll,
 } from "../data.ts";
+import { SessionStats } from "../SessionStats.tsx";
 import { FillGap, Messages, rowEstimates, transcriptRows } from "../Messages.tsx";
 import { buildTranscript, type Item } from "../transcript.ts";
 import { useChatScroll } from "../use-chat-scroll.ts";
@@ -31,6 +34,10 @@ export function Session({ conversation }: { conversation: number }) {
     (signal) => getJson<SessionsResult>(`/runs/${String(executionId)}/sessions`, signal),
   );
   const own = info.data?.groups.flatMap((group) => group.sessions).find((session) => session.conversationId === conversation);
+  const sessionContext = usePoll(
+    `session-context:${conversation}`,
+    (signal) => getJson<SessionContext>(`/sessions/${String(conversation)}/context`, signal),
+  );
   const [view, setView] = useState<TranscriptView | undefined>();
   const [streamFailure, setStreamFailure] = useState<SessionStreamFailure | undefined>();
   const [earlierLoading, setEarlierLoading] = useState(false);
@@ -58,6 +65,14 @@ export function Session({ conversation }: { conversation: number }) {
 
   const build = useMemo(() => (view === undefined ? undefined : buildTranscript(view, filling)), [view, filling]);
   const rows = useMemo(() => (build === undefined ? [] : transcriptRows(build.items, build.working, true)), [build]);
+  const latestUsage = useMemo(() => {
+    const items = build?.items ?? [];
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index];
+      if (item?.type === "assistant" && item.entryId !== undefined && !item.streaming) return item.message.usage;
+    }
+    return undefined;
+  }, [build]);
 
   const onEarlier = useCallback(() => {
     if (loadingEarlier.current) return;
@@ -134,8 +149,7 @@ export function Session({ conversation }: { conversation: number }) {
         </nav>
         {own !== undefined && (
           <span className="quiet">
-            agent {own.agent ?? "-"} · model {own.model === null ? "-" : `${own.model.provider}/${own.model.modelId}`} ·{" "}
-            {own.usage.totalTokens} tokens · {own.usage.cost.toFixed(4)}
+            agent {own.agent === null ? "-" : agentLabel(own.agent)} · model {own.model === null ? "-" : `${own.model.provider}/${own.model.modelId}`}
           </span>
         )}
       </header>
@@ -165,6 +179,7 @@ export function Session({ conversation }: { conversation: number }) {
         </div>
         <ActivityLayer rows={rows} />
       </div>
+      <SessionStats usage={own?.usage} latestUsage={latestUsage} context={sessionContext.data} />
     </section>
   );
 }

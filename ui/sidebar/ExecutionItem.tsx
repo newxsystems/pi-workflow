@@ -49,8 +49,9 @@ export function ExecutionItem({
               href={`/ui/e/${group.id}`}
               aria-current={current ? "page" : undefined}
               onClick={onName}
+              title={`${group.workflow}@${group.version} ${group.startKey}`}
             >
-              {group.workflow}@{group.version}
+              {group.lead ?? `${group.workflow}@${group.version}`}
             </a>
             {group.running > 0 && (
               <span className="sidebar-running" title={`${group.running} session${group.running === 1 ? "" : "s"} running`}>

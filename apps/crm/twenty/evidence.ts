@@ -12,6 +12,13 @@ function evidenceName(name: string): boolean {
   return name !== "." && name !== ".." && NAME.test(name);
 }
 
+/** Empties the evidence folder: the children of one lead share one container, so an earlier child's files must go. */
+export async function clearEvidence(workspace: WorkspaceHandle): Promise<{ cleared: boolean }> {
+  const result = await workspace.exec(["sh", "-c", 'rm -rf -- "$1" && mkdir -p -- "$1"', "sh", EVIDENCE_DIR]);
+  if (result.exitCode !== 0) throw new Error(`Could not empty ${EVIDENCE_DIR}: ${result.output.slice(0, 300)}`);
+  return { cleared: true };
+}
+
 /** Copies the named files from the session's workspace into a fresh host folder. Missing files are skipped. */
 export async function copyEvidence(workspace: WorkspaceHandle, names: readonly string[]): Promise<string> {
   const folder = await mkdtemp(join(tmpdir(), "crm-evidence-"));

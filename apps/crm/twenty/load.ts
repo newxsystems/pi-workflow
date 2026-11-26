@@ -113,7 +113,7 @@ export async function loadCompany(client: TwentyClient, id: string): Promise<Com
   return companyOf(row);
 }
 
-/** Companies the schedule may offer work for: the configured stages, not do-not-contact, research not complete. */
+/** Companies the poll may offer a lead for: the configured stages, not do-not-contact, research not complete. */
 export async function loadEligibleCompanies(client: TwentyClient, stages: readonly string[]): Promise<Company[]> {
   const rows = await client.listAll("companies", "Company", COMPANY_FIELDS, {
     and: [

@@ -3,15 +3,16 @@ import { mkdir } from "node:fs/promises";
 import { defineApp, dockerEnvironment, openModels } from "../../src/index.ts";
 import { webUi } from "../../ui/index.ts";
 import { RESEARCH_AGENTS } from "./agents.ts";
-import { DATA_DIR, DATABASE, MAX_AGENTS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL } from "./config.ts";
-import { intake } from "./intake.ts";
+import { DATA_DIR, DATABASE, MAX_EXECUTIONS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL } from "./config.ts";
+import { lead } from "./intake.ts";
+import { crmLead } from "./lead.ts";
 import { crmResearch } from "./workflow.ts";
 
 await mkdir(DATA_DIR, { recursive: true });
 
 export default defineApp({
   database: DATABASE,
-  workflows: [crmResearch],
+  workflows: [crmLead, crmResearch],
   agents: RESEARCH_AGENTS,
   environments: {
     docker: dockerEnvironment({
@@ -25,10 +26,10 @@ export default defineApp({
       keepDays: 7,
     }),
   },
-  schedules: [intake],
+  schedules: [lead],
   models: openModels(),
   defaultModel: RESEARCH_MODEL,
-  limits: { agents: MAX_AGENTS },
+  limits: { agents: MAX_EXECUTIONS },
   http: { port: PORT, hostname: "127.0.0.1" },
   ui: webUi(),
 });

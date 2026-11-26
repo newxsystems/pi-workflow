@@ -1,4 +1,5 @@
 // One execution: the run tree first, then its sessions grouped by run; refreshed every two seconds.
+import { agentLabel } from "../agent-label.ts";
 import type { Execution, ExecutionOperation, ExecutionRun, SessionsResult, SessionInfo } from "../data.ts";
 import { getJson, usePoll } from "../data.ts";
 import { Time } from "../Time.tsx";
@@ -123,7 +124,7 @@ function OperationRow({ operation }: { operation: ExecutionOperation }) {
       <span className="operation-kind">{operation.kind}</span>
       <span className="operation-key">{operation.key}</span>
       <span className={`status status-${operationDisplayStatus(operation)}`}>{operationDisplayText(operation)}</span>
-      {operation.agent !== null && <span className="quiet">agent {operation.agent}</span>}
+      {operation.agent !== null && <span className="quiet">agent {agentLabel(operation.agent)}</span>}
       {operation.session !== null && <span className="quiet">session {operation.session}</span>}
       {operation.attempt !== null && <span className="quiet">attempt {operation.attempt}</span>}
       {operation.startedAt !== null && <Time at={operation.startedAt} className="quiet" />}
@@ -142,7 +143,7 @@ function SessionRow({ session }: { session: SessionInfo }) {
       <a className="session-row" href={`/ui/c/${session.conversationId}?execution=${session.executionId}`}>
         <span className="session-name">{session.session}</span>
         <span className="quiet">
-          agent {session.agent ?? "-"} · model{" "}
+          agent {session.agent === null ? "-" : agentLabel(session.agent)} · model{" "}
           {session.model === null ? "-" : `${session.model.provider}/${session.model.modelId}`} ·{" "}
           {session.usage.totalTokens} tokens · {session.usage.cost.toFixed(4)}
           {workspace === undefined ? "" : ` · workspace ${workspace}`}

@@ -1,6 +1,8 @@
 // Starting, reading, listing, cancelling and delivering events to workflow runs.
 import type { JsonValue } from "@earendil-works/chord/json";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Models } from "@earendil-works/pi-ai";
+import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
   configure,
   defineDocFamily,
@@ -158,6 +160,12 @@ export type SessionInfo = {
 
 export type SessionGroup = { runId: number; sessions: SessionInfo[] };
 export type SessionsResult = { groups: SessionGroup[] };
+
+/** The estimated active context of one session and, when the model's catalog names one, its window. */
+export type SessionContext = {
+  used: number;
+  limit: number | null;
+};
 export type EventPage = { events: WorkflowEvent[]; cursor?: string };
 export type TranscriptPage = { entries: EntryRecord[]; cursor?: string };
 
@@ -180,6 +188,8 @@ export type Runs = {
   list(query?: ListQuery): Promise<ListResult>;
   execution(id: RunId): Promise<Execution | undefined>;
   sessions(id: RunId): Promise<SessionsResult | undefined>;
+  /** The estimated active context of one session, for the viewer footer. */
+  sessionContext(conversationId: ConversationId): Promise<SessionContext | undefined>;
   events(id: RunId, query?: PageQuery): Promise<EventPage | undefined>;
   transcript(conversationId: ConversationId, query?: PageQuery): Promise<TranscriptPage>;
 };
@@ -199,12 +209,13 @@ export type RunsOptions = {
   harness: Harness;
   now: () => number;
   defaultModel: ModelRef;
+  models: Models;
   workflows: readonly Workflow[];
 };
 
 /** Builds the run operations of one open host. */
 export function createRuns(options: RunsOptions): Runs {
-  const { storage, harness, now, defaultModel } = options;
+  const { storage, harness, now, defaultModel, models } = options;
   const registered = new Set(options.workflows);
 
   const startIndexKey = (workflow: Workflow, startKey: string): string =>
@@ -544,6 +555,19 @@ export function createRuns(options: RunsOptions): Runs {
         .sort((left, right) => left[0] - right[0])
         .map(([runId, runSessions]) => ({ runId, sessions: runSessions }));
       return { groups };
+    },
+
+    async sessionContext(conversationId) {
+      const session = await harness.snapshot(SessionDoc, conversationId, BACKGROUND_CONTEXT);
+      if (session === undefined) return undefined;
+      const conversation = await harness.conversation(conversationId, BACKGROUND_CONTEXT);
+      if (conversation === undefined) return undefined;
+      const view = await conversation.context(BACKGROUND_CONTEXT);
+      const model = session.model ?? defaultModel;
+      return {
+        used: estimateContextTokens(view.messages).tokens,
+        limit: models.getModel(model.provider, model.modelId)?.contextWindow ?? null,
+      };
     },
 
     async events(id, query = {}) {

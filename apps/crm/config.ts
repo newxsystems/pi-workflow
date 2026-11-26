@@ -1,4 +1,4 @@
-// The CRM app's configuration: environment, the six type prompts, the model and the research image.
+// The CRM app's configuration: environment, the six type prompts, the model, the research image and the limits.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadEnvFile } from "node:process";
@@ -11,7 +11,7 @@ const PROMPT_DIR = new URL("./prompts/", import.meta.url);
 
 // The app's own `.env`; a missing file means the variables are already in the environment.
 try {
-  loadEnvFile(join(import.meta.dirname, "..", "..", ".env"));
+  loadEnvFile(join(import.meta.dirname, ".env"));
 } catch {
   // No .env file.
 }
@@ -32,8 +32,8 @@ export const RESEARCH_IMAGE = image === "" ? "pi-workflows-research:1" : image;
 export const RESEARCH_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "research" };
 export const EVIDENCE_DIR = "/workspace/evidence";
 export const MAX_ATTEMPTS = 2;
-export const MAX_OFFERED = 3;
-export const MAX_AGENTS = 3;
+/** The most lead runs at once; also the app's agent limit, so no run waits for a slot with old data. */
+export const MAX_EXECUTIONS = 3;
 export const RESEARCH_STAGES = ["NEW", "CHECKED", "SCORED", "NEEDS_CHANNEL"] as const;
 
 const port = Number(process.env["CRM_PORT"] ?? 8792);

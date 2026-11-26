@@ -11,7 +11,7 @@ export const profileResearcher = defineAgent({
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("PROFILE")}`,
   tools: [twentyGetLead, twentyAddChannel, twentyAddPerson, twentyAddSignal, twentySetCompany],
   environmentTools: ["read", "write", "bash"],
-  maxTurns: 60,
+  maxTurns: 120,
 });
 
 export const businessFitResearcher = defineAgent({
@@ -21,7 +21,7 @@ export const businessFitResearcher = defineAgent({
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("BUSINESS_FIT")}`,
   tools: [twentyGetLead, twentyAddSignal, twentySetCompany],
   environmentTools: ["read", "write", "bash"],
-  maxTurns: 60,
+  maxTurns: 120,
 });
 
 export const technicalResearcher = defineAgent({
@@ -31,7 +31,7 @@ export const technicalResearcher = defineAgent({
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("TECHNICAL")}`,
   tools: [twentyGetLead, twentyAddSignal],
   environmentTools: ["read", "write", "bash"],
-  maxTurns: 60,
+  maxTurns: 120,
 });
 
 export const contentResearcher = defineAgent({
@@ -41,7 +41,7 @@ export const contentResearcher = defineAgent({
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("CONTENT")}`,
   tools: [twentyGetLead, twentyAddSignal],
   environmentTools: ["read", "write", "bash"],
-  maxTurns: 60,
+  maxTurns: 120,
 });
 
 export const designReviewResearcher = defineAgent({
@@ -51,7 +51,7 @@ export const designReviewResearcher = defineAgent({
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("DESIGN_REVIEW")}`,
   tools: [twentyGetLead, twentyAddSignal],
   environmentTools: ["read", "write", "bash"],
-  maxTurns: 60,
+  maxTurns: 120,
 });
 
 export const channelHuntResearcher = defineAgent({
@@ -61,7 +61,7 @@ export const channelHuntResearcher = defineAgent({
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("CHANNEL_HUNT")}`,
   tools: [twentyGetLead, twentyAddChannel, twentyAddPerson, twentyAddSignal],
   environmentTools: ["read", "write", "bash"],
-  maxTurns: 60,
+  maxTurns: 120,
 });
 
 export const RESEARCHER = {

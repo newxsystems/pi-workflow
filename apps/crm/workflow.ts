@@ -1,8 +1,8 @@
-// One research item: re-read the lead, measure in code, ask the type's agent, and write the result back.
+// One research item, run as the lead's child: re-read the lead, measure in code, ask the type's agent, write the result.
 import { defineWorkflow, StepFailed } from "../../src/index.ts";
 import { modelLabel, RESEARCHER } from "./agents.ts";
 import { EVIDENCE_DIR, RESEARCH_ENV, TWENTY } from "./config.ts";
-import { copyEvidence, removeEvidence } from "./twenty/evidence.ts";
+import { clearEvidence, copyEvidence, removeEvidence } from "./twenty/evidence.ts";
 import { loadCompany, loadLead } from "./twenty/load.ts";
 import { measureTechnical, type TechnicalMeasurement } from "./twenty/measure.ts";
 import type { Lead, WorkItem } from "./twenty/types.ts";
@@ -33,6 +33,9 @@ export const crmResearch = defineWorkflow({
       const measured = input.type === "TECHNICAL"
         ? await ctx.step("measure", async () => measureTechnical(TWENTY, await loadCompany(TWENTY, input.companyId), ctx.runId))
         : undefined;
+
+      // Children of one lead share the lead's container and its files, so this type starts with an empty evidence folder.
+      await ctx.step("clear-evidence", async (info) => clearEvidence(await info.workspace(RESEARCH_ENV)));
 
       const findings = await ctx.agent("research", {
         agent: RESEARCHER[input.type].name,

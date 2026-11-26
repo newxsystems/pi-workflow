@@ -56,6 +56,8 @@ export type SessionGroupRow = {
   version: number;
   status: RunStatus;
   startKey: string;
+  /** The lead name carried as the `lead` tag, or null for executions without one. */
+  lead: string | null;
   created: number;
   sessions: number;
   running: number;
@@ -98,6 +100,12 @@ export type SessionInfo = {
 };
 
 export type SessionsResult = { groups: { runId: number; sessions: SessionInfo[] }[] };
+
+/** The estimated active context of one session and, when known, the model's window. */
+export type SessionContext = {
+  used: number;
+  limit: number | null;
+};
 
 export type OperationStatus =
   | "pending"

@@ -1,6 +1,6 @@
 # M7: port `crm-research` to pi-workflows
 
-Read `AGENTS.md`, `docs/plan.md`, `docs/guides/schedule-intake.md`, `docs/guides/schedule-capacity-gap.md` and this
+Read `AGENTS.md`, `docs/plan.md`, `docs/guides/schedule-intake.md`, `docs/tasks/m6c-schedule-limits.md` and this
 file. The source is the old Twenty project at `/Users/ammi1378/Documents/Personal/temporal-test`, read-only. One
 task, one session. No tests. Report: `docs/reviews/m7-coder.md`.
 
@@ -18,7 +18,7 @@ Twenty. No coordinator, no Temporal, no gateway process.
 | P2 | Six separate agent definitions, one per research type, so each can have its own prompt, tools, model and thinking. No factory. |
 | P3 | The research rules are applied in code. The CRM repo's rules JSON is not read at run time. |
 | P4 | The start key is `<companyId>:<TYPE>:<kind>:<attempt>`, `kind` is `run` or `skip`, `attempt` is the FAILED row count. |
-| P5 | The missing per-schedule/per-type active-run cap is documented in `docs/guides/schedule-capacity-gap.md`, not built. |
+| P5 | The per-schedule/per-type active-run cap is M6c (`docs/tasks/m6c-schedule-limits.md`), not part of this task. |
 | P6 | App code lives in `apps/crm/`, not `src/`; no new npm dependency. |
 
 ## Files
@@ -74,7 +74,7 @@ Also: `tsconfig.json` includes `apps`; `README.md` gets one section when accepte
 - `pnpm check` clean.
 - Read every new file once more; trace a crash between each step and its CRM write.
 - The owner runs it live: build the image with `docker build -t pi-workflows-research:1 apps/crm/image`, put the
-  Twenty variables and `PI_WORKFLOWS_TOKEN` in the repository `.env` (see `apps/crm/config.ts`), and run
-  `node src/cli.ts serve apps/crm/app.ts`. The first
-  tick intakes at once; `MAX_OFFERED` is 3 in `config.ts`, so start with one company in the CRM. The first live run
-  checks the Twenty GraphQL/upload flow and Playwright in the read-only container.
+  Twenty variables and `PI_WORKFLOWS_TOKEN` in `apps/crm/.env`, and run
+  `node src/cli.ts serve apps/crm/app.ts`. The first tick intakes at once; the research
+  schedule is capped by `maxActive` 3 and its group limits, the skip schedule by 10. Start with one company in the
+  CRM. The first live run checks the Twenty GraphQL/upload flow and Playwright in the read-only container.

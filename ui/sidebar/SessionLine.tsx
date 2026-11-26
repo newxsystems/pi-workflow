@@ -1,4 +1,5 @@
 // One session line in the sidebar: its name, its agent, its state, and the way into its transcript.
+import { agentLabel } from "../agent-label.ts";
 import type { SessionGroupSession, SessionState } from "../data.ts";
 
 export function SessionLine({
@@ -22,7 +23,7 @@ export function SessionLine({
         onClick={onChosen}
       >
         <span className="sidebar-session-name">{session.session}</span>
-        <span className="sidebar-session-agent">{session.agent ?? "-"}</span>
+        <span className="sidebar-session-agent">{session.agent === null ? "-" : agentLabel(session.agent)}</span>
         <span className={`status status-${stateClass(state)}`}>{state}</span>
       </a>
     </li>

@@ -19,7 +19,7 @@ export function SidebarSearch({ initial, onText }: { initial: string; onText: (t
         value={draft}
         maxLength={MAX_LENGTH}
         placeholder="Search name…"
-        aria-label="Search workflow executions"
+        aria-label="Search leads and workflow executions"
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
           // The first Escape clears the search; with nothing to clear it reaches the drawer's own handler.

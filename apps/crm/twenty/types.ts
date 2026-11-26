@@ -1,4 +1,4 @@
-// The records this app reads from Twenty and the work item the schedule starts.
+// The records this app reads from Twenty and the work item one research child runs.
 import type { PlanEntry, ResearchKind, ResearchType } from "../rules.ts";
 
 export type Company = {
@@ -95,7 +95,7 @@ export type Findings = {
   readonly evidenceFiles: string[];
 };
 
-/** One (company, research type) at one attempt, as the schedule offers it. */
+/** One (company, research type) at one attempt, as the lead hands it to a child. */
 export type WorkItem = {
   readonly companyId: string;
   readonly name: string;

@@ -344,7 +344,7 @@ function isReadPath(segments: readonly string[]): boolean {
   if (first === "sessions") {
     if (segments.length === 1) return true;
     if (segments.length !== 3) return false;
-    return third === "transcript" || third === "view" || third === "entries";
+    return third === "transcript" || third === "view" || third === "entries" || third === "context";
   }
   if (first !== "runs") return false;
   if (segments.length === 1) return true;
@@ -623,6 +623,18 @@ async function serveApi(
       return;
     }
     sendError(response, 404, "Not found");
+    return;
+  }
+  if (segments[0] === "sessions" && segments.length === 3 && segments[2] === "context") {
+    if (!method(request, response, "GET")) return;
+    const conversation = conversationId(segments[1]);
+    if (conversation === undefined || !(await isSession(host, conversation))) {
+      sendError(response, 404, "Not found");
+      return;
+    }
+    const context = await host.runs.sessionContext(conversation);
+    if (context === undefined) sendError(response, 404, "Not found");
+    else sendJson(response, 200, context);
     return;
   }
   if (segments[0] === "sessions" && segments.length === 3 && segments[2] === "transcript") {

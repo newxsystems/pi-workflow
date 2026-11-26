@@ -219,6 +219,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
       harness,
       now,
       defaultModel: options.defaultModel,
+      models: options.models,
       workflows: options.workflows,
     });
     // The index is a copy: it starts in the background and no run, trigger, delivery or route outside search
@@ -297,6 +298,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
       startProblem: runs.startProblem,
       find: runs.find,
       startIn: runs.startIn,
+      get: runs.get,
     });
     schedulesInstalled = true;
     await restoreFinishExtensions(harness, finishes);

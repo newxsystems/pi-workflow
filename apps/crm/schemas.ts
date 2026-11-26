@@ -1,6 +1,12 @@
-// The workflow input and the schema one research agent must answer with.
+// The workflow inputs and the schema one research agent must answer with.
 import { arr, int, obj, oneOf, str } from "@earendil-works/pi-schema";
 import { RESEARCH_TYPES } from "./rules.ts";
+
+/** The lead run's input: one company, by id and name. */
+export const LeadInput = obj({
+  companyId: str(),
+  name: str(),
+});
 
 export const WorkInput = obj({
   companyId: str(),

@@ -3,8 +3,8 @@
 Durable AI workflows as plain TypeScript, on `@earendil-works/pi-durable`: one Node process, one SQLite file.
 
 Status: M1 (core engine), M1b (execution records), M2 (triggers, HTTP, command line), M3 (agents, tools, environments), M4
-(search, inspection, retry), M5 (read-only web UI), M5b (`finish` schemas), M6 (Docker environments and MCP) and M6b (session
-sidebar) accepted. See
+(search, inspection, retry), M5 (read-only web UI), M5b (`finish` schemas), M6 (Docker environments and MCP), M6b (session
+sidebar) and M6c (schedule limits) accepted. See
 [docs/plan.md](docs/plan.md).
 
 ## The web UI

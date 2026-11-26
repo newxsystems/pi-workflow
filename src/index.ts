@@ -34,6 +34,7 @@ export type {
   RunInfo,
   RunStatus,
   Runs,
+  SessionContext,
   SessionGroup,
   SessionInfo,
   SessionsResult,

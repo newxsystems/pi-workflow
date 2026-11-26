@@ -127,24 +127,30 @@ import { defineSchedule } from "../../src/index.ts";
 import { listOpenWork } from "./crm.ts";
 import { crmResearch } from "./workflow.ts";
 
-/** At most this many items are offered per tick. */
-const MAX_OFFERED = 20;
-
 export const intake = defineSchedule({
   name: "crm-intake",
   everyMs: 5 * 60_000,
   timeoutMs: 60_000,
+  maxActive: 3,
+  groups: { PROFILE: 2, TECHNICAL: 2 }, // name every type the poll offers
   poll: async ({ signal }) => {
     const open = await listOpenWork(signal);
-    return open.slice(0, MAX_OFFERED).map((work) => ({
+    return open.map((work) => ({
       workflow: crmResearch,
       key: `${work.companyId}:${work.type}:${work.kind}:${work.attempt}`,
       input: { companyId: work.companyId, name: work.name, type: work.type, kind: work.kind, attempt: work.attempt },
       tags: { company: work.companyId, type: work.type },
+      group: work.type,
     }));
   },
 });
 ```
+
+`maxActive` limits the runs this schedule started that have not ended; `groups` limits each kind of work. Return everything
+open: the tick skips used keys, then starts what fits, in your order. The rest is offered again at the next tick. An entry
+whose group is not listed is reported and skipped. A run that waits keeps its place. `groupLimit: 1` instead of
+`groups` allows one active run for any group name; `apps/crm` uses it with the company as the group, so a lead has one run at
+a time (`docs/tasks/m7b-crm-lead.md`).
 
 ### 4. `app.ts`: the app
 
@@ -181,11 +187,10 @@ Add `apps` to `include` in `tsconfig.json` so `pnpm check` covers these files.
 node src/cli.ts serve apps/crm/app.ts
 ```
 
-The app reads `.env` in the repository root, so the token, the Twenty credentials and the optional PSI key need no
-exports. The first tick runs at once, then every five minutes. **Every run makes paid model calls.** For the first
-try, set `MAX_OFFERED` to 1 and let `listOpenWork` return a single company.
+The app loads `apps/crm/.env`, so the token, the Twenty credentials and the optional PSI key need no exports. The first tick runs at once, then every five minutes. **Every run makes paid model calls.** For the first
+try, set `maxActive` to 1 and let `listOpenWork` return a single company.
 
-There is no pause button. Runs that already started continue when one is added; see [`schedule-capacity-gap.md`](schedule-capacity-gap.md).
+There is no pause button. Runs that already started continue when one is added; see the [M6c schedule-limits task](../tasks/m6c-schedule-limits.md).
 
 ## What happens, tick by tick
 
@@ -211,7 +216,7 @@ There is no pause button. Runs that already started continue when one is added; 
 2. **The key must not change while the work is the same.** A key with the current time starts a new run every tick.
 3. **`key` is per workflow.** Two workflows may use the same key.
 4. **An item can get stuck.** If `save-failed` itself fails, or the run is cancelled, the CRM does not change, and the key
-   already has a run. Use `node src/cli.ts retry <run-id>` on it. Do not retry a run whose FAILED row was written: the
+   already has a run. It takes no place, but nobody works on it. Use `node src/cli.ts retry <run-id>` on it. Do not retry a run whose FAILED row was written: the
    next tick starts the next attempt by itself.
 5. **`poll` only reads.** Put every write to the CRM inside a `ctx.step`.
 
@@ -233,8 +238,8 @@ export const companyHook = defineWebhook({
     return {
       kind: "start",
       workflow: crmResearch,
-      key: `${id}:PROFILE:0`,
-      input: { companyId: id, name, type: "PROFILE", attempt: 0 },
+      key: `${id}:PROFILE:run:0`,
+      input: { companyId: id, name, type: "PROFILE", kind: "run", attempt: 0 },
     };
   },
 });
@@ -246,12 +251,7 @@ what your CRM sends.
 
 ## Limits today
 
-- **No limit on active runs per schedule or per type.** `limits.agents` bounds the agents working at once, in the whole
-  app. `MAX_OFFERED` keeps about that many items in progress, because finished items leave the list, but only when the
-  order is stable. A stuck item keeps its place and can block others.
-- **`poll` does not see the active runs.** It gets `signal` and `now` only.
+- **A limit counts only what its schedule started.** Manual, webhook and retry starts are neither limited nor counted. Runs
+  started before limits were first set, or under an old name of the schedule, are not counted either.
+- **`poll` does not see the active runs.** With limits it does not need to.
 - **No pause button.** Use your own switch in `poll`.
-
-Two small additions to the framework would remove the first two limits: a maximum of active runs per schedule, and the
-list of active runs passed to `poll`. They are planned as M6c (`docs/tasks/m6c-schedule-limits.md`); the exact gap, the
-old coordinator's per-type columns and a proposed design are in [`schedule-capacity-gap.md`](schedule-capacity-gap.md).

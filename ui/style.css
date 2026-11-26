@@ -613,6 +613,58 @@ pre {
 .session-body > .scroller {
   min-width: 0;
 }
+/* The session footer: cost and reuse on one line, the estimated context bar beneath. */
+.session-stats {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+  padding: var(--s2) var(--x);
+  border-top: 1px solid var(--line);
+}
+.session-stats-line {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.session-stat,
+.session-stat-sep {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.session-stat.cost {
+  margin-left: auto;
+}
+.context-usage {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 16px;
+}
+.context-track {
+  flex: 1;
+  min-width: 0;
+  height: 2px;
+  border: 0;
+  background: var(--line);
+  appearance: none;
+  -webkit-appearance: none;
+}
+.context-track::-webkit-progress-bar {
+  background: var(--line);
+}
+.context-track::-webkit-progress-value {
+  background: var(--muted);
+}
+.context-track::-moz-progress-bar {
+  background: var(--muted);
+}
 .scroller {
   flex: 1;
   overflow-y: auto;

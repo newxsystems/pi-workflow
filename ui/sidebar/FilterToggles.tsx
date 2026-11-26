@@ -1,4 +1,5 @@
 // The sidebar's toggles: one per agent, several at once, then the Running switch.
+import { agentLabel } from "../agent-label.ts";
 export function FilterToggles({
   agents,
   selected,
@@ -22,7 +23,7 @@ export function FilterToggles({
           aria-pressed={selected.includes(agent)}
           onClick={() => onAgent(agent)}
         >
-          {agent}
+          {agentLabel(agent)}
         </button>
       ))}
       <button type="button" className="sidebar-toggle" aria-pressed={running} onClick={onRunning}>
