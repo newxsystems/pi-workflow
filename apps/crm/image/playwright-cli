@@ -1,7 +1,14 @@
 #!/bin/sh
-# Keeps the CLI's config outside the read-only root: copy it to /tmp, then run the real binary.
+# Keeps the CLI's config outside the read-only root, and gives the headed browser a display for the whole workspace.
 set -eu
 dir=/tmp/pwt/.playwright
 mkdir -p "$dir"
 cp /opt/crm/playwright-cli.config.json "$dir/cli.config.json" 2>/dev/null || true
-PWTEST_CLI_GLOBAL_CONFIG=/tmp/pwt exec /usr/local/bin/playwright-cli-real "$@"
+# One X server for every call: `open` leaves a browser running for the later `screenshot` and `eval`, so a per-call
+# xvfb-run would take away the display of a browser that is still up. Detached, so it outlives this wrapper.
+if [ ! -S /tmp/.X11-unix/X99 ]; then
+  Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
+  n=0
+  while [ ! -S /tmp/.X11-unix/X99 ] && [ "$n" -lt 50 ]; do n=$((n + 1)); sleep 0.1; done
+fi
+DISPLAY=:99 PWTEST_CLI_GLOBAL_CONFIG=/tmp/pwt exec /usr/local/bin/playwright-cli-real "$@"

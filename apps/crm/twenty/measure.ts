@@ -4,8 +4,12 @@ import type { TwentyClient } from "./client.ts";
 import { asArray, asObject, stringField, type JsonObject } from "./json.ts";
 import type { Company } from "./types.ts";
 
-const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+// The Chrome major version that image/Dockerfile installs; a UA that does not match the browser is its own signal.
+const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 const THIS_YEAR = new Date().getFullYear();
+
+// Markers of a challenge or block page rather than the site itself.
+const BOT_WALL_MARKERS = /cf-mitigated|challenge-platform|cf-chl|just a moment|attention required|enable javascript and cookies/i;
 
 type Fetched = { finalUrl: string; status: number; headers: Record<string, string>; html: string };
 
@@ -19,13 +23,25 @@ function errorText(error: unknown): string {
   return (error instanceof Error ? `${error.name}: ${error.message}` : String(error)).slice(0, 200);
 }
 
-async function tryFetch(url: string): Promise<{ page?: Fetched; error?: string }> {
+async function tryFetch(url: string): Promise<{ page?: Fetched; error?: string; blocked?: boolean }> {
   try {
     const page = await fetchPage(url);
-    return page.status >= 400 ? { error: `HTTP ${page.status}` } : { page };
+    if (page.status < 400) return { page };
+    const wall = botWall(page);
+    return wall === null ? { error: `HTTP ${page.status}` } : { error: wall, blocked: true };
   } catch (error) {
     return { error: errorText(error) };
   }
+}
+
+/** A bot wall answered a fetch: the site is up, it refused a client with no browser. Never a fact about the page. */
+function botWall(page: Fetched): string | null {
+  if (page.status !== 403 && page.status !== 429 && page.status !== 503) return null;
+  const server = (page.headers["server"] ?? "").toLowerCase();
+  const cloudflare = server.includes("cloudflare") || "cf-mitigated" in page.headers;
+  if (!cloudflare && !BOT_WALL_MARKERS.test(page.html)) return null;
+  const who = cloudflare ? "Cloudflare" : "the site's bot protection";
+  return `HTTP ${page.status}: ${who} refused a fetch without a browser; the site itself is probably fine, so look at it with playwright-cli`;
 }
 
 export type PageSpeedResult = {
@@ -184,7 +200,8 @@ async function detectPlatform(input: string): Promise<JsonObject> {
   const httpsPage = await tryFetch(`https://${host}/`);
   out["https"] = {
     finalUrlIsHttps: finalUrl.startsWith("https://"),
-    httpsWorksWithValidCertificate: httpsPage.page !== undefined,
+    // A bot wall is not a broken certificate, so the answer is unknown rather than false.
+    httpsWorksWithValidCertificate: httpsPage.page !== undefined ? true : httpsPage.blocked === true ? null : false,
     httpsError: httpsPage.page !== undefined ? null : (httpsPage.error ?? null),
   };
   const hay = `${html}\n${Object.entries(headers).map(([name, value]) => `${name}: ${value}`).join("\n")}`;
@@ -313,6 +330,9 @@ async function detectPlatform(input: string): Promise<JsonObject> {
 async function homeFacts(url: string): Promise<JsonObject> {
   try {
     const page = await fetchPage(url);
+    // A challenge page has no viewport tag and no tel link: those facts would describe the wall, not the site.
+    const refused = page.status >= 400 ? (botWall(page) ?? `HTTP ${page.status}`) : null;
+    if (refused !== null) return { finalUrl: page.finalUrl || url, status: page.status, error: refused };
     const secure = page.finalUrl.startsWith("https://");
     return {
       finalUrl: page.finalUrl,

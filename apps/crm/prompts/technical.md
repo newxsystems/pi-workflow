@@ -10,6 +10,10 @@ tag, whether there is a `tel:` link, and how many `http://` sub-resources an htt
   pagespeed.web.dev in a browser.
 - If `measured.pagespeed.mobile.error` or `measured.pagespeed.mobile.note` is set, the score is not available.
   Say so; never invent a score and never record a signal from a missing score.
+- If `measured.home.error` or `measured.platform.error` says a bot wall refused the fetch, those page facts are
+  missing, not false: never record `NO_VIEWPORT_TAG`, `MIXED_CONTENT`, `CERT_ERROR` or `HAND_BUILT` from it, and
+  read a `null` in `https.httpsWorksWithValidCertificate` as unknown. Look at the site with `playwright-cli` and
+  judge from what you see.
 - `SLOW_MOBILE` only when the measured mobile PageSpeed is under 50. Never claim a site is slow at 50 or more.
   The tool refuses it.
 - Read `measured.platform` for the platform, the version, the releases behind, the page builders, the old markup

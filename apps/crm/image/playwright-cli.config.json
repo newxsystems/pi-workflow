@@ -1,10 +1,16 @@
 {
   "browser": {
     "browserName": "chromium",
+    "isolated": false,
+    "userDataDir": "/tmp/pw-profile",
     "launchOptions": {
       "channel": "chrome-for-testing",
       "chromiumSandbox": false,
-      "headless": true
+      "headless": false,
+      "args": ["--disable-blink-features=AutomationControlled", "--disk-cache-size=104857600"]
+    },
+    "contextOptions": {
+      "locale": "en-US"
     }
   }
 }

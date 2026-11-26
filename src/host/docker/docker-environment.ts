@@ -398,8 +398,10 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
       "--cap-drop", "ALL",
       "--security-opt", "no-new-privileges",
       "--read-only",
-      "--tmpfs", "/tmp:rw,size=64m,mode=1777",
+      "--tmpfs", "/tmp:rw,size=256m,mode=1777",
       "--tmpfs", "/home/pi:rw,size=16m,mode=1777",
+      // Chrome's default /dev/shm is 64m, and a real (headed) browser crashes on ordinary pages at that size.
+      "--shm-size", "512m",
       "--memory", `${resolved.memoryMb}m`,
       "--memory-swap", `${resolved.memoryMb}m`,
       "--cpus", String(resolved.cpus),

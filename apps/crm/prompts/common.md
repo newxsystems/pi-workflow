@@ -49,11 +49,15 @@ type; anything else is refused. Only the tools in your own tool list exist for t
 ## How to browse
 
 - For page text use `curl -s -m 30 <url>`. It is fast and does not fill your memory.
-- Use `playwright-cli` only for screenshots and layout checks. The session is already isolated and headless:
+- Use `playwright-cli` only for screenshots and layout checks. The session is isolated and runs a real browser whose
+  cookies are kept for the whole company:
   `playwright-cli open <url>`, `playwright-cli resize <width> <height>`,
   `playwright-cli screenshot --filename=/workspace/evidence/<name>.png`, then read the PNG with your read tool and
   look at it, then `playwright-cli eval "<expression>"` when you need a number, then `playwright-cli close`.
-  Never use `show`, `attach` or a persistent profile.
+  Never use `show` or `attach`.
+- "Just a moment", "Checking your browser" or a captcha is not the site: wait 10 seconds with `sleep 10` and look
+  again once before you decide. A `403` from `curl` with that page means the same thing, so open it with
+  `playwright-cli` once. Say what you saw instead of calling the site down.
 
 ## Finish
 

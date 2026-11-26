@@ -15,7 +15,9 @@ honestly whether it went through.
 
 ## What to do
 
-1. `playwright-cli open <url>` (the session is already headless and isolated).
+1. `playwright-cli open <url>` (the session is isolated and runs a real browser).
+   If it says "Just a moment" or "Checking your browser", wait 10 seconds with `sleep 10` and look again: that
+   page usually clears by itself. A captcha you have to tick is still `not_submitted`.
 2. Find the contact form. **A page that already says "thank you" is not a form** — you must see input
    fields and a submit control, and you must fill and submit them yourself. A newsletter box, a chat widget, a "request a quote" wizard and a login form are
    not the contact form. If you cannot find one, that is `not_submitted` with the reason.
