@@ -1,6 +1,6 @@
 // The six research agents. Each has its own prompt, tools and model so one type can change without the others.
 import { defineAgent, type AgentDefinition } from "../../src/index.ts";
-import { COMMON_PROMPT, RESEARCH_MODEL, typePrompt } from "./config.ts";
+import { COMMON_PROMPT, FORM_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_COMMON, WRITE_REVIEWER, WRITE_WRITER } from "./config.ts";
 import type { ResearchType } from "./rules.ts";
 import { twentyAddChannel, twentyAddPerson, twentyAddSignal, twentyGetLead, twentySetCompany } from "./twenty/tools.ts";
 
@@ -87,3 +87,37 @@ export function modelLabel(type: ResearchType): string {
   const model = RESEARCHER[type].model ?? RESEARCH_MODEL;
   return `${model.provider}/${model.modelId}`;
 }
+
+
+/** The form agent has no CRM tools: the trusted workflow records what it saw. */
+export const formFiller = defineAgent({
+  name: "form-filler",
+  model: RESEARCH_MODEL,
+  thinking: "high",
+  instructions: FORM_PROMPT,
+  tools: [],
+  environmentTools: ["read", "bash"],
+  maxTurns: 60,
+});
+
+
+/** The writer and reviewer have no tools and no environment: the task data is their whole world. */
+export const outreachWriter = defineAgent({
+  name: "outreach-writer",
+  model: RESEARCH_MODEL,
+  thinking: "high",
+  instructions: `${WRITE_COMMON}\n\n${WRITE_WRITER}`,
+  tools: [],
+  environmentTools: [],
+  maxTurns: 20,
+});
+
+export const outreachReviewer = defineAgent({
+  name: "outreach-reviewer",
+  model: RESEARCH_MODEL,
+  thinking: "high",
+  instructions: `${WRITE_COMMON}\n\n${WRITE_REVIEWER}`,
+  tools: [],
+  environmentTools: [],
+  maxTurns: 20,
+});

@@ -1,0 +1,175 @@
+// The outreach gate and due-message rules, ported from the old Twenty source. Records in, a decision out.
+import type { Channel, Company, Person, Touch } from "../twenty/types.ts";
+
+export const SENT_STATUSES = new Set(["SENT", "REPLIED", "NO_REPLY"]);
+export const OPEN_STATUSES = new Set(["DRAFT", "QUEUED", "SENDING", "BLOCKED"]);
+export const MAX_FORMS = 2;
+export const MAX_PER_PERSON = 2;
+export const WRITABLE_STAGES = new Set(["SCORED", "CONTACTED"]);
+
+const FORM = "CONTACT_FORM";
+const SOCIAL = new Set(["FACEBOOK_PAGE", "INSTAGRAM", "LINKEDIN", "WHATSAPP"]);
+const EMAIL = "EMAIL";
+
+export type Transport = "FORM" | "EMAIL" | "SOCIAL" | "LETTER";
+
+export function transportOf(channelType: string | null | undefined): Transport {
+  if (channelType === FORM) return "FORM";
+  if (channelType === EMAIL) return "EMAIL";
+  if (SOCIAL.has(String(channelType))) return "SOCIAL";
+  return "LETTER";
+}
+
+export interface DueMessage {
+  kind: "form" | "email";
+  transport: Transport;
+  personId: string | null;
+  personName: string;
+  messageNumber: number;
+  life: number;
+  /** Null when the message should be written but no channel exists: the writer records it blocked. */
+  channel: Channel | null;
+}
+
+export type SendGaps = {
+  formFormDays: number;
+  formEmailDays: number;
+  emailEmailDays: number;
+  secondContactDays: number;
+};
+
+export const DEFAULT_GAPS: SendGaps = {
+  formFormDays: 7,
+  formEmailDays: 7,
+  emailEmailDays: 7,
+  secondContactDays: 14,
+};
+
+/** The write gate from the old source: activated, still in the pipeline, research finished and reviewed. */
+export function canWrite(company: Company): boolean {
+  return company.outreach === "ACTIVE"
+    && company.doNotContact !== true
+    && company.researchComplete === true
+    && Number(company.signalsToConfirm ?? 0) === 0
+    && WRITABLE_STAGES.has(String(company.stage ?? ""));
+}
+
+/** A contact form is company-level: the message addresses the business, not a person. */
+export function formChannel(channels: readonly Channel[]): Channel | undefined {
+  return channels.find((channel) => channel.usable === true && channel.channelType === FORM);
+}
+
+/** Emails and social DMs. A form can never receive a follow-up. */
+export function chooseChannel(channels: readonly Channel[], personId: string | null): Channel | undefined {
+  const usable = channels.filter(
+    (channel) =>
+      channel.usable === true &&
+      (channel.channelType === EMAIL || SOCIAL.has(String(channel.channelType))) &&
+      !String(channel.status ?? "").includes("BOUNCED"),
+  );
+  const own = usable.filter((channel) => channel.personId === personId);
+  const shared = usable.filter((channel) => !channel.personId);
+  const byEmail = (list: Channel[]): Channel[] =>
+    [...list].sort((a, b) => Number(b.channelType === EMAIL) - Number(a.channelType === EMAIL));
+  return byEmail(own)[0] ?? byEmail(shared)[0];
+}
+
+function daysSince(iso: string | null | undefined, today: string): number {
+  const to = Date.parse(`${today}T00:00:00Z`);
+  const from = iso ? Date.parse(iso) : Number.NaN;
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return Number.POSITIVE_INFINITY;
+  const fromDay = Date.parse(`${new Date(from).toISOString().slice(0, 10)}T00:00:00Z`);
+  return Math.floor((to - fromDay) / 86_400_000);
+}
+
+const isSent = (touch: Touch): boolean => SENT_STATUSES.has(String(touch.status ?? ""));
+const isOpen = (touch: Touch): boolean => OPEN_STATUSES.has(String(touch.status ?? ""));
+const latest = (touches: readonly Touch[]): string | null =>
+  touches.map((touch) => touch.sentAt).filter((value): value is string => Boolean(value)).sort().at(-1) ?? null;
+
+function nameOf(person: Person): string {
+  return [person.firstName, person.lastName].filter(Boolean).join(" ") || "Unnamed contact";
+}
+
+/**
+ * The next message for one company, in phase order: forms first, then emails, one at a time.
+ * Returns null when nothing is due, which is the normal state most ticks.
+ */
+export function dueMessages(input: {
+  company: Company;
+  people: readonly Person[];
+  channels: readonly Channel[];
+  touches: readonly Touch[];
+  today: string;
+  gaps?: Partial<SendGaps>;
+}): DueMessage | null {
+  const { company, people, channels, touches, today } = input;
+  const gaps = { ...DEFAULT_GAPS, ...input.gaps };
+  const life = Number(company.lives ?? 0) + 1;
+  const inLife = touches.filter((touch) => Number(touch.life ?? 1) === life);
+
+  // A reply stops everything, whatever the transport. (The human also parks the lead; this is the belt.)
+  if (touches.some((touch) => touch.direction === "INBOUND")) return null;
+
+  const forms = inLife.filter((touch) => touch.transport === "FORM");
+  const formsSent = forms.filter(isSent).length;
+  const formFailed = forms.some((touch) => touch.status === "FAILED");
+  const formRejected = forms.some((touch) => touch.status === "REJECTED");
+  const formOpen = forms.some(isOpen);
+  const channel = formChannel(channels);
+
+  // Phase 1: the contact form, when the business has one and the phase is still open.
+  const formPhaseOpen = channel !== undefined && formsSent < MAX_FORMS && !formFailed && !formRejected;
+  if (formPhaseOpen) {
+    if (formOpen) return null;
+    const lastForm = latest(forms);
+    if (formsSent > 0 && daysSince(lastForm, today) < gaps.formFormDays) return null;
+    return {
+      kind: "form",
+      transport: "FORM",
+      personId: null,
+      personName: company.name ?? "the business",
+      messageNumber: formsSent + 1,
+      life,
+      channel: channel ?? null,
+    };
+  }
+
+  // Phase 2: emails, one contact at a time, rank order.
+  const emails = inLife.filter((touch) => touch.transport !== "FORM");
+  const emailsSent = emails.filter(isSent);
+  if (emailsSent.length >= MAX_PER_PERSON * 2) return null;
+  if (formsSent > 0 && daysSince(latest(forms), today) < gaps.formEmailDays) return null;
+
+  const ranked = people
+    .filter((person) => (person.outreach ?? "ELIGIBLE") === "ELIGIBLE")
+    .map((person) => ({ person, rank: Number(person.rank ?? 0) || 99 }))
+    .sort((a, b) => a.rank - b.rank || a.person.id.localeCompare(b.person.id));
+  if (ranked.length === 0) return null;
+
+  const firstContact = ranked[0]!.person;
+  const firstSent = emailsSent.filter((touch) => touch.personId === firstContact.id);
+  const firstEmail = latest(emailsSent);
+
+  for (const { person } of ranked) {
+    const sent = emailsSent.filter((touch) => touch.personId === person.id);
+    if (sent.length >= MAX_PER_PERSON) continue;
+    if (emails.some((touch) => touch.personId === person.id && isOpen(touch))) return null;
+    if (sent.length > 0 && daysSince(latest(sent), today) < gaps.emailEmailDays) return null;
+    if (person.id !== firstContact.id) {
+      if (firstSent.length < MAX_PER_PERSON) return null;
+      if (daysSince(firstEmail, today) < gaps.secondContactDays) return null;
+    }
+    const target = chooseChannel(channels, person.id);
+    return {
+      kind: "email",
+      transport: target ? transportOf(target.channelType) : "EMAIL",
+      personId: person.id,
+      personName: nameOf(person),
+      messageNumber: sent.length + 1,
+      life,
+      channel: target ?? null,
+    };
+  }
+  return null;
+}

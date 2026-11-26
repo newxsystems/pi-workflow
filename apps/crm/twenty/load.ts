@@ -2,17 +2,20 @@
 import { researchPlan } from "../rules.ts";
 import type { TwentyClient } from "./client.ts";
 import { asObject, booleanField, numberField, stringField, type JsonObject } from "./json.ts";
-import type { Channel, Company, Lead, Person, ResearchRow, Signal } from "./types.ts";
+import type { Channel, Company, Lead, Person, ResearchRow, Signal, Touch } from "./types.ts";
 
 export const COMPANY_FIELDS =
   "id name stage doNotContact researchComplete contactLevel website mainPhone placeId source sourceDetail " +
-  "segment metro mobilePagespeed desktopPagespeed updatedAt " +
+  "segment metro mobilePagespeed desktopPagespeed outreach signalsToConfirm firstSentAt lives tier scoreTotal updatedAt " +
   "address { addressStreet1 addressCity addressState addressPostcode addressCountry }";
 export const RESEARCH_STEP_FIELDS =
   "id companyId aspect status skipReason summary resultMd verdict opportunity checkedAt evidenceFiles foundBy updatedAt";
 export const SIGNAL_FIELDS = "id companyId researchStepId code status evidence evidenceFile updatedAt";
 export const CHANNEL_FIELDS = "id companyId personId channelType value source status usable note updatedAt";
-export const PERSON_FIELDS = "id companyId name { firstName lastName } jobTitle nameSource";
+export const PERSON_FIELDS = "id companyId name { firstName lastName } jobTitle nameSource outreach rank";
+export const TOUCH_FIELDS =
+  "id companyId personId contactChannelId direction status transport life messageNumber angle subject body factUsed ask give evidenceRefs " +
+  "approvedAt blockedReason evidenceFiles promptVersion sentAt dueAt updatedAt";
 
 const ID_BATCH = 50;
 
@@ -45,6 +48,12 @@ export function companyOf(row: JsonObject): Company {
     metro: stringField(row, "metro"),
     mobilePagespeed: numberField(row, "mobilePagespeed"),
     desktopPagespeed: numberField(row, "desktopPagespeed"),
+    outreach: stringField(row, "outreach"),
+    signalsToConfirm: numberField(row, "signalsToConfirm"),
+    firstSentAt: stringField(row, "firstSentAt"),
+    lives: numberField(row, "lives"),
+    tier: stringField(row, "tier"),
+    scoreTotal: numberField(row, "scoreTotal"),
     updatedAt: stringField(row, "updatedAt"),
   };
 }
@@ -95,6 +104,34 @@ function channelOf(row: JsonObject): Channel {
   };
 }
 
+function touchOf(row: JsonObject): Touch {
+  return {
+    id: stringField(row, "id") ?? "",
+    companyId: stringField(row, "companyId"),
+    personId: stringField(row, "personId"),
+    contactChannelId: stringField(row, "contactChannelId"),
+    direction: stringField(row, "direction"),
+    status: stringField(row, "status"),
+    transport: stringField(row, "transport"),
+    life: numberField(row, "life"),
+    messageNumber: numberField(row, "messageNumber"),
+    angle: stringField(row, "angle"),
+    subject: stringField(row, "subject"),
+    body: stringField(row, "body"),
+    factUsed: stringField(row, "factUsed"),
+    ask: stringField(row, "ask"),
+    give: stringField(row, "give"),
+    evidenceRefs: stringField(row, "evidenceRefs"),
+    sentAt: stringField(row, "sentAt"),
+    dueAt: stringField(row, "dueAt"),
+    approvedAt: stringField(row, "approvedAt"),
+    blockedReason: stringField(row, "blockedReason"),
+    evidenceFiles: stringField(row, "evidenceFiles"),
+    promptVersion: stringField(row, "promptVersion"),
+    updatedAt: stringField(row, "updatedAt"),
+  };
+}
+
 function personOf(row: JsonObject): Person {
   const name = asObject(row["name"]);
   return {
@@ -104,6 +141,8 @@ function personOf(row: JsonObject): Person {
     lastName: name === undefined ? null : stringField(name, "lastName"),
     jobTitle: stringField(row, "jobTitle"),
     nameSource: stringField(row, "nameSource"),
+    outreach: stringField(row, "outreach"),
+    rank: numberField(row, "rank"),
   };
 }
 
@@ -155,6 +194,27 @@ export async function loadChannelsFor(client: TwentyClient, companyIds: readonly
 export async function loadChannels(client: TwentyClient, companyId: string): Promise<Channel[]> {
   const rows = await client.listAll("contactChannels", "ContactChannel", CHANNEL_FIELDS, { companyId: { eq: companyId } });
   return rows.map(channelOf);
+}
+
+export async function loadTouches(client: TwentyClient, companyId: string): Promise<Touch[]> {
+  const rows = await client.listAll("touches", "Touch", TOUCH_FIELDS, { companyId: { eq: companyId } });
+  return rows.map(touchOf);
+}
+
+export async function loadTouch(client: TwentyClient, id: string): Promise<Touch | null> {
+  const rows = await client.listAll("touches", "Touch", TOUCH_FIELDS, { id: { eq: id } }, 1);
+  return rows[0] === undefined ? null : touchOf(rows[0]);
+}
+
+/** Companies that may receive outreach: active and not do-not-contact. The write gate is checked in code. */
+export async function loadOutreachCompanies(client: TwentyClient): Promise<Company[]> {
+  const rows = await client.listAll("companies", "Company", COMPANY_FIELDS, {
+    and: [
+      { or: [{ doNotContact: { eq: false } }, { doNotContact: { is: "NULL" } }] },
+      { outreach: { eq: "ACTIVE" } },
+    ],
+  });
+  return rows.map(companyOf);
 }
 
 export async function loadPeople(client: TwentyClient, companyId: string): Promise<Person[]> {

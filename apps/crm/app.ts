@@ -2,9 +2,13 @@
 import { mkdir } from "node:fs/promises";
 import { defineApp, dockerEnvironment, openModels } from "../../src/index.ts";
 import { webUi } from "../../ui/index.ts";
-import { RESEARCH_AGENTS } from "./agents.ts";
+import { formFiller, outreachReviewer, outreachWriter, RESEARCH_AGENTS } from "./agents.ts";
 import { DATA_DIR, DATABASE, MAX_EXECUTIONS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL } from "./config.ts";
 import { lead } from "./intake.ts";
+import { formIntake } from "./outreach/form-schedule.ts";
+import { writeIntake } from "./outreach/write-schedule.ts";
+import { outreachForm } from "./outreach/form.ts";
+import { outreachWrite } from "./outreach/write.ts";
 import { crmLead } from "./lead.ts";
 import { crmResearch } from "./workflow.ts";
 
@@ -12,8 +16,8 @@ await mkdir(DATA_DIR, { recursive: true });
 
 export default defineApp({
   database: DATABASE,
-  workflows: [crmLead, crmResearch],
-  agents: RESEARCH_AGENTS,
+  workflows: [crmLead, crmResearch, outreachForm, outreachWrite],
+  agents: [...RESEARCH_AGENTS, formFiller, outreachWriter, outreachReviewer],
   environments: {
     docker: dockerEnvironment({
       images: [RESEARCH_IMAGE],
@@ -26,7 +30,7 @@ export default defineApp({
       keepDays: 7,
     }),
   },
-  schedules: [lead],
+  schedules: [lead, formIntake, writeIntake],
   models: openModels(),
   defaultModel: RESEARCH_MODEL,
   limits: { agents: MAX_EXECUTIONS },

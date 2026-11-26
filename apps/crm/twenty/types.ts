@@ -24,6 +24,12 @@ export type Company = {
   readonly metro: string | null;
   readonly mobilePagespeed: number | null;
   readonly desktopPagespeed: number | null;
+  readonly outreach: string | null;
+  readonly signalsToConfirm: number | null;
+  readonly firstSentAt: string | null;
+  readonly lives: number | null;
+  readonly tier: string | null;
+  readonly scoreTotal: number | null;
   readonly updatedAt: string | null;
 };
 
@@ -74,6 +80,35 @@ export type Person = {
   readonly lastName: string | null;
   readonly jobTitle: string | null;
   readonly nameSource: string | null;
+  readonly outreach: string | null;
+  readonly rank: number | null;
+};
+
+/** One outbound message. A form is a company-level Touch with transport FORM. */
+export type Touch = {
+  readonly id: string;
+  readonly companyId: string | null;
+  readonly personId: string | null;
+  readonly contactChannelId: string | null;
+  readonly direction: string | null;
+  readonly status: string | null;
+  readonly transport: string | null;
+  readonly life: number | null;
+  readonly messageNumber: number | null;
+  readonly angle: string | null;
+  readonly subject: string | null;
+  readonly body: string | null;
+  readonly factUsed: string | null;
+  readonly ask: string | null;
+  readonly give: string | null;
+  readonly evidenceRefs: string | null;
+  readonly promptVersion: string | null;
+  readonly sentAt: string | null;
+  readonly dueAt: string | null;
+  readonly approvedAt: string | null;
+  readonly blockedReason: string | null;
+  readonly evidenceFiles: string | null;
+  readonly updatedAt: string | null;
 };
 
 export type Lead = {

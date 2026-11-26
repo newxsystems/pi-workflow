@@ -30,10 +30,15 @@ export const RESEARCH_MODEL = modelRef((process.env["RESEARCH_MODEL"] ?? "openco
 const image = (process.env["RESEARCH_IMAGE"] ?? "").trim();
 export const RESEARCH_IMAGE = image === "" ? "pi-workflows-research:1" : image;
 export const RESEARCH_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "research" };
+export const FORM_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "form" };
+export const FORM_REPLY_TO = (process.env["FORM_REPLY_TO"] ?? "").trim();
 export const EVIDENCE_DIR = "/workspace/evidence";
 export const MAX_ATTEMPTS = 2;
 /** The most lead runs at once; also the app's agent limit, so no run waits for a slot with old data. */
 export const MAX_EXECUTIONS = 3;
+export const WRITE_MAX_ROUNDS = 3;
+export const WRITE_ATTEMPTS = 2;
+export const WRITE_MODEL_NAME = `${RESEARCH_MODEL.provider}/${RESEARCH_MODEL.modelId}`;
 export const RESEARCH_STAGES = ["NEW", "CHECKED", "SCORED", "NEEDS_CHANNEL"] as const;
 
 const port = Number(process.env["CRM_PORT"] ?? 8792);
@@ -44,6 +49,10 @@ export const PORT = port;
 export const TWENTY = new TwentyClient();
 
 export const COMMON_PROMPT = await readFile(new URL("common.md", PROMPT_DIR), "utf8");
+export const FORM_PROMPT = await readFile(new URL("outreach-form.md", PROMPT_DIR), "utf8");
+export const WRITE_COMMON = await readFile(new URL("outreach-write-common.md", PROMPT_DIR), "utf8");
+export const WRITE_WRITER = await readFile(new URL("outreach-write-writer.md", PROMPT_DIR), "utf8");
+export const WRITE_REVIEWER = await readFile(new URL("outreach-write-reviewer.md", PROMPT_DIR), "utf8");
 
 const typePrompts = new Map<ResearchType, string>();
 for (const [type, file] of [

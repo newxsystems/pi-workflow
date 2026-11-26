@@ -1,0 +1,65 @@
+# M7c: outreach-form in the CRM app
+
+Port the old `outreach-form@1` workflow into `apps/crm` beside the lead research workflows. Form only: no
+`outreach-write` and no `send`.
+
+## Goal
+
+One approved contact-form Touch becomes one execution:
+
+```
+outreach-form@1
+  read-form (queued, approved Touch + usable CONTACT_FORM channel)
+  one form-filler agent (browser, no CRM tools)
+  write-form (SENT / FAILED / BLOCKED on the Touch)
+```
+
+The form schedule offers one form at a time, as the old form column did. Research and forms share the same app,
+database, Twenty client, model catalog, Docker image, UI and agent limit.
+
+## Decisions
+
+- **Same app.** `app.ts` registers `crmLead`, `crmResearch` and `outreachForm`; agents add `form-filler`; schedules
+  add `formIntake`.
+- **Existing Touch rows only.** The port reads `Touch` rows that are `OUTBOUND`, `transport = FORM`, `QUEUED`,
+  approved and attached to a usable `CONTACT_FORM` channel. Creating those rows is `outreach-write`'s job, out of
+  scope here.
+- **Write gate.** Same as the old source: `outreach = ACTIVE`, not do-not-contact, `researchComplete = true`,
+  `signalsToConfirm = 0`, stage `SCORED` or `CONTACTED`.
+- **One at a time.** `formIntake` has `maxActive: 1`, `groupLimit: 1`, group `form`.
+- **No CRM tools for the agent.** `form-filler` has `read` and `bash` only; `readForm` and `writeForm` run as
+  trusted workflow steps.
+- **Same image.** `FORM_ENV` uses `RESEARCH_IMAGE` with workspace `form`; the image already has Playwright.
+- **Reply address.** `FORM_REPLY_TO` in `apps/crm/.env`; without it the schedule offers nothing and `read-form`
+  skips with that reason.
+- **Top-level execution.** A form is its own execution; it is not a child of `crmLead` (research has already ended
+  by the time outreach starts). Its start tags include `company` and `lead`, so the sidebar card uses the lead name.
+- Screenshot evidence is copied to `data/forms/<touchId>/` before the container is removed, as before.
+
+## Files
+
+```
+apps/crm/outreach/form.ts          the workflow
+apps/crm/outreach/form-data.ts     gate, read/write, evidence copy
+apps/crm/outreach/form-schedule.ts the outreach-form schedule
+apps/crm/prompts/outreach-form.md  the prompt
+apps/crm/schemas.ts               FormInput / FormResultSchema
+apps/crm/agents.ts                form-filler
+apps/crm/twenty/types.ts          Company outreach fields, Touch
+apps/crm/twenty/load.ts           touch reads, outreach companies
+apps/crm/config.ts                FORM_ENV, FORM_PROMPT, FORM_REPLY_TO
+apps/crm/app.ts                   workflow, agent and schedule registration
+```
+
+## Verification
+
+- `pnpm check` clean.
+- `apps/crm/app.ts` imports with the normal env: workflows `crm-lead`, `crm-research`, `outreach-form`; agents
+  include `form-filler`; schedules `crm-lead`, `outreach-form`.
+- No live form run: there are no active outreach companies/queued form Touches in the current CRM. The first real
+  form needs `FORM_REPLY_TO` and an approved form Touch.
+
+## Out
+
+`outreach-write`, `send`, creating or approving Touch rows, putting form sessions under the lead execution,
+changing the form prompt, and tests.
