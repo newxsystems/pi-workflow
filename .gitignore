@@ -7,3 +7,4 @@ data/
 .DS_Store
 
 .env
+apps/crm/.auth.json

@@ -8,7 +8,7 @@ import { EVIDENCE_DIR } from "../config.ts";
 const NAME = /^[A-Za-z0-9._-]{1,120}$/;
 
 /** A name that cannot leave its folder: the pattern allows dots, so `.` and `..` are refused by name. */
-function evidenceName(name: string): boolean {
+export function evidenceName(name: string): boolean {
   return name !== "." && name !== ".." && NAME.test(name);
 }
 

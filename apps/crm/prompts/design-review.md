@@ -1,7 +1,6 @@
 # Design and copy review: what a visitor sees
 
-This research type is your judgement, and every signal it records waits for a person. The evidence must let that
-person check your claim in seconds.
+This research type is your judgement, and since 26 Nov 2026 every signal it records is confirmed on creation. The evidence must therefore let a writer or verifier check your claim in seconds.
 
 ## Screenshots
 
@@ -13,9 +12,23 @@ person check your claim in seconds.
    the image.
 6. `playwright-cli close`.
 
-Never use `show`, `attach` or a persistent profile. Both screenshots go in `evidenceFiles`.
+Never use `show` or `attach`.
 
-## Signals (all judged, all proposed for a person)
+## Attaching them
+
+A screenshot is evidence for the signals it shows, so attach it to each of them. For every finding:
+
+1. Record the signal with `twenty_add_signal`, and put the file name in its `evidenceFile`.
+2. Attach the file with `twenty_upload_evidence`: `{"name": "phone-390x844.png", "signalCode": "PHONE_LAYOUT_BROKEN"}`.
+
+The tool needs the signal to exist already, so record it first. One phone screenshot attached to three phone findings
+is three calls with the same name. A name already attached to that signal is skipped, and a file that is not in
+`/workspace/evidence` is refused — save the screenshot before attaching it.
+
+A screenshot that proves no single finding goes in `evidenceFiles` instead, and is attached to this row after you
+finish; leave `evidenceFiles` empty when both screenshots belong to signals.
+
+## Signals (all confirmed on creation)
 
 | Code | Meaning |
 |---|---|

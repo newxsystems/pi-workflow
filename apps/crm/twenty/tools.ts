@@ -1,13 +1,18 @@
 // The five CRM tools an agent may call. Each call is scoped by the session's company and research type.
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { obj, oneOf, opt, str, type Static } from "@earendil-works/pi-schema";
 import { defineTool, sessionOf } from "../../../src/index.ts";
-import { TWENTY } from "../config.ts";
+import { EVIDENCE_DIR, TWENTY } from "../config.ts";
 import { allowedSignals, isResearchType, RESEARCH_TYPES, SIGNAL_RULES, signalDefaultStatus, type ResearchType } from "../rules.ts";
+import { evidenceName } from "./evidence.ts";
 import { loadCompany, loadChannels, loadLead, loadPeople } from "./load.ts";
 import { measuredMobileFor } from "./measure.ts";
+import { uploadEvidence, type UploadTarget } from "./upload.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHANNEL_TYPES = ["EMAIL", "CONTACT_FORM", "FACEBOOK_PAGE", "INSTAGRAM", "LINKEDIN", "PHONE", "LETTER", "WHATSAPP"] as const;
@@ -38,6 +43,10 @@ const SetCompany = obj({
   website: opt(str({ minLength: 1, maxLength: 300 })),
   segment: opt(oneOf(SEGMENTS)),
   metro: opt(str({ minLength: 1, maxLength: 100 })),
+});
+const UploadEvidenceInput = obj({
+  name: str({ pattern: "^[A-Za-z0-9._-]{1,120}$" }),
+  signalCode: str({ minLength: 1, maxLength: 60 }),
 });
 
 type Scope = { readonly companyId: string; readonly type: ResearchType; readonly runId: number };
@@ -217,3 +226,50 @@ export const twentySetCompany = defineTool({
   },
 });
 
+
+/** The signal a file proves: recorded first by `twenty_add_signal`, found here by company and code. */
+async function signalIdOf(companyId: string, type: ResearchType, code: string): Promise<string> {
+  if (!Object.hasOwn(SIGNAL_RULES, code) || SIGNAL_RULES[code]?.researchType !== type) {
+    throw new Error(`Signal ${code} does not belong to ${type} research. Allowed codes: ${allowedSignals(type).join(", ")}.`);
+  }
+  const rows = await TWENTY.listAll("researchSignals", "ResearchSignal", "id code", {
+    and: [{ companyId: { eq: companyId } }, { code: { eq: code } }],
+  });
+  const id = rows[0]?.["id"];
+  if (typeof id !== "string") throw new Error(`This company has no ${code} signal yet: record it with twenty_add_signal, then attach its file.`);
+  return id;
+}
+
+/**
+ * Attaching the file is what makes a screenshot evidence a person can open, and it hangs off the signal a person judges.
+ * A file that proves no single signal goes in `evidenceFiles` instead, and the workflow attaches it to the row after the
+ * run. The same file on two signals is stored twice: one attachment row per target.
+ */
+export const twentyUploadEvidence = defineTool({
+  name: "twenty_upload_evidence",
+  description: "Attach one file from /workspace/evidence to a signal of this run, now.",
+  parameters: UploadEvidenceInput,
+  replay: "safe",
+  executionMode: "sequential",
+  async execute(input: Static<typeof UploadEvidenceInput>, api, context) {
+    const { companyId, type } = await scopeOf(api, context, ["DESIGN_REVIEW"]);
+    const name = input.name;
+    if (!evidenceName(name)) throw new Error(`${name} is not a plain file name inside ${EVIDENCE_DIR}.`);
+    const env = api.env;
+    if (env === undefined) throw new Error("This agent has no environment, so there is no file to read.");
+    const path = `${EVIDENCE_DIR}/${name}`;
+    const read = await env.readBinaryFile(path, context);
+    if (!read.ok) throw new Error(`${path} cannot be read (${read.error.code}); save the screenshot before uploading it.`);
+    const target: UploadTarget = { kind: "signal", id: await signalIdOf(companyId, type, input.signalCode) };
+    const folder = await mkdtemp(join(tmpdir(), "crm-upload-"));
+    try {
+      await writeFile(join(folder, name), read.value);
+      const result = await uploadEvidence(TWENTY, folder, target, [name]);
+      const failure = result.errors[0];
+      if (failure !== undefined) throw new Error(`Twenty refused ${name}: ${failure.error}`);
+      return text({ attached: name, signal: input.signalCode, alreadyThere: result.uploaded.length === 0 });
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  },
+});

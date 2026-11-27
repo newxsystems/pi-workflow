@@ -49,6 +49,8 @@ export type PageSpeedResult = {
   metrics: Record<string, string | null>;
   finalUrl?: string | null;
   fetchTime?: string | null;
+  /** The same Lighthouse run, for a person: the API returns numbers, not a shareable report. */
+  reportUrl: string;
   error?: string;
   note?: string;
 };
@@ -57,10 +59,16 @@ function missingScores(): Record<string, number | null> {
   return { performance: null, seo: null };
 }
 
+/** The public PageSpeed page for this address, which re-runs the same analysis for whoever opens it. */
+function psiLink(url: string, strategy: "mobile" | "desktop"): string {
+  return `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(url)}&form_factor=${strategy}`;
+}
+
 /** Google PageSpeed Insights through the official API (never pagespeed.web.dev). */
 async function pagespeed(url: string, strategy: "mobile" | "desktop"): Promise<PageSpeedResult> {
+  const reportUrl = psiLink(url, strategy);
   const key = (process.env["PSI_API_KEY"] ?? "").trim();
-  if (!key) return { scores: missingScores(), metrics: {}, note: "PSI_API_KEY is not set; PageSpeed is unavailable" };
+  if (!key) return { scores: missingScores(), metrics: {}, reportUrl, note: "PSI_API_KEY is not set; PageSpeed is unavailable" };
   const params = new URLSearchParams({ url, strategy, key });
   for (const category of ["performance", "accessibility", "best-practices", "seo"]) params.append("category", category);
   try {
@@ -69,7 +77,7 @@ async function pagespeed(url: string, strategy: "mobile" | "desktop"): Promise<P
     const payload = asObject((await response.json()) as JsonValue) ?? {};
     if (!response.ok) {
       const error = asObject(payload["error"]);
-      return { scores: missingScores(), metrics: {}, error: `HTTP ${response.status}: ${String(error?.["message"] ?? "").slice(0, 300)}` };
+      return { scores: missingScores(), metrics: {}, reportUrl, error: `HTTP ${response.status}: ${String(error?.["message"] ?? "").slice(0, 300)}` };
     }
     const lighthouse = asObject(payload["lighthouseResult"]) ?? {};
     const categories = asObject(lighthouse["categories"]) ?? {};
@@ -93,6 +101,7 @@ async function pagespeed(url: string, strategy: "mobile" | "desktop"): Promise<P
     const result: PageSpeedResult = {
       scores,
       metrics,
+      reportUrl,
       finalUrl: stringField(lighthouse, "finalDisplayedUrl") ?? stringField(lighthouse, "finalUrl"),
       fetchTime: stringField(lighthouse, "fetchTime"),
     };
@@ -100,7 +109,7 @@ async function pagespeed(url: string, strategy: "mobile" | "desktop"): Promise<P
     if (runtimeError !== undefined) result.error = String(runtimeError["message"] ?? runtimeError).slice(0, 300);
     return result;
   } catch (error) {
-    return { scores: missingScores(), metrics: {}, error: errorText(error) };
+    return { scores: missingScores(), metrics: {}, reportUrl, error: errorText(error) };
   }
 }
 

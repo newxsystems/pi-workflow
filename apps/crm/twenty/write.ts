@@ -4,7 +4,7 @@ import type { TwentyClient } from "./client.ts";
 import { evidenceNames } from "./evidence.ts";
 import type { JsonObject } from "./json.ts";
 import { loadCompany, loadLead, loadRows, loadSignals, today } from "./load.ts";
-import type { Company, Findings, ResearchRow, WorkItem } from "./types.ts";
+import type { Company, Findings, WorkItem } from "./types.ts";
 import { uploadEvidence } from "./upload.ts";
 
 function foundBy(runId: number, model: string): string {
@@ -51,10 +51,10 @@ export async function writeResearch(
   const company = await loadCompany(client, work.companyId);
   const [rows, signals] = await Promise.all([loadRows(client, [work.companyId]), loadSignals(client, [work.companyId])]);
   const names = evidenceFolder === null ? [] : await evidenceNames(evidenceFolder, findings.evidenceFiles);
-  let row: ResearchRow | undefined = rows.find((candidate) => candidate.aspect === work.type && candidate.status === "DONE");
-  const resultMd = row?.resultMd ?? findings.resultMd;
+  // The row is written when the work is done: a DONE row from an earlier run keeps the text it was accepted with.
+  let row: { readonly id: string } | undefined = rows.find((candidate) => candidate.aspect === work.type && candidate.status === "DONE");
   if (row === undefined) {
-    const created = await client.create("ResearchStep", {
+    row = { id: String((await client.create("ResearchStep", {
       name: `${work.type} – ${companyName(company)}`,
       companyId: work.companyId,
       aspect: work.type,
@@ -66,9 +66,9 @@ export async function writeResearch(
       checkedAt: findings.checkedAt,
       evidenceFiles: names.join("\n"),
       foundBy: foundBy(runId, model),
-    });
-    row = { id: String(created["id"] ?? ""), companyId: work.companyId, aspect: work.type, status: "DONE", skipReason: null, summary: findings.summary, resultMd: findings.resultMd, verdict: findings.verdict, opportunity: findings.opportunity, checkedAt: findings.checkedAt, evidenceFiles: names.join("\n"), foundBy: foundBy(runId, model), updatedAt: null };
+    }))["id"] ?? "") };
   }
+  const resultMd = rows.find((candidate) => candidate.aspect === work.type && candidate.status === "DONE")?.resultMd ?? findings.resultMd;
   let linkedSignals = 0;
   for (const signal of signals) {
     const code = signal.code;
@@ -77,7 +77,7 @@ export async function writeResearch(
     await client.update("ResearchSignal", signal.id, { researchStepId: row.id });
     linkedSignals++;
   }
-  const uploaded = await uploadEvidence(client, evidenceFolder ?? "", row.id, names);
+  const uploaded = await uploadEvidence(client, evidenceFolder ?? "", { kind: "step", id: row.id }, names);
   if (uploaded.errors.length > 0) {
     const note = `\n\n_Evidence upload failed for: ${uploaded.errors.map((entry) => entry.name).join(", ")}_`;
     await client.update("ResearchStep", row.id, { resultMd: `${resultMd}${note}` });

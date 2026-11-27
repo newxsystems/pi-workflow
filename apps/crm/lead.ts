@@ -32,7 +32,7 @@ type Round =
 /** What a lead run ends with: the outcome, and the reasons of the types the plan left. */
 type LeadResult =
   | { readonly outcome: "stopped" }
-  | { readonly outcome: "done" | "held" | "exhausted"; readonly reasons: Reason[] };
+  | { readonly outcome: "done" | "held"; readonly reasons: Reason[] };
 
 export const crmLead = defineWorkflow({
   name: "crm-lead",
@@ -66,7 +66,15 @@ export const crmLead = defineWorkflow({
         if (plan.exhausted.length === 0) {
           throw new Error(`No open, held or exhausted work is left: ${plan.reasons.map((entry) => entry.type).join(", ")}`);
         }
-        return { outcome: "exhausted", reasons: plan.reasons };
+        // A spent attempt is a failure of the run, not a success: only a failed run can be retried.
+        throw new Error(
+          `No work can run: ` +
+            plan.reasons
+              .map((entry) => (plan.exhausted.includes(entry.type)
+                ? `${entry.type} used all ${String(MAX_ATTEMPTS)} attempts`
+                : `${entry.type} ${entry.reason}`))
+              .join(", "),
+        );
       }
       tried.add(itemKey(next));
       try {

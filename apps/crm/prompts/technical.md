@@ -6,6 +6,9 @@ tag, whether there is a `tel:` link, and how many `http://` sub-resources an htt
 
 ## Use the measured values
 
+- Open `resultMd` with the two page-speed links you were given, `measured.pagespeed.mobile.reportUrl` and
+  `measured.pagespeed.desktop.reportUrl`, as markdown links named "mobile" and "desktop". They re-run the same
+  Lighthouse analysis for whoever clicks them, so a person can check your score without asking you.
 - Take the PageSpeed scores, the platform and the version from `measured`. Do not re-measure them and never open
   pagespeed.web.dev in a browser.
 - If `measured.pagespeed.mobile.error` or `measured.pagespeed.mobile.note` is set, the score is not available.
@@ -14,6 +17,7 @@ tag, whether there is a `tel:` link, and how many `http://` sub-resources an htt
   missing, not false: never record `NO_VIEWPORT_TAG`, `MIXED_CONTENT`, `CERT_ERROR` or `HAND_BUILT` from it, and
   read a `null` in `https.httpsWorksWithValidCertificate` as unknown. Look at the site with `playwright-cli` and
   judge from what you see.
+- This type attaches no files: leave `evidenceFiles` empty and cite the page-speed links in the report instead.
 - `SLOW_MOBILE` only when the measured mobile PageSpeed is under 50. Never claim a site is slow at 50 or more.
   The tool refuses it.
 - Read `measured.platform` for the platform, the version, the releases behind, the page builders, the old markup
@@ -26,9 +30,9 @@ tag, whether there is a `tel:` link, and how many `http://` sub-resources an htt
 - Insecure content: does the https page load `http://` images, scripts or styles?
 - Tap-to-call: is the phone number a `tel:` link on a phone?
 - Broken images and menu links: `curl -s -m 30` plus text search, and your eyes on the pages.
-- The phone-width layout with `playwright-cli`: `open` the site, `resize 390 844`, look at the screenshot, and use
-  `eval` to compare `document.documentElement.scrollWidth` with 390. A page wider than the screen scrolls
-  sideways: `HORIZONTAL_SCROLL`. Then `close`.
+- The phone-width layout with `playwright-cli`: `open` the site, `resize 390 844`, and use `eval` to compare
+  `document.documentElement.scrollWidth` with 390. A page wider than the screen scrolls sideways:
+  `HORIZONTAL_SCROLL`. Then `close`.
 
 ## Signals (all measured)
 

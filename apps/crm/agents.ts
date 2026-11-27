@@ -2,7 +2,7 @@
 import { defineAgent, type AgentDefinition } from "../../src/index.ts";
 import { COMMON_PROMPT, FORM_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_COMMON, WRITE_REVIEWER, WRITE_WRITER } from "./config.ts";
 import type { ResearchType } from "./rules.ts";
-import { twentyAddChannel, twentyAddPerson, twentyAddSignal, twentyGetLead, twentySetCompany } from "./twenty/tools.ts";
+import { twentyAddChannel, twentyAddPerson, twentyAddSignal, twentyGetLead, twentySetCompany, twentyUploadEvidence } from "./twenty/tools.ts";
 
 export const profileResearcher = defineAgent({
   name: "researcher-profile",
@@ -49,7 +49,7 @@ export const designReviewResearcher = defineAgent({
   model: RESEARCH_MODEL,
   thinking: "high",
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("DESIGN_REVIEW")}`,
-  tools: [twentyGetLead, twentyAddSignal],
+  tools: [twentyGetLead, twentyAddSignal, twentyUploadEvidence],
   environmentTools: ["read", "write", "bash"],
   maxTurns: 120,
 });

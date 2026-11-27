@@ -1,9 +1,9 @@
 // The CRM app: open it with `node src/cli.ts serve apps/crm/app.ts`.
 import { mkdir } from "node:fs/promises";
-import { defineApp, dockerEnvironment, openModels } from "../../src/index.ts";
+import { defineApp, dockerEnvironment } from "../../src/index.ts";
 import { webUi } from "../../ui/index.ts";
 import { formFiller, outreachReviewer, outreachWriter, RESEARCH_AGENTS } from "./agents.ts";
-import { DATA_DIR, DATABASE, MAX_EXECUTIONS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL } from "./config.ts";
+import { DATA_DIR, DATABASE, MAX_EXECUTIONS, MODELS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL } from "./config.ts";
 import { lead } from "./intake.ts";
 import { formIntake } from "./outreach/form-schedule.ts";
 import { writeIntake } from "./outreach/write-schedule.ts";
@@ -31,7 +31,7 @@ export default defineApp({
     }),
   },
   schedules: [lead, formIntake, writeIntake],
-  models: openModels(),
+  models: MODELS,
   defaultModel: RESEARCH_MODEL,
   limits: { agents: MAX_EXECUTIONS },
   http: { port: PORT, hostname: "127.0.0.1" },

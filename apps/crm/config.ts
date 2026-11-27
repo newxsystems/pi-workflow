@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadEnvFile } from "node:process";
 import type { ModelRef } from "@earendil-works/pi-durable";
-import type { EnvironmentReference } from "../../src/index.ts";
+import { openModels, type EnvironmentReference } from "../../src/index.ts";
 import type { ResearchType } from "./rules.ts";
 import { TwentyClient } from "./twenty/client.ts";
 
@@ -27,6 +27,15 @@ function modelRef(value: string): ModelRef {
 export const DATA_DIR = join(import.meta.dirname, "..", "..", "data");
 export const DATABASE = join(DATA_DIR, "crm.sqlite");
 export const RESEARCH_MODEL = modelRef((process.env["RESEARCH_MODEL"] ?? "opencode-go/deepseek-v4.1-flash").trim());
+
+/**
+ * The credentials this app uses. `CRM_AUTH_FILE` names a JSON file of literal API keys, like pi's own auth.json
+ * (`{"opencode-go": {"type": "api_key", "key": "…"}}`); without it the host's pi credentials are used. That file is the
+ * whole store, so every provider named in RESEARCH_MODEL needs an entry there, and a stored key wins over
+ * `OPENCODE_API_KEY` in the environment.
+ */
+const AUTH_FILE = (process.env["CRM_AUTH_FILE"] ?? "").trim();
+export const MODELS = AUTH_FILE === "" ? openModels() : openModels({ authFile: AUTH_FILE });
 const image = (process.env["RESEARCH_IMAGE"] ?? "").trim();
 export const RESEARCH_IMAGE = image === "" ? "pi-workflows-research:1" : image;
 export const RESEARCH_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "research" };

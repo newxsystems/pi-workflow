@@ -43,8 +43,8 @@ Input `{ companyId, name }`. Loop:
    - open items are left that were already tried (a child wrote no row): throw, so that the run is failed and `retry` works.
      The message names the items.
    - otherwise end, completed: `"done"` when every type is done, `"held"` when a stop signal waits for a person, else
-     `"exhausted"` (a type failed `MAX_ATTEMPTS` times). The result carries the reasons. The outcome is decided from the
-     plan's data, not by matching text of reasons.
+     throw (a type failed `MAX_ATTEMPTS` times), so the run is failed and `retry` works; the message names each type
+     that is out of attempts. The outcome is decided from the plan's data, not by matching text of reasons.
 
 The run is deterministic: it decides only from step results. The number of rounds is bounded by the items.
 

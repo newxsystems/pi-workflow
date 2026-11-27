@@ -43,7 +43,10 @@ type; anything else is refused. Only the tools in your own tool list exist for t
 ## Screenshots and the shell
 
 - Put screenshots only in `/workspace/evidence/`. Run `mkdir -p /workspace/evidence` first.
-- List their file names in `evidenceFiles` in the result. Names use letters, digits, dot, dash and underscore only.
+- List their file names in `evidenceFiles` in the result, unless your own type prompt says where else they go.
+  Names use letters, digits, dot, dash and underscore only.
+  A name must have its file at `/workspace/evidence/<name>` with exactly that name: a name with no file behind it is
+  dropped without a word, and the row is not failed for it.
 - Every shell command needs a time limit: `curl -s -m 30 <url>`, never a command that can hang.
 
 ## How to browse

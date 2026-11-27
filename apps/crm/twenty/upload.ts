@@ -13,6 +13,20 @@ export type UploadResult = {
   readonly errors: { readonly name: string; readonly error: string }[];
 };
 
+/** Where an attachment hangs: the research row it was produced for, or the one signal it proves. */
+export type UploadTarget =
+  | { readonly kind: "step"; readonly id: string }
+  | { readonly kind: "signal"; readonly id: string };
+
+/** What is already attached there, so the same name is not uploaded twice. */
+function targetFilter(target: UploadTarget): JsonObject {
+  return target.kind === "step" ? { targetResearchStepId: { eq: target.id } } : { targetResearchSignalId: { eq: target.id } };
+}
+
+function targetData(target: UploadTarget): JsonObject {
+  return target.kind === "step" ? { targetResearchStepId: target.id } : { targetResearchSignalId: target.id };
+}
+
 function fileCategory(name: string): "IMAGE" | "OTHER" {
   const extension = name.split(".").pop()?.toLowerCase() ?? "";
   return IMAGE_TYPES.has(extension) ? "IMAGE" : "OTHER";
@@ -22,12 +36,12 @@ function errorText(error: unknown): string {
   return (error instanceof Error ? error.message : String(error)).slice(0, 300);
 }
 
-export async function uploadEvidence(client: TwentyClient, folder: string, rowId: string, names: readonly string[]): Promise<UploadResult> {
+export async function uploadEvidence(client: TwentyClient, folder: string, target: UploadTarget, names: readonly string[]): Promise<UploadResult> {
   const uploaded: string[] = [];
   const errors: { name: string; error: string }[] = [];
   if (names.length === 0) return { uploaded, errors };
   const existing = new Set(
-    (await client.listAll("attachments", "Attachment", ATTACHMENT_FIELDS, { targetResearchStepId: { eq: rowId } }))
+    (await client.listAll("attachments", "Attachment", ATTACHMENT_FIELDS, targetFilter(target)))
       .map((row) => String(row["name"])),
   );
   for (const name of names) {
@@ -52,7 +66,7 @@ export async function uploadEvidence(client: TwentyClient, folder: string, rowId
         name,
         file: [{ fileId, label: name }],
         fileCategory: fileCategory(name),
-        targetResearchStepId: rowId,
+        ...targetData(target),
       };
       await client.gql(`mutation($data: AttachmentCreateInput!) { createAttachment(data: $data) { id } }`, { data });
       uploaded.push(name);
