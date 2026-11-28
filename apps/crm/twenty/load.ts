@@ -240,7 +240,14 @@ export async function loadLead(client: TwentyClient, companyId: string): Promise
     company,
     channels,
     people,
-    research: rows.map((row) => ({ aspect: row.aspect, status: row.status, summary: row.summary, checkedAt: row.checkedAt })),
+    research: rows.map((row) => ({
+      aspect: row.aspect,
+      status: row.status,
+      summary: row.summary,
+      checkedAt: row.checkedAt,
+      // Only the PROFILE report is read by the next step (its Fit hints); the others stay short input.
+      ...(row.aspect === "PROFILE" ? { resultMd: String(row.resultMd ?? "").slice(0, 6_000) } : {}),
+    })),
     signals: signals.map((signal) => ({ code: signal.code, status: signal.status, evidence: signal.evidence })),
     plan: researchPlan({ research: rows, signals, channels, contactLevel: company.contactLevel }),
     today: today(),

@@ -43,8 +43,14 @@ export const FORM_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_
 export const FORM_REPLY_TO = (process.env["FORM_REPLY_TO"] ?? "").trim();
 export const EVIDENCE_DIR = "/workspace/evidence";
 export const MAX_ATTEMPTS = 2;
-/** The most lead runs at once; also the app's agent limit, so no run waits for a slot with old data. */
+/** The most lead runs at once. */
 export const MAX_EXECUTIONS = 3;
+/** The most outreach-write runs at once, one per lead. */
+export const MAX_WRITES = 6;
+/** The most contact-form runs at once. */
+export const MAX_FORMS_ACTIVE = 1;
+/** The app's agent limit: one slot for every run the schedules may start, so no run waits for a slot with old data. */
+export const MAX_AGENTS = MAX_EXECUTIONS + MAX_WRITES + MAX_FORMS_ACTIVE;
 export const WRITE_MAX_ROUNDS = 3;
 export const WRITE_ATTEMPTS = 2;
 export const WRITE_MODEL_NAME = `${RESEARCH_MODEL.provider}/${RESEARCH_MODEL.modelId}`;

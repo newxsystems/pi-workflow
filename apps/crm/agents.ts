@@ -2,14 +2,22 @@
 import { defineAgent, type AgentDefinition } from "../../src/index.ts";
 import { COMMON_PROMPT, FORM_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_COMMON, WRITE_REVIEWER, WRITE_WRITER } from "./config.ts";
 import type { ResearchType } from "./rules.ts";
-import { twentyAddChannel, twentyAddPerson, twentyAddSignal, twentyGetLead, twentySetCompany, twentyUploadEvidence } from "./twenty/tools.ts";
+import {
+  twentyAddChannel,
+  twentyAddPerson,
+  twentyAddSignal,
+  twentyGetLead,
+  twentyRetractSignal,
+  twentySetCompany,
+  twentyUploadEvidence,
+} from "./twenty/tools.ts";
 
 export const profileResearcher = defineAgent({
   name: "researcher-profile",
   model: RESEARCH_MODEL,
   thinking: "high",
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("PROFILE")}`,
-  tools: [twentyGetLead, twentyAddChannel, twentyAddPerson, twentyAddSignal, twentySetCompany],
+  tools: [twentyGetLead, twentyAddChannel, twentyAddPerson, twentyAddSignal, twentyRetractSignal, twentySetCompany],
   environmentTools: ["read", "write", "bash"],
   maxTurns: 120,
 });
@@ -19,7 +27,7 @@ export const businessFitResearcher = defineAgent({
   model: RESEARCH_MODEL,
   thinking: "high",
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("BUSINESS_FIT")}`,
-  tools: [twentyGetLead, twentyAddSignal, twentySetCompany],
+  tools: [twentyGetLead, twentyAddSignal, twentyRetractSignal, twentySetCompany],
   environmentTools: ["read", "write", "bash"],
   maxTurns: 120,
 });
@@ -29,7 +37,7 @@ export const technicalResearcher = defineAgent({
   model: RESEARCH_MODEL,
   thinking: "high",
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("TECHNICAL")}`,
-  tools: [twentyGetLead, twentyAddSignal],
+  tools: [twentyGetLead, twentyAddSignal, twentyRetractSignal],
   environmentTools: ["read", "write", "bash"],
   maxTurns: 120,
 });
@@ -39,7 +47,7 @@ export const contentResearcher = defineAgent({
   model: RESEARCH_MODEL,
   thinking: "high",
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("CONTENT")}`,
-  tools: [twentyGetLead, twentyAddSignal],
+  tools: [twentyGetLead, twentyAddSignal, twentyRetractSignal],
   environmentTools: ["read", "write", "bash"],
   maxTurns: 120,
 });
@@ -49,7 +57,7 @@ export const designReviewResearcher = defineAgent({
   model: RESEARCH_MODEL,
   thinking: "high",
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("DESIGN_REVIEW")}`,
-  tools: [twentyGetLead, twentyAddSignal, twentyUploadEvidence],
+  tools: [twentyGetLead, twentyAddSignal, twentyRetractSignal, twentyUploadEvidence],
   environmentTools: ["read", "write", "bash"],
   maxTurns: 120,
 });
@@ -59,7 +67,7 @@ export const channelHuntResearcher = defineAgent({
   model: RESEARCH_MODEL,
   thinking: "high",
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("CHANNEL_HUNT")}`,
-  tools: [twentyGetLead, twentyAddChannel, twentyAddPerson, twentyAddSignal],
+  tools: [twentyGetLead, twentyAddChannel, twentyAddPerson, twentyAddSignal, twentyRetractSignal],
   environmentTools: ["read", "write", "bash"],
   maxTurns: 120,
 });

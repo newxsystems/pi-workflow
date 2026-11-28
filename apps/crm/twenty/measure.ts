@@ -336,6 +336,18 @@ async function detectPlatform(input: string): Promise<JsonObject> {
   return out;
 }
 
+/** The resources the page loads over http: a link a visitor can click is not one of them. */
+function countInsecureSubresources(html: string): number {
+  let count = 0;
+  for (const match of html.matchAll(/<(img|script|iframe|source|video|audio|link)\b[^>]*>/gi)) {
+    const tag = match[0];
+    const name = (match[1] ?? "").toLowerCase();
+    if (name === "link" && !/\srel\s*=\s*["'][^"']*stylesheet/i.test(tag)) continue;
+    if (/\s(?:src|href)\s*=\s*["']http:\/\//i.test(tag)) count++;
+  }
+  return count;
+}
+
 async function homeFacts(url: string): Promise<JsonObject> {
   try {
     const page = await fetchPage(url);
@@ -349,7 +361,7 @@ async function homeFacts(url: string): Promise<JsonObject> {
       httpsLoads: secure,
       viewportMeta: /<meta[^>]+name=["']viewport["']/i.test(page.html),
       telLink: /href=["']tel:/i.test(page.html),
-      insecureSubresources: secure ? [...page.html.matchAll(/(?:src|href)\s*=\s*["']http:\/\//gi)].length : 0,
+      insecureSubresources: secure ? countInsecureSubresources(page.html) : 0,
     };
   } catch (error) {
     return { finalUrl: url, status: null, httpsLoads: false, error: errorText(error) };

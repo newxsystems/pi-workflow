@@ -2,6 +2,9 @@
 
 The task input has `lead`: the company, its channels, people, research rows, signals and plan.
 
+Start with the PROFILE report: its `resultMd` is in `lead.research`. Read the "Fit hints" section there first; it
+names the Google listing's primary category and anything that suggests the business is not ours.
+
 ## What to check
 
 Read the Google listing and the business's own pages. Never decide from the name alone; names mislead.
@@ -19,11 +22,37 @@ Read the Google listing and the business's own pages. Never decide from the name
 | `E` | cleaning, repair, appraisal |
 | `A` | specialist, no stock online |
 | `B` | specialist, online catalog, no checkout |
+| `C` | specialist, online store with checkout |
 | `D` | retail showroom (mixed or machine-made stock) |
-| `F` | importer, wholesaler, auction house or online-only seller. Out of scope; report it with `NOT_OUR_BUSINESS` |
+| `F` | importer, wholesaler, auction house or online-only seller; out of scope. Also the segment for `NOT_OUR_BUSINESS` |
 
-Write the segment with `twenty_set_company`, and the metro when you can name the US metro area that contains the
-city (for example `Dallas–Fort Worth, TX`).
+Write the segment with `twenty_set_company`. A specialist whose rugs can be bought online with a checkout is `C`,
+not `D`; `D` is a showroom with mixed or machine-made stock.
+
+Set the metro to the US Census metro (CBSA) short name: the principal city and the state code, for example
+`Los Angeles, CA`, `Washington, DC` or `Dallas, TX`. Never the long title (`Los Angeles–Long Beach–Anaheim`). The
+tool refuses a metro that is not of the form `<principal city>, <ST>`.
+
+## Out of scope
+
+A business is `NOT_OUR_BUSINESS` when rugs or carpet are not its main line. Common lookalikes, each with a
+`NOT_OUR_BUSINESS` signal and segment `F`: a tile, stone or ceramics store; a hardware store; a furniture store with
+no rugs; a garment dry cleaner; a building, office or janitorial cleaner; a water or fire restoration firm; a
+hardwood-only installer; a kitchen and bath showroom. A site that never mentions rugs or carpet is not segment `A`.
+A closed or sold business is not this code: PROFILE records `PERMANENTLY_CLOSED` for it, and this type does not run.
+
+## An exit stops the plan
+
+`NOT_OUR_BUSINESS`, `CHAIN_OR_FRANCHISE` and `OUTSIDE_MARKET` are your finding, recorded when the listing and the
+site show it. They take effect at once and no person checks them first, so record one only with the URL, the date
+and the quote.
+
+Set the segment with the exit: `NOT_OUR_BUSINESS` stores `F`, and `CHAIN_OR_FRANCHISE` or `OUTSIDE_MARKET` keeps
+the segment the business would have (`A`, `B`, `C`, `D` or `E`). Use `twenty_set_company` for it, never a segment
+the exit contradicts.
+
+The engine records the verdict `BLOCKER` for the exit and adds one "Engine note:" line to the report. Say why the
+business is out in one short paragraph of `resultMd`.
 
 ## Signals
 
@@ -37,19 +66,24 @@ Measured, recorded as facts:
 | `CATALOG_NO_CHECKOUT` | A catalog exists, but there is no checkout and no price request. |
 | `SERVICES_ONLY` | The site sells services such as cleaning, repair or appraisal and no rugs. |
 
-Judged, recorded as proposals for a person:
+Judged, recorded from your evidence:
 
 | Code | Meaning |
 |---|---|
-| `NOT_OUR_BUSINESS` | Not a rug or carpet business we serve. Stops all research when confirmed. |
-| `CHAIN_OR_FRANCHISE` | A chain or franchise, not independent. Stops all research when confirmed. |
-| `OUTSIDE_MARKET` | Outside the US market we serve. Stops all research when confirmed. |
+| `NOT_OUR_BUSINESS` | Not a rug or carpet business we serve. Stops all research at once. |
+| `CHAIN_OR_FRANCHISE` | A chain or franchise, not independent. Stops all research at once. |
+| `OUTSIDE_MARKET` | Outside the US market we serve. Stops all research at once. |
 | `SHARED_SITE` | The site belongs to another business as well; the scope needs a person. |
 | `VENDOR_BUILT_SITE` | A web vendor built and runs the site; the owner may not control it. |
 | `SUPPLIER_PROVIDED_SITE` | The supplier provides the site; the owner may not be free to change it. |
 
-The three exits are proposals for a person, never your decision. While one is only proposed, every other
-research type waits.
+The five stock codes are alternatives, not a list: record the closest one and say why you chose it in the report.
+`CATALOG_NO_CHECKOUT` is wrong when the site takes a price request or a rug inquiry form; that is a checkout for a
+visitor.
+
+`VENDOR_BUILT_SITE` needs proof that the vendor runs the site. A footer credit is not proof, since many sites carry
+one. Proof is the vendor's own portfolio or client page for this site, the same contact form on the vendor's
+domain, or a login page on the vendor's domain. Without proof, put the credit in the report and record nothing.
 
 ## No website
 

@@ -115,7 +115,14 @@ export type Lead = {
   readonly company: Company;
   readonly channels: Channel[];
   readonly people: Person[];
-  readonly research: { aspect: string | null; status: string | null; summary: string | null; checkedAt: string | null }[];
+  readonly research: {
+    aspect: string | null;
+    status: string | null;
+    summary: string | null;
+    checkedAt: string | null;
+    /** Only the PROFILE row carries its report, trimmed, so BUSINESS_FIT can read the fit hints. */
+    resultMd?: string;
+  }[];
   readonly signals: { code: string | null; status: string | null; evidence: string | null }[];
   readonly plan: Record<ResearchType, PlanEntry>;
   readonly today: string;

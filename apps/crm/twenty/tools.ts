@@ -1,4 +1,4 @@
-// The five CRM tools an agent may call. Each call is scoped by the session's company and research type.
+// The CRM tools an agent may call. Each call is scoped by the session's company and research type.
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,15 +10,20 @@ import { defineTool, sessionOf } from "../../../src/index.ts";
 import { EVIDENCE_DIR, TWENTY } from "../config.ts";
 import { allowedSignals, isResearchType, RESEARCH_TYPES, SIGNAL_RULES, signalDefaultStatus, type ResearchType } from "../rules.ts";
 import { evidenceName } from "./evidence.ts";
-import { loadCompany, loadChannels, loadLead, loadPeople } from "./load.ts";
+import { loadCompany, loadChannels, loadLead, loadPeople, SIGNAL_FIELDS } from "./load.ts";
 import { measuredMobileFor } from "./measure.ts";
+import { rememberSignal, signalRunOf } from "./signal-run.ts";
 import { uploadEvidence, type UploadTarget } from "./upload.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHANNEL_TYPES = ["EMAIL", "CONTACT_FORM", "FACEBOOK_PAGE", "INSTAGRAM", "LINKEDIN", "PHONE", "LETTER", "WHATSAPP"] as const;
 const CHANNEL_SOURCES = ["OWN_WEBSITE", "GOOGLE_LISTING", "OWN_SOCIAL", "CONFIRMED_BY_PHONE", "FORM_CODE", "DIRECTORY", "REVIEW_SITE", "OTHER_PLATFORM"] as const;
 const NAME_SOURCES = ["OWN_SITE", "GOOGLE_LISTING", "REVIEW", "DIRECTORY"] as const;
-const SEGMENTS = ["E", "A", "B", "D", "F"] as const;
+const SEGMENTS = ["E", "A", "B", "C", "D", "F"] as const;
+/** A US Census metro short name, never the long CBSA title. */
+const METRO = /^[A-Z][A-Za-z .'-]+, [A-Z]{2}$/;
+/** What one signal's evidence field holds; a second finding is appended inside it, never past it. */
+const EVIDENCE_LIMIT = 2_000;
 
 const Empty = obj({});
 const AddChannel = obj({
@@ -31,7 +36,7 @@ const AddChannel = obj({
 const AddPerson = obj({
   firstName: str({ minLength: 1, maxLength: 200 }),
   lastName: opt(str({ maxLength: 200 })),
-  jobTitle: opt(str({ maxLength: 200 })),
+  jobTitle: str({ minLength: 1, maxLength: 200, description: "The role the business publishes next to this name, for example owner or manager." }),
   nameSource: oneOf(NAME_SOURCES),
 });
 const AddSignal = obj({
@@ -39,10 +44,18 @@ const AddSignal = obj({
   evidence: str({ minLength: 1, maxLength: 2_000 }),
   evidenceFile: opt(str({ pattern: "^[A-Za-z0-9._-]{1,120}$" })),
 });
+const RetractSignal = obj({
+  id: str({ minLength: 1, maxLength: 64, description: "The id of the signal this run created." }),
+  reason: str({ minLength: 1, maxLength: 500, description: "Why the signal is wrong, in one or two sentences." }),
+});
 const SetCompany = obj({
   website: opt(str({ minLength: 1, maxLength: 300 })),
   segment: opt(oneOf(SEGMENTS)),
-  metro: opt(str({ minLength: 1, maxLength: 100 })),
+  metro: opt(str({
+    minLength: 1,
+    maxLength: 100,
+    description: "The US Census metro short name, <principal city>, <ST>, for example Los Angeles, CA.",
+  })),
 });
 const UploadEvidenceInput = obj({
   name: str({ pattern: "^[A-Za-z0-9._-]{1,120}$" }),
@@ -141,15 +154,17 @@ export const twentyAddPerson = defineTool({
     const firstName = input.firstName.trim();
     const lastName = input.lastName?.trim() || undefined;
     if (firstName === "") throw new Error("The first name is empty after trimming.");
+    const jobTitle = input.jobTitle.trim();
+    if (jobTitle === "") throw new Error("The job title is empty after trimming.");
     const people = await loadPeople(TWENTY, companyId);
     const existing = people.find((person) => fullName(person.firstName ?? "", person.lastName) === fullName(firstName, lastName));
     if (existing !== undefined) return text({ created: false, id: existing.id });
-    const jobTitle = input.jobTitle?.trim();
+    if (people.length >= 2) throw new Error("At most 2 people per company: the owner and one manager.");
     const created = await TWENTY.create("Person", {
       name: { firstName, ...(lastName === undefined ? {} : { lastName }) },
       nameSource: input.nameSource,
       companyId,
-      ...(jobTitle === undefined || jobTitle === "" ? {} : { jobTitle }),
+      jobTitle,
     });
     return text({ created: true, id: String(created["id"] ?? "") });
   },
@@ -157,7 +172,9 @@ export const twentyAddPerson = defineTool({
 
 export const twentyAddSignal = defineTool({
   name: "twenty_add_signal",
-  description: "Record one finding with the evidence, using a signal code that belongs to this research type.",
+  description:
+    "Record one finding with the evidence, using a signal code that belongs to this research type. A code this " +
+    "company already has gets your evidence added to the existing signal (one signal per code); a code a person rejected is refused.",
   parameters: AddSignal,
   replay: "safe",
   executionMode: "sequential",
@@ -173,11 +190,78 @@ export const twentyAddSignal = defineTool({
       }
     }
     const company = await loadCompany(TWENTY, companyId);
-    const existing = await TWENTY.listAll("researchSignals", "ResearchSignal", "id status", {
+    const existing = await TWENTY.listAll("researchSignals", "ResearchSignal", "id status evidence", {
       and: [{ companyId: { eq: companyId } }, { code: { eq: input.code } }],
     });
     const first = existing[0];
-    if (first !== undefined) return text({ created: false, id: String(first["id"] ?? ""), status: first["status"] ?? null });
+    if (first !== undefined) {
+      const id = String(first["id"] ?? "");
+      const record = await signalRunOf(api, runId, context);
+      if (record.retracted[id] === true) {
+        // This run withdrew it earlier, so recording it again restores the corrected version.
+        const status = signalDefaultStatus(input.code);
+        await TWENTY.update("ResearchSignal", id, {
+          status,
+          evidence: `${input.evidence}\n\n(Earlier version retracted in this run.)`,
+        });
+        await rememberSignal(api, runId, { restored: id }, context);
+        return text({ created: false, restored: true, id, status });
+      }
+      if (first["status"] === "REJECTED") {
+        return text({
+          created: false,
+          appended: false,
+          rejected: true,
+          id,
+          reason: `A person rejected ${input.code} for this company; it is not recorded again.`,
+        });
+      }
+      const evidence = String(first["evidence"] ?? "");
+      // A replay of this run's create or append must not add the same text again. Comparing the text also
+      // covers a crash between the Twenty create and the record commit, and records the id the crash lost.
+      if (evidence === input.evidence) {
+        if (record.created[id] !== true) await rememberSignal(api, runId, { created: id }, context);
+        return text({ created: false, appended: false, id, reason: "Already recorded by this run." });
+      }
+      if (record.created[id] === true && evidence.includes(input.evidence)) {
+        return text({ created: false, appended: false, id, reason: "Already recorded by this run." });
+      }
+      const prefix = `\n\n— also (${type}): `;
+      const addition = `${prefix}${input.evidence}`;
+      // A replay after a crash must not add the same sentence twice.
+      if (evidence.includes(addition)) {
+        return text({
+          created: false,
+          appended: false,
+          id,
+          reason: "Your evidence is already in this signal; it was not added again.",
+        });
+      }
+      const room = EVIDENCE_LIMIT - evidence.length;
+      if (room <= prefix.length) {
+        return text({
+          created: false,
+          appended: false,
+          full: true,
+          id,
+          reason: `The ${input.code} signal's evidence is full; put this finding in your report.`,
+        });
+      }
+      const kept = addition.slice(0, room);
+      const trimmed = kept.length < addition.length;
+      const keptEvidence = kept.length - prefix.length;
+      await TWENTY.update("ResearchSignal", id, { evidence: evidence + kept });
+      const reason = [
+        `This company already has a ${input.code} signal (one signal per code). Your evidence was added to it.`,
+        ...(trimmed
+          ? [`Only the first ${keptEvidence} characters of it fit within the ${EVIDENCE_LIMIT}-character limit; put the rest in your report.`]
+          : []),
+        ...(input.evidenceFile === undefined
+          ? []
+          : [`The evidence file ${input.evidenceFile} was not added to the existing signal.`]),
+      ].join(" ");
+      return text({ created: false, appended: true, ...(trimmed ? { trimmed: true } : {}), id, reason });
+    }
     const status = signalDefaultStatus(input.code);
     const created = await TWENTY.create("ResearchSignal", {
       name: `${input.code} – ${companyName(company.name)}`,
@@ -187,7 +271,42 @@ export const twentyAddSignal = defineTool({
       evidence: input.evidence,
       ...(input.evidenceFile === undefined ? {} : { evidenceFile: input.evidenceFile }),
     });
-    return text({ created: true, id: String(created["id"] ?? ""), status });
+    const id = String(created["id"] ?? "");
+    await rememberSignal(api, runId, { created: id }, context);
+    return text({ created: true, id, status });
+  },
+});
+
+export const twentyRetractSignal = defineTool({
+  name: "twenty_retract_signal",
+  description:
+    "Withdraw a signal this same run created and that turned out to be wrong; give the reason. Signals from other " +
+    "runs are refused. Do not leave a wrong signal with a note asking a person to discard it.",
+  parameters: RetractSignal,
+  replay: "safe",
+  executionMode: "sequential",
+  async execute(input: Static<typeof RetractSignal>, api, context) {
+    const { companyId, runId } = await scopeOf(api, context, RESEARCH_TYPES);
+    if (!UUID.test(input.id)) throw new Error("That is not a signal id.");
+    const reason = input.reason.trim();
+    if (reason === "") throw new Error("The retraction reason is empty after trimming.");
+    const record = await signalRunOf(api, runId, context);
+    if (record.created[input.id] !== true) throw new Error("This run did not create that signal, so it cannot be retracted.");
+    const found = await TWENTY.getOne("researchSignals", "ResearchSignal", SIGNAL_FIELDS, input.id);
+    if (found === null) throw new Error("That signal no longer exists.");
+    if (String(found["companyId"] ?? "") !== companyId) throw new Error("That signal belongs to another company.");
+    const evidence = String(found["evidence"] ?? "");
+    if (found["status"] === "REJECTED") {
+      // A replay after the update but before the record commit: the note proves this run's retraction.
+      if (evidence.includes("Retracted by the research agent:")) await rememberSignal(api, runId, { retracted: input.id }, context);
+      return text({ retracted: false, id: input.id, reason: "That signal is already rejected." });
+    }
+    const note = `\n\nRetracted by the research agent: ${reason}`;
+    // The note is never dropped: cut the old evidence instead when the field is full.
+    const keptEvidence = evidence.slice(0, Math.max(0, EVIDENCE_LIMIT - note.length));
+    await TWENTY.update("ResearchSignal", input.id, { status: "REJECTED", evidence: keptEvidence + note });
+    await rememberSignal(api, runId, { retracted: input.id }, context);
+    return text({ retracted: true, id: input.id });
   },
 });
 
@@ -218,6 +337,11 @@ export const twentySetCompany = defineTool({
       if (input.metro !== undefined) {
         const metro = input.metro.trim();
         if (metro === "") throw new Error("The metro is empty after trimming.");
+        if (!METRO.test(metro)) {
+          throw new Error(
+            `The metro must be the Census metro short name, "<principal city>, <ST>", for example Los Angeles, CA; "${metro}" is not one.`,
+          );
+        }
         update["metro"] = metro;
       }
     }

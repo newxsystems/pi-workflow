@@ -1,6 +1,6 @@
-// One scheduled poll for the next message that is due; one writer and one reviewer at a time.
+// One scheduled poll for the messages that are due: up to maxActive leads at once, one message per lead at a time.
 import { defineSchedule } from "../../../src/index.ts";
-import { TWENTY } from "../config.ts";
+import { MAX_WRITES, TWENTY } from "../config.ts";
 import { listOpenWrites } from "./write-data.ts";
 import { outreachWrite } from "./write.ts";
 
@@ -8,7 +8,7 @@ export const writeIntake = defineSchedule({
   name: "outreach-write",
   everyMs: 60_000,
   timeoutMs: 120_000,
-  maxActive: 1,
+  maxActive: MAX_WRITES,
   groupLimit: 1,
   poll: async ({ signal }) => {
     const writes = await listOpenWrites(TWENTY, signal);
@@ -22,8 +22,8 @@ export const writeIntake = defineSchedule({
         messageNumber: write.messageNumber,
         life: write.life,
       },
-      group: "write",
-      tags: { company: write.companyId, lead: write.companyName },
+      group: write.companyId,
+      tags: { company: write.companyId, lead: `writing: ${write.companyName}` },
     }));
   },
 });

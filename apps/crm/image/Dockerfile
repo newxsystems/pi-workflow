@@ -13,6 +13,7 @@ RUN npm_config_cache=/tmp/npm-cache npm install --global @playwright/cli@0.1.25 
 
 COPY playwright-cli /usr/local/bin/playwright-cli
 COPY playwright-cli.config.json /opt/crm/playwright-cli.config.json
+COPY playwright-cli.mobile.config.json /opt/crm/playwright-cli.mobile.config.json
 RUN chmod 0755 /usr/local/bin/playwright-cli
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright

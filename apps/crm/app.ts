@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { defineApp, dockerEnvironment } from "../../src/index.ts";
 import { webUi } from "../../ui/index.ts";
 import { formFiller, outreachReviewer, outreachWriter, RESEARCH_AGENTS } from "./agents.ts";
-import { DATA_DIR, DATABASE, MAX_EXECUTIONS, MODELS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL } from "./config.ts";
+import { DATA_DIR, DATABASE, MAX_AGENTS, MODELS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL } from "./config.ts";
 import { lead } from "./intake.ts";
 import { formIntake } from "./outreach/form-schedule.ts";
 import { writeIntake } from "./outreach/write-schedule.ts";
@@ -33,7 +33,7 @@ export default defineApp({
   schedules: [lead, formIntake, writeIntake],
   models: MODELS,
   defaultModel: RESEARCH_MODEL,
-  limits: { agents: MAX_EXECUTIONS },
+  limits: { agents: MAX_AGENTS },
   http: { port: PORT, hostname: "127.0.0.1" },
   ui: webUi(),
 });

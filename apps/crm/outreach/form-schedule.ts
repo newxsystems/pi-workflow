@@ -1,6 +1,6 @@
 // One scheduled poll for approved contact forms; the write gate and the form channel decide what is due.
 import { defineSchedule } from "../../../src/index.ts";
-import { FORM_REPLY_TO, TWENTY } from "../config.ts";
+import { FORM_REPLY_TO, MAX_FORMS_ACTIVE, TWENTY } from "../config.ts";
 import { listOpenForms } from "./form-data.ts";
 import { outreachForm } from "./form.ts";
 
@@ -9,7 +9,7 @@ export const formIntake = defineSchedule({
   name: "outreach-form",
   everyMs: 60_000,
   timeoutMs: 120_000,
-  maxActive: 1,
+  maxActive: MAX_FORMS_ACTIVE,
   groupLimit: 1,
   poll: async ({ signal }) => {
     if (FORM_REPLY_TO === "") return [];

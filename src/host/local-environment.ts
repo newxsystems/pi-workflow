@@ -10,6 +10,25 @@ import { isEnvironmentReference, type EnvironmentDefinition } from "../engine/en
 /** Variables every local command gets from the host, before the names a host lists. */
 export const LOCAL_COMMAND_ENV = ["PATH", "HOME", "USER", "SHELL", "LANG", "TMPDIR", "TERM"];
 
+/** A bash call without a timeout gets 240 s, and none may outlive 600 s: a stuck command must not hold a slot. */
+const BASH_DEFAULT_TIMEOUT_SECONDS = 240;
+const BASH_MAX_TIMEOUT_SECONDS = 600;
+
+/** The bash tool's arguments with the call's timeout bounded; other fields pass through for the schema to check. */
+function boundedBashArguments(args: unknown): unknown {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) return args;
+  const record = args as Record<string, unknown>; // the Harness passes the call's JSON arguments
+  const raw = record["timeout"];
+  // A model may send the number as a JSON string; the Harness coerces it after this, so clamp it here too.
+  const parsed = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  const bounded = raw === undefined
+    ? BASH_DEFAULT_TIMEOUT_SECONDS
+    : typeof parsed === "number" && Number.isFinite(parsed) && parsed > BASH_MAX_TIMEOUT_SECONDS
+      ? BASH_MAX_TIMEOUT_SECONDS
+      : raw;
+  return { ...record, timeout: bounded };
+}
+
 /** `localEnvironment({ env: ["LANG"] })`: a local execution environment and a command environment without secrets. */
 export function localEnvironment(options?: { env?: readonly string[] }): EnvironmentDefinition {
   const extra = [...(options?.env ?? [])];
@@ -60,7 +79,12 @@ export function createEnvironmentTools(
       execution.env = definition.commandEnv(reference);
     },
   });
-  const tools: ToolRegistration[] = [createReadTool(), createWriteTool(), createEditTool(), bash];
+  const tools: ToolRegistration[] = [
+    createReadTool(),
+    createWriteTool(),
+    createEditTool(),
+    { ...bash, prepareArguments: (args) => boundedBashArguments(args) },
+  ];
   return defineExtension({ name: "wf.environment-tools", tools });
 }
 
