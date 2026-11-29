@@ -644,7 +644,7 @@ export class IndexDb {
     const where = conditions.length === 0 ? "" : ` WHERE ${conditions.join(" AND ")}`;
     const found = this.#db
       .prepare(
-        "SELECT e.id, e.workflow, e.version, e.status, e.start_key, e.created, " +
+        "SELECT e.id, e.workflow, e.version, e.status, e.start_key, e.created, e.tokens, e.cost, " +
           "(SELECT value FROM tags WHERE execution_id = e.id AND key = 'lead') AS lead " +
           `FROM executions e${where} ORDER BY e.created DESC, e.id DESC LIMIT ?`,
       )
@@ -676,6 +676,8 @@ export class IndexDb {
         startKey: textAt(row, "start_key"),
         lead: optionalTextAt(row, "lead"),
         created: numberAt(row, "created"),
+        tokens: numberAt(row, "tokens"),
+        cost: numberAt(row, "cost"),
         sessions: matched,
         running,
         more: matched - items.length,

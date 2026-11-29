@@ -312,6 +312,10 @@ pre {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sidebar-cost {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
 .sidebar-meta time,
 .sidebar-meta .status {
   flex: none;

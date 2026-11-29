@@ -2,12 +2,15 @@
 import { agentLabel } from "../agent-label.ts";
 import type { Execution, ExecutionOperation, ExecutionRun, SessionsResult, SessionInfo } from "../data.ts";
 import { getJson, usePoll } from "../data.ts";
+import { money } from "../money.ts";
+import { tokens } from "../tokens.ts";
 import { Time } from "../Time.tsx";
 
 export function Execution({ id }: { id: number }) {
   const execution = usePoll(`execution:${id}`, (signal) => getJson<Execution>(`/runs/${id}`, signal));
   const sessions = usePoll(`execution-sessions:${id}`, (signal) => getJson<SessionsResult>(`/runs/${id}/sessions`, signal));
   const error = execution.error ?? sessions.error;
+  const total = sessionTotal(sessions.data);
   const workflows = new Map<number, string>();
   for (const run of execution.data?.runs ?? []) collectWorkflows(run, workflows);
   return (
@@ -34,7 +37,15 @@ export function Execution({ id }: { id: number }) {
             </ul>
           </section>
           <section className="panel">
-            <h2>Sessions</h2>
+            <h2>
+              Sessions
+              {total.sessions > 0 && (
+                <span className="quiet">
+                  {" "}
+                  {total.sessions} session{total.sessions === 1 ? "" : "s"} · {tokens(total.tokens)} tokens · {money(total.cost)}
+                </span>
+              )}
+            </h2>
             {sessions.data === undefined || sessions.data.groups.length === 0 ? (
               <p className="quiet">{sessions.error ?? "No sessions."}</p>
             ) : (
@@ -145,13 +156,26 @@ function SessionRow({ session }: { session: SessionInfo }) {
         <span className="quiet">
           agent {session.agent === null ? "-" : agentLabel(session.agent)} · model{" "}
           {session.model === null ? "-" : `${session.model.provider}/${session.model.modelId}`} ·{" "}
-          {session.usage.totalTokens} tokens · {session.usage.cost.toFixed(4)}
+          {tokens(session.usage.totalTokens)} tokens · {money(session.usage.cost)}
           {workspace === undefined ? "" : ` · workspace ${workspace}`}
         </span>
         {session.tags["role"] !== undefined && <span className="tag">role={session.tags["role"]}</span>}
       </a>
     </li>
   );
+}
+
+/** What every session of this execution spent together, across all its runs. */
+function sessionTotal(data: SessionsResult | undefined): { sessions: number; tokens: number; cost: number } {
+  const total = { sessions: 0, tokens: 0, cost: 0 };
+  for (const group of data?.groups ?? []) {
+    for (const session of group.sessions) {
+      total.sessions += 1;
+      total.tokens += session.usage.totalTokens;
+      total.cost += session.usage.cost;
+    }
+  }
+  return total;
 }
 
 function workspaceOf(environment: unknown): string | undefined {

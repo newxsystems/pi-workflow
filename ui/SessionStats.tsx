@@ -1,19 +1,9 @@
 // The session footer: cost, cache reuse and the estimated context, never a model or thinking control.
 import type { Usage } from "@earendil-works/pi-ai";
 import type { SessionContext, SessionUsage } from "./data.ts";
+import { money } from "./money.ts";
 import { cacheHitRate } from "./runtime/conversation-stats.ts";
-
-function cost(value: number): string {
-  return value >= 1 ? `$${value.toFixed(2)}` : value >= 0.01 ? `$${value.toFixed(3)}` : `$${value.toFixed(4)}`;
-}
-
-function tokens(value: number): string {
-  return value < 1_000
-    ? String(value)
-    : value < 1_000_000
-      ? `${(value / 1_000).toFixed(1)}k`
-      : `${(value / 1e6).toFixed(2)}M`;
-}
+import { tokens } from "./tokens.ts";
 
 function usageTitle(usage: SessionUsage): string {
   return [
@@ -22,7 +12,7 @@ function usageTitle(usage: SessionUsage): string {
     `cache read ${usage.cacheRead.toLocaleString()}`,
     `cache write ${usage.cacheWrite.toLocaleString()}`,
     `reasoning ${usage.reasoning.toLocaleString()}`,
-    `cost ${cost(usage.cost)}`,
+    `cost ${money(usage.cost)}`,
   ].join(" · ");
 }
 
@@ -88,7 +78,7 @@ export function SessionStats({
           {usage === undefined ? "— tok" : `${tokens(usage.totalTokens)} tok`}
         </span>
         <span className="session-stat cost" title={usage === undefined ? "No cost recorded for this session" : `Session total cost: ${usageTitle(usage)}`}>
-          {usage === undefined ? "—" : cost(usage.cost)}
+          {usage === undefined ? "—" : money(usage.cost)}
         </span>
       </div>
       <ContextBar context={context} />

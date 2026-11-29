@@ -114,6 +114,9 @@ export type SessionGroupRow = {
   /** The lead name carried as the `lead` tag, or null for executions without one. */
   lead: string | null;
   created: number;
+  /** What every session of this execution spent. */
+  tokens: number;
+  cost: number;
   /** Matching sessions in this execution, including the ones beyond `items`. */
   sessions: number;
   /** How many of the matching sessions have a live agent operation. */

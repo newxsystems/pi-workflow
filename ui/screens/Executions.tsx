@@ -1,6 +1,8 @@
 // The first screen: executions newest first, filtered by workflow and status, refreshed every two seconds.
 import { useEffect, useRef, useState } from "react";
 import { type ExecutionPage, type ExecutionRow, getJson, problemText, usePoll, type WorkflowInfo } from "../data.ts";
+import { money } from "../money.ts";
+import { tokens } from "../tokens.ts";
 
 const STATUSES = ["running", "waiting", "completed", "failed", "cancelled"] as const;
 const PAGE_SIZE = 100;
@@ -149,7 +151,7 @@ function ExecutionResults({ workflow, status }: { workflow: string; status: stri
                     {new Date(execution.created).toLocaleString()}
                     {execution.duration !== null && ` · ${formatDuration(execution.duration)}`}
                     {execution.sessions > 0 &&
-                      ` · ${execution.sessions} session${execution.sessions === 1 ? "" : "s"} · ${execution.tokens} tokens · ${execution.cost.toFixed(4)}`}
+                      ` · ${execution.sessions} session${execution.sessions === 1 ? "" : "s"} · ${tokens(execution.tokens)} tokens · ${money(execution.cost)}`}
                   </span>
                   {Object.keys(execution.tags).length > 0 && (
                     <span className="tags">

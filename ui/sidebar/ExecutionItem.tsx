@@ -1,6 +1,7 @@
-// One workflow execution in the sidebar: its name, start key, start time, status and running count.
+// One workflow execution in the sidebar: its name, then its total cost, start time, status and running count.
 import type { SessionGroupRow } from "../data.ts";
 import { ChevronIcon } from "../icons.tsx";
+import { money } from "../money.ts";
 import { Time } from "../Time.tsx";
 import { SessionLine } from "./SessionLine.tsx";
 
@@ -61,6 +62,9 @@ export function ExecutionItem({
           </div>
           <div className="sidebar-meta">
             <span className="sidebar-key">{group.startKey}</span>
+          </div>
+          <div className="sidebar-meta">
+            <span className="sidebar-cost">{money(group.cost)}</span>
             <Time at={group.created} />
             <span className={`status status-${group.status}`}>{group.status}</span>
           </div>

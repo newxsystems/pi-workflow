@@ -59,6 +59,8 @@ export type SessionGroupRow = {
   /** The lead name carried as the `lead` tag, or null for executions without one. */
   lead: string | null;
   created: number;
+  tokens: number;
+  cost: number;
   sessions: number;
   running: number;
   more: number;
