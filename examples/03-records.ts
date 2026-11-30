@@ -222,6 +222,18 @@ function eventLine(event: WorkflowEvent): string {
       return `${event.type} run=${event.runId} ${event.key}=${event.value}`;
     case "note":
       return `${event.type} run=${event.runId} ${event.key}`;
+    case "reminder.set":
+      return `${event.type} run=${event.runId} ${event.key} due=${new Date(event.dueAt).toISOString()}`;
+    case "reminder.cancelled":
+      return `${event.type} run=${event.runId} ${event.key}`;
+    case "reminder.fired":
+      return `${event.type} run=${event.runId} ${event.key} turn=${event.turn}`;
+    case "snapshot.created":
+      return `${event.type} run=${event.runId} ${event.workspace} ${event.key} bytes=${event.bytes}`;
+    case "workspace.restored":
+      return `${event.type} run=${event.runId} ${event.workspace} from=${event.from} source-run=${event.sourceRun}`;
+    case "snapshots.removed":
+      return `${event.type} run=${event.runId} ${event.why} bytes=${event.bytes}`;
   }
 }
 

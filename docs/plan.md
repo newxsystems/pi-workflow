@@ -33,7 +33,7 @@ Not goals for now: several machines, hot reload of workflow code, pi CLI extensi
 | D9 | One Durable conversation per execution (a top-level run). Everything below it is created inside it. | Durable indexes tasks by conversation and sessions by owner conversation, so one execution's tasks and sessions are two indexed queries. |
 | D10 | Every fact is written by the engine in the commit that makes it true. Search data is a copy that can be rebuilt. | Durable drops a task's checkpoint and memos when it ends; history that was not recorded cannot be recovered. |
 | D11 | No tests. Quality comes from review by reading, type checks, and running the examples. | Owner decision. |
-| D12 | A run that completes cancels its leftover work (for example the loser of a `Promise.race`). | Owner decision. Otherwise the run and its parent stay `running` until that work ends by itself. |
+| D12 | A run that completes cancels its leftover work (for example the loser of a `Promise.race`). Since MR, a run whose workflow returned first waits for its pending reminders; failure and cancel still cancel them. | Owner decision. Otherwise the run and its parent stay `running` until that work ends by itself. |
 
 ## 3. How it works
 
@@ -127,8 +127,8 @@ The reviewer traces each one through the code, including a crash between any two
 - **I14 One writer.** A second process on the same database refuses to start.
 - **I15 Nothing lost at the end.** After a run completes, fails, is cancelled or faults, its operations, sessions, step
   results, tags and events can still be read (M1b).
-- **I16 Tools.** A session is offered exactly its agent's tools plus `finish` and `give_up`, and the agent's environment
-  tools only when an environment is attached (M3).
+- **I16 Tools.** A session step is offered exactly its agent's tools, narrowed by the step's filters, plus `finish` and
+  `give_up`, and the agent's environment tools only when an environment is attached (M3, MT1).
 - **I17 Secrets.** The framework never stores, logs or returns a credential, and a command in a `local` environment gets
   only the listed variables of the host (M3). M6 makes one exception: the owner's MCP OAuth file, read by the host (E9).
 - **I18 Containers.** An agent with a `docker` environment reaches only its own workspace, the network its host
@@ -251,6 +251,34 @@ stored; the next poll offers it again. What is active is kept in a durable docum
 `crm-lead` researches one company in one execution, one child `crm-research` at a time, and ends when nothing more can run.
 `groupLimit` on a schedule keeps it to one active run per company. Built and reviewed, not yet run against a CRM.
 
+### MB Checkpoints, branching and snapshots — done (2026-11-30)
+
+Approved by the owner on 2026-11-30; design in `docs/future/branching.md`. All parts are implemented and passed review
+(`docs/reviews/mb*-review.md`, `md1-review.md`, `mt1-review.md`):
+
+- **MB1** `ctx.checkpoint`, `branch` from any operation of an ended top-level run (CLI, HTTP, `runs.branch`), reused
+  operations point at the old terminal tasks, sessions forked in the start commit, trigger `branch`.
+- **MB2** git workspace snapshots: hidden refs, bundles into `<database>.snapshots/git/`, restore before the first live
+  operation under `wf:restore:<workspace>`, `onRestore`; every git command pinned to its repository, `GIT_*` removed.
+- **MB3** chunk snapshots: content-addressed 4 MiB chunks and manifests under `<database>.snapshots/chunks/`, `exclude`.
+- **MB4** retention (`docs/future/branching.md` §11): 30-day window, pin, drop, `ctx.discardSnapshots()`, prune at open
+  and daily, `catalog.json`, `snapshots list|prune|pin|unpin|drop`; one in-process store lock.
+- **MD1** pi-env reaches workspace containers through a read-only named volume, not a host path mount, so the host can
+  itself run in a container.
+- **MT1** per-step `tools`/`mcp` filters with `*` patterns (I16 updated).
+
+Rule changes: trigger kinds add `branch`; I2 also covers operations a branch reuses; a branch never changes its source
+execution; storage adds the snapshot store `<database>.snapshots/`. Coder model: `opencode-go/deepseek-v4.1-flash`,
+thinking `max`, follow-ups in the same session; review rounds until the reviewer passes (owner decisions, 2026-11-30).
+
+### MR Reminders — done (2026-11-30), `docs/tasks/mr1-reminders.md`
+
+Approved by the owner on 2026-11-30; starts after MB1 is accepted, before MB2. An agent with `reminders: true` gets
+`remind`, `cancel_reminder` and `list_reminders`. A reminder is stored in the tool's commit; the run sleeps for it under a
+reserved `wf:` key and then starts a reminder turn in the same session. No slot is held while waiting. Changes: a run whose
+workflow returned completes only when no reminder is pending (D12 applies to failure and cancel only); I16 adds the three
+tools for such agents; one live turn per session queues a reminder turn instead of refusing it.
+
 ### M7 Port `crm-research`
 
 It acts on a real system (CRM rows). It starts only after the owner says so, and runs against test data first.
@@ -262,6 +290,12 @@ and anything in the UI that reads the SQLite files. MCP resources, prompts, samp
 found at run time, a UI for MCP settings, Gondolin, remote Docker and other runtimes are out of M6.
 
 The coding workflow (`newx-coding`) is not part of this project (owner decision, 2026-11-25).
+
+Portable hosts (Cloudflare and others) and pluggable sandboxes are a future direction, not scheduled: see
+`docs/future/portable-hosts.md`. Nothing there is built until the owner approves it and a task file exists.
+
+Checkpoints, branching and workspace snapshots: see milestone MB above. Snapshot retention (B4 in
+`docs/future/branching.md`) stays future.
 
 ## 8. Risks
 
