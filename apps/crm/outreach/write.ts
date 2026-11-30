@@ -3,7 +3,7 @@ import { defineWorkflow } from "../../../src/index.ts";
 import { TWENTY, WRITE_MAX_ROUNDS } from "../config.ts";
 import { DraftSchema, ReviewSchema, WriteInput, type Draft, type Review } from "../schemas.ts";
 import type { JsonObject } from "../twenty/json.ts";
-import { readWrite, writeTouch, type WriteTask } from "./write-data.ts";
+import { draftSignals, readWrite, writeTouch, type WriteTask } from "./write-data.ts";
 
 function normalise(value: string | null | undefined): string {
   return (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -15,10 +15,11 @@ function mechanical(task: WriteTask, draft: Draft): string[] {
   if (!draft.body.trim()) issues.push("The message has no body.");
   if (task.channel.channelType === "EMAIL" && !draft.subject.trim()) issues.push("The message has no subject.");
   if (!draft.angle.trim()) issues.push("The message has no angle.");
-  if (!draft.signalCodes.length) issues.push("The message uses no confirmed signal.");
+  const codes = draftSignals(draft);
+  if (!codes.length) issues.push("The message uses no confirmed signal.");
   if (!draft.evidenceRefs.length) issues.push("The message cites no evidence.");
   const confirmed = new Set(task.signals.map((signal) => signal.code));
-  for (const code of draft.signalCodes) if (!confirmed.has(code)) issues.push(`Signal ${code} is not confirmed on this lead.`);
+  for (const code of codes) if (!confirmed.has(code)) issues.push(`Signal ${code} is not confirmed on this lead.`);
   const evidence = new Set(task.evidenceNames);
   for (const ref of draft.evidenceRefs) if (!evidence.has(ref)) issues.push(`Evidence ${ref} is not listed on a research row.`);
   const usedAngles = new Set(task.history.map((entry) => normalise(entry.angle)).filter(Boolean));
@@ -121,7 +122,7 @@ export const outreachWrite = defineWorkflow({
         status: passed ? "DRAFT" : "BLOCKED",
         rounds,
         angle: draft.angle,
-        signalCodes: draft.signalCodes,
+        signalCodes: draftSignals(draft),
         issues: passed ? [] : review.issues,
       };
     } catch (error) {

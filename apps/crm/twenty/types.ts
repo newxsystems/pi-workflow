@@ -98,6 +98,7 @@ export type Touch = {
   readonly angle: string | null;
   readonly subject: string | null;
   readonly body: string | null;
+  readonly signalUsed: string[];
   readonly factUsed: string | null;
   readonly ask: string | null;
   readonly give: string | null;

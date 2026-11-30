@@ -1,7 +1,7 @@
 // Reading companies, research rows, signals, channels, people and one complete lead from Twenty.
 import { researchPlan } from "../rules.ts";
 import type { TwentyClient } from "./client.ts";
-import { asObject, booleanField, numberField, stringField, type JsonObject } from "./json.ts";
+import { asArray, asObject, booleanField, numberField, stringField, type JsonObject } from "./json.ts";
 import type { Channel, Company, Lead, Person, ResearchRow, Signal, Touch } from "./types.ts";
 
 export const COMPANY_FIELDS =
@@ -14,7 +14,7 @@ export const SIGNAL_FIELDS = "id companyId researchStepId code status evidence e
 export const CHANNEL_FIELDS = "id companyId personId channelType value source status usable note updatedAt";
 export const PERSON_FIELDS = "id companyId name { firstName lastName } jobTitle nameSource outreach rank";
 export const TOUCH_FIELDS =
-  "id companyId personId contactChannelId direction status transport life messageNumber angle subject body factUsed ask give evidenceRefs " +
+  "id companyId personId contactChannelId direction status transport life messageNumber angle signalUsed subject body factUsed ask give evidenceRefs " +
   "approvedAt blockedReason evidenceFiles promptVersion sentAt dueAt updatedAt";
 
 const ID_BATCH = 50;
@@ -118,6 +118,7 @@ function touchOf(row: JsonObject): Touch {
     angle: stringField(row, "angle"),
     subject: stringField(row, "subject"),
     body: stringField(row, "body"),
+    signalUsed: (asArray(row["signalUsed"]) ?? []).filter((code): code is string => typeof code === "string"),
     factUsed: stringField(row, "factUsed"),
     ask: stringField(row, "ask"),
     give: stringField(row, "give"),

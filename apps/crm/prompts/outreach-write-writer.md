@@ -8,7 +8,8 @@ do not shrink the message until the reviewer gives up, and do not invent anythin
 
 ## The only facts you may use
 
-- `task.signals` — the **confirmed** findings about this business, each with the evidence text behind it.
+- `task.signals` — the **confirmed** findings about this business, strongest opener first, each with its `weight`,
+  its `definition` and the evidence text behind it. Choose among them with the signal selection rules above.
 - `task.research` — what the research found, per aspect.
 - `task.evidenceNames` — the evidence files that exist. You may cite only these.
 
@@ -20,9 +21,11 @@ observation, the honest answer is a refusal, not a vague message.
 
 Three short paragraphs, then a sign-off:
 
-1. The observation — one concrete thing, from one confirmed signal, in the reader's own terms.
-2. Why it costs them something — one sentence, no lecture.
-3. The ask — one question, something they can answer in a line.
+1. The observation — the primary signal's one concrete thing, in the reader's own terms.
+2. Why it costs them something — one sentence, no lecture. With a verified support, this is where it goes: the
+   `relationship` sentence, tying both findings to the one thing a customer is trying to do.
+3. The ask — one question, something they can answer in a line. An offer to send more may name only what
+   `readyToOffer` lists.
 
 Rules:
 
@@ -37,8 +40,9 @@ Rules:
 ## The shapes of a second message
 
 A second message to the same person is not "just following up". Add something new: a different confirmed signal, a
-sharper consequence, or a smaller ask. You are given `task.history` — every angle already used on this lead. Never
-repeat one, and never write as if the first message never happened.
+sharper consequence, or a smaller ask. You are given `task.history` — every angle and every signal combination
+already used on this lead. Choose again with the selection rules ("Later messages"), never repeat an angle or a
+combination, and never write as if the first message never happened.
 
 ## When the channel is a contact form
 
@@ -49,16 +53,18 @@ signature block beyond a closing line. The person reading it may not be the owne
 
 ## Refusal
 
-If the evidence cannot support a real observation, return empty `body` and fill `refuseReason` with one line naming
-what is missing. That message becomes a human's problem, which is better than a bad message.
+If the evidence cannot support a real observation, or the selection ends `STOPPED` or `NO_ELIGIBLE_OPENER`, return
+empty `body` and fill `refuseReason` with one line naming what is missing. Still fill `selectionStatus` and
+`decisionLog`. That message becomes a human's problem, which is better than a bad message.
 
 ## Output
 
 Fill every field:
 
 - `angle` — three to eight words naming the angle, so the next message can avoid it.
-- `signalCodes` — the confirmed signals you actually used, one to four.
-- `factUsed` — the single observation, in one sentence.
+- `selectionStatus`, `primarySignal`, `factUsed`, `supportSignal`, `supportFact`, `relationship`, `readyToOffer`,
+  `decisionLog` — the choice, recorded as the selection rules say. Use no signal in the body beyond the primary and
+  the support.
 - `askType` — what the ask is: `REPLY_FOR_GIVE` (answer a question about a give), `FREE_REVIEW` (a free look at one thing), `PERMISSION_TO_EMAIL` (may I send the details), or `OTHER`.
 - `askText` — the question itself, in your words.
 - `give` — what you offer in return, or an empty string.

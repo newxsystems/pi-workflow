@@ -68,6 +68,11 @@ returns `created:false` and the other fields say what happened:
 - `rejected:true`: a person rejected this code for the company; do not try again.
 - `restored:true`: you re-recorded a signal you retracted earlier in this run; that is fine.
 
+Every signal's evidence names the page URL or URLs where you saw it, at which width when it is a phone finding, and
+the screenshot file that shows it. The outreach writer reads only this text: it decides from it which findings can
+open a message and whether two findings sit on the same page, so a fact left out of the evidence is a fact it cannot
+use.
+
 If no code fits a clear defect, write it under "Other observations" in `resultMd`; never drop it. Never stretch a
 code: if part of its definition is not in your evidence, record nothing.
 

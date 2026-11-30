@@ -1,6 +1,6 @@
 // The six research agents. Each has its own prompt, tools and model so one type can change without the others.
 import { defineAgent, type AgentDefinition } from "../../src/index.ts";
-import { COMMON_PROMPT, FORM_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_COMMON, WRITE_REVIEWER, WRITE_WRITER } from "./config.ts";
+import { COMMON_PROMPT, FORM_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
 import type { ResearchType } from "./rules.ts";
 import {
   twentyAddChannel,
@@ -114,7 +114,7 @@ export const outreachWriter = defineAgent({
   name: "outreach-writer",
   model: RESEARCH_MODEL,
   thinking: "high",
-  instructions: `${WRITE_COMMON}\n\n${WRITE_WRITER}`,
+  instructions: `${WRITE_COMMON}\n\n${WRITE_SELECTION}\n\n${WRITE_WRITER}`,
   tools: [],
   environmentTools: [],
   maxTurns: 20,
@@ -124,7 +124,7 @@ export const outreachReviewer = defineAgent({
   name: "outreach-reviewer",
   model: RESEARCH_MODEL,
   thinking: "high",
-  instructions: `${WRITE_COMMON}\n\n${WRITE_REVIEWER}`,
+  instructions: `${WRITE_COMMON}\n\n${WRITE_SELECTION}\n\n${WRITE_REVIEWER}`,
   tools: [],
   environmentTools: [],
   maxTurns: 20,

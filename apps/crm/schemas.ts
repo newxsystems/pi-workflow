@@ -44,8 +44,26 @@ export type FormResult = Static<typeof FormResultSchema>;
 
 export const DraftSchema = obj({
   angle: str({ maxLength: 120 }),
-  signalCodes: arr(str({ minLength: 1 }), { maxItems: 4 }),
-  factUsed: str({ maxLength: 400 }),
+  selectionStatus: oneOf(["SELECTED", "STOPPED", "NO_ELIGIBLE_OPENER"], {
+    description: "SELECTED when a message is written; otherwise the reason there is none, with refuseReason filled.",
+  }),
+  primarySignal: str({ maxLength: 40, description: "The one signal code that opens the message; empty unless SELECTED." }),
+  supportSignal: str({ maxLength: 40, description: "The one body-support signal code, or an empty string for none." }),
+  factUsed: str({ maxLength: 400, description: "The primary observation, exactly as the evidence states it, in one sentence." }),
+  supportFact: str({ maxLength: 400, description: "The support observation in one sentence, or an empty string." }),
+  relationship: str({
+    maxLength: 300,
+    description: "One factual sentence tying both observations to the customer action; empty for a single finding.",
+  }),
+  readyToOffer: arr(str({ minLength: 1, maxLength: 200 }), {
+    maxItems: 4,
+    description: "Each verified extra finding the message may offer, as 'CODE: the item that can be sent'.",
+  }),
+  decisionLog: str({
+    minLength: 1,
+    maxLength: 1_500,
+    description: "Why this primary, every pair rule tested with each check YES/NO/UNKNOWN and its source, every exclusion.",
+  }),
   askType: oneOf(["REPLY_FOR_GIVE", "FREE_REVIEW", "PERMISSION_TO_EMAIL", "OTHER"]),
   askText: str({ maxLength: 200 }),
   give: str({ maxLength: 200 }),

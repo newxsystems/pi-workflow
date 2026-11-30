@@ -1,9 +1,10 @@
 // One due outreach message: what the writer sees, how a Touch is written, and what the schedule offers.
 import { WRITE_ATTEMPTS, WRITE_MODEL_NAME } from "../config.ts";
+import { byOutreachWeight, RULES_VERSION, SIGNAL_RULES } from "../rules.ts";
 import type { TwentyClient } from "../twenty/client.ts";
 import type { JsonObject } from "../twenty/json.ts";
 import { loadChannels, loadCompany, loadOutreachCompanies, loadPeople, loadRows, loadSignals, loadTouches, today } from "../twenty/load.ts";
-import type { ResearchRow, Touch } from "../twenty/types.ts";
+import type { ResearchRow, Signal, Touch } from "../twenty/types.ts";
 import type { Draft, Review } from "../schemas.ts";
 import { canWrite, chooseChannel, dueMessages, formChannel, transportOf } from "./rules.ts";
 
@@ -32,10 +33,30 @@ export type WriteTask = {
   readonly messageNumber: number;
   readonly life: number;
   readonly today: string;
-  readonly signals: { readonly code: string; readonly evidence: string | null; readonly evidenceFile: string | null }[];
+  /** The rules version the weights and definitions below come from. */
+  readonly rulesVersion: number;
+  /** Confirmed signals, strongest opener first: outreach weight descending, ties in rules-file order. */
+  readonly signals: {
+    readonly code: string;
+    readonly weight: number;
+    readonly supportOnly: boolean;
+    readonly definition: string;
+    readonly evidence: string | null;
+    readonly evidenceFile: string | null;
+  }[];
   readonly research: { readonly aspect: string; readonly summary: string; readonly resultMd: string; readonly evidenceFiles: string[] }[];
   readonly evidenceNames: string[];
-  readonly history: { messageNumber: number | null; angle: string | null; subject: string | null; status: string | null; sentAt: string | null }[];
+  readonly history: {
+    messageNumber: number | null;
+    angle: string | null;
+    /** The signals that message used, its primary first. */
+    signalUsed: string[];
+    /** The brief that message was written from. */
+    factUsed: string | null;
+    subject: string | null;
+    status: string | null;
+    sentAt: string | null;
+  }[];
   readonly existingId?: string;
   readonly missingChannel?: boolean;
   readonly notReady?: boolean;
@@ -80,6 +101,44 @@ function existingTouch(touches: readonly Touch[], selector: WriteSelector, trans
   );
 }
 
+/** Confirmed signals in the order the writer should consider them, each with its weight and definition. */
+function rankedSignals(signals: readonly Signal[]): WriteTask["signals"] {
+  const confirmed = new Map<string, Signal>();
+  for (const signal of signals) {
+    if (signal.status === "CONFIRMED" && signal.code !== null && !confirmed.has(signal.code)) confirmed.set(signal.code, signal);
+  }
+  return byOutreachWeight([...confirmed.keys()]).map((code) => {
+    const signal = confirmed.get(code);
+    const rule = SIGNAL_RULES[code];
+    return {
+      code,
+      weight: rule?.outreachWeight ?? 0,
+      supportOnly: rule?.supportOnly === true,
+      definition: rule?.notes ?? "unknown code: flag it, never use it",
+      evidence: signal?.evidence ?? null,
+      evidenceFile: signal?.evidenceFile ?? null,
+    };
+  });
+}
+
+/** The brief a message was written from, as the Touch's fact-used text: primary, support, why, offers, log. */
+export function briefText(draft: Draft): string {
+  const weight = (code: string): string => `${code} (weight ${SIGNAL_RULES[code]?.outreachWeight ?? "?"})`;
+  return [
+    `Selection: ${draft.selectionStatus}, rules v${RULES_VERSION}`,
+    `Opener: ${draft.primarySignal === "" ? "NONE" : `${weight(draft.primarySignal)}: ${draft.factUsed}`}`,
+    `Support: ${draft.supportSignal === "" ? "NONE" : `${weight(draft.supportSignal)}: ${draft.supportFact}`}`,
+    `Relationship: ${draft.relationship === "" ? "NONE" : draft.relationship}`,
+    `Ready to offer: ${draft.readyToOffer.length === 0 ? "[]" : draft.readyToOffer.join("; ")}`,
+    `Decision log: ${draft.decisionLog}`,
+  ].join("\n");
+}
+
+/** The signals a draft used, its primary first. */
+export function draftSignals(draft: Draft): string[] {
+  return [draft.primarySignal, draft.supportSignal].map((code) => code.trim()).filter((code) => code !== "");
+}
+
 /** The current data for one write run; the schedule's selector is checked again against the CRM. */
 export async function readWrite(client: TwentyClient, selector: WriteSelector): Promise<WriteTask> {
   const company = await loadCompany(client, selector.companyId);
@@ -118,9 +177,8 @@ export async function readWrite(client: TwentyClient, selector: WriteSelector): 
     messageNumber: selector.messageNumber,
     life: selector.life,
     today: today(),
-    signals: signals
-      .filter((signal) => signal.status === "CONFIRMED" && signal.code !== null)
-      .map((signal) => ({ code: signal.code ?? "", evidence: signal.evidence, evidenceFile: signal.evidenceFile })),
+    rulesVersion: RULES_VERSION,
+    signals: rankedSignals(signals),
     research: done.map((row) => ({
       aspect: row.aspect ?? "",
       summary: row.summary ?? "",
@@ -131,6 +189,8 @@ export async function readWrite(client: TwentyClient, selector: WriteSelector): 
     history: touches.map((touch) => ({
       messageNumber: touch.messageNumber,
       angle: touch.angle,
+      signalUsed: touch.signalUsed,
+      factUsed: touch.factUsed,
       subject: touch.subject,
       status: touch.status,
       sentAt: touch.sentAt,
@@ -176,11 +236,11 @@ export async function writeTouch(client: TwentyClient, input: WriteTouchInput): 
     life: input.life,
     messageNumber: input.messageNumber,
     angle: fields?.angle ?? "none",
-    ...(fields === null || fields.signalCodes.length === 0 ? {} : { signalUsed: fields.signalCodes }),
+    ...(fields === null || draftSignals(fields).length === 0 ? {} : { signalUsed: draftSignals(fields) }),
     ...(fields === null
       ? {}
       : {
-          factUsed: fields.factUsed,
+          factUsed: briefText(fields),
           ask: fields.askType,
           subject: fields.subject,
           body: fields.body,
@@ -189,7 +249,7 @@ export async function writeTouch(client: TwentyClient, input: WriteTouchInput): 
         }),
     ...(status === "DRAFT" ? {} : { blockedReason: detail }),
     model: WRITE_MODEL_NAME,
-    promptVersion: "outreach-write@1",
+    promptVersion: "outreach-write@2",
   });
   return { id: String(created["id"] ?? ""), created: true, status };
 }

@@ -68,6 +68,8 @@ export const FORM_PROMPT = await readFile(new URL("outreach-form.md", PROMPT_DIR
 export const WRITE_COMMON = await readFile(new URL("outreach-write-common.md", PROMPT_DIR), "utf8");
 export const WRITE_WRITER = await readFile(new URL("outreach-write-writer.md", PROMPT_DIR), "utf8");
 export const WRITE_REVIEWER = await readFile(new URL("outreach-write-reviewer.md", PROMPT_DIR), "utf8");
+/** The signal selection rules: the writer follows them, the reviewer checks the draft against them. */
+export const WRITE_SELECTION = await readFile(new URL("outreach-signal-selection.md", PROMPT_DIR), "utf8");
 
 const typePrompts = new Map<ResearchType, string>();
 for (const [type, file] of [
