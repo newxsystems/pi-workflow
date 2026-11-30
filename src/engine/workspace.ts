@@ -5,11 +5,12 @@ import { lstat, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
-import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
+import type { ExecutionEnv, ShellExecOptions } from "@earendil-works/pi-durable/env";
 import type {
   EnvironmentDefinition,
   EnvironmentReference,
   EnvironmentScope,
+  WorkspaceCommandOptions,
   WorkspaceCommandResult,
   WorkspaceHandle,
 } from "./environments.ts";
@@ -36,8 +37,8 @@ export async function openWorkspace(
   const commandEnv = definition.commandEnv?.(reference);
   const context = withAbortSignal(signal, BACKGROUND_CONTEXT);
   return {
-    exec(argv) {
-      return execIn(env, argv, context, commandEnv);
+    exec(argv, options) {
+      return execIn(env, argv, context, commandEnv, options);
     },
     readFile(path) {
       return readRemoteText(env, path, context);
@@ -59,14 +60,19 @@ async function execIn(
   argv: readonly string[],
   context: Context,
   commandEnv: Record<string, string> | undefined,
+  options: WorkspaceCommandOptions | undefined,
 ): Promise<WorkspaceCommandResult> {
   if (!Array.isArray(argv) || argv.length === 0 || argv.some((part) => typeof part !== "string")) {
     throw new Error("A workspace command is an argv array of strings");
   }
   let output = "";
   let truncated = false;
-  const result = await env.exec([...argv], {
-    ...(commandEnv === undefined ? {} : { inheritEnv: false, env: commandEnv }),
+  // A local environment starts from the host variables it lists; a step's own variables come on top of them.
+  const vars = options?.env === undefined ? commandEnv : { ...(commandEnv ?? {}), ...options.env };
+  const execOptions: ShellExecOptions = {
+    ...(commandEnv === undefined ? {} : { inheritEnv: false }),
+    ...(vars === undefined ? {} : { env: vars }),
+    ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
     onOutput(text) {
       if (truncated) return;
       const room = MAX_EXEC_BYTES - Buffer.byteLength(output, "utf8");
@@ -82,7 +88,8 @@ async function execIn(
       output += bytes.subarray(0, room).toString("utf8");
       truncated = true;
     },
-  }, context);
+  };
+  const result = await env.exec([...argv], execOptions, context);
   if (!result.ok) throw new Error(`Workspace command failed: ${result.error.message}`);
   return { exitCode: result.value.exitCode, output, truncated };
 }

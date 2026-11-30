@@ -22,19 +22,36 @@ import {
   type UsageState,
 } from "@earendil-works/pi-durable";
 import { boundValue } from "./bounds.ts";
+import { branchSeed, type BranchSeed } from "./branch.ts";
 import type { Workflow } from "./context.ts";
+import type { EnvironmentDefinition } from "./environments.ts";
 import { appendEvents, EventEntry, type WorkflowEvent } from "./events.ts";
+import { RunReminders, type ReminderRecord } from "./reminders.ts";
 import { initialRunDoc, RunDoc, type RunDocState, type Trigger } from "./run-doc.ts";
 import { schemaProblem } from "./schema.ts";
 import { SessionDoc } from "./session-doc.ts";
+import {
+  emptySnapshotRecord,
+  isRestoreKey,
+  SnapshotRecord,
+  type SnapshotLock,
+  type SnapshotRecordState,
+  type SnapshotStore,
+} from "./snapshots.ts";
 import type { OpKind, RunTaskInput } from "./state.ts";
 import { mergeTags, tagsProblem } from "./tags.ts";
+import type { ToolFilterRecord } from "./tool-filter.ts";
 import { emptyInbox, EventInbox, EventSignal, type WaitTaskInput } from "./waits.ts";
 
 export type RunStatus = "running" | "waiting" | "completed" | "failed" | "cancelled";
 
 /** A run is one Durable task. */
 export type RunId = TaskId;
+
+/** The status a run task record reports, as the API shows it. */
+export function runStatusOf(record: TaskRecord<JsonValue, JsonValue, unknown>): RunStatus {
+  return statusFromState(record.state);
+}
 
 export type RunInfo = {
   id: RunId;
@@ -85,6 +102,18 @@ export type RetryResult =
   | { result: "refused"; message: string }
   | { result: "not_found" };
 
+export type BranchOptions = {
+  /** The operation key the branch starts from; it and everything after it runs live. */
+  from: string;
+  by?: string;
+};
+
+/** A branch either starts (or finds) the run of its start key, or is refused with a reason. */
+export type BranchResult =
+  | { result: "started"; id: RunId; started: boolean }
+  | { result: "refused"; message: string }
+  | { result: "not_found" };
+
 export type PageQuery = { limit?: number; cursor?: string };
 
 export type OperationStatus =
@@ -96,11 +125,12 @@ export type OperationStatus =
   | "failed"
   | "aborted"
   | "orphaned"
-  | "faulted";
+  | "faulted"
+  | "reused";
 
 /** One operation of a run, from the run document and the task record that carries its result. */
 export type ExecutionOperation = {
-  kind: OpKind | "step";
+  kind: OpKind | "step" | "checkpoint" | "restore";
   key: string;
   taskId: number | null;
   session: string | null;
@@ -112,6 +142,10 @@ export type ExecutionOperation = {
   error: string | null;
   /** A completed inline step's stored value; operations keep their results in their tasks and sessions. */
   value: JsonValue | null;
+  /** The source run of a reused operation; its task, cost and session stay with that run. */
+  reusedFrom: number | null;
+  /** An agent step's tool filter, when it named one. */
+  filter: ToolFilterRecord | null;
 };
 
 export type ExecutionRun = {
@@ -128,6 +162,10 @@ export type ExecutionRun = {
   endedAt: number | null;
   status: RunStatus;
   error: string | null;
+  /** The run's reminders, in due order; a branch starts with none. */
+  reminders: ReminderRecord[];
+  /** Snapshot retention of this run: its pin, and when and why its data was removed; children carry a blank one. */
+  snapshots: SnapshotRecordState;
   operations: ExecutionOperation[];
   children: ExecutionRun[];
 };
@@ -183,6 +221,8 @@ export type Runs = {
   cancel(id: RunId): Promise<RunStatus | undefined>;
   /** Starts a new top-level run of the same workflow and input for a failed or cancelled run. */
   retry(id: RunId, options?: RetryOptions): Promise<RetryResult>;
+  /** Starts a new top-level run of an ended run, reusing what completed before `from` and running from it on. */
+  branch(id: RunId, options: BranchOptions): Promise<BranchResult>;
   deliver(id: RunId, stepKey: string, value: JsonValue, options?: DeliverOptions): Promise<DeliverResult>;
   get(id: RunId): Promise<RunInfo | undefined>;
   list(query?: ListQuery): Promise<ListResult>;
@@ -211,6 +251,12 @@ export type RunsOptions = {
   defaultModel: ModelRef;
   models: Models;
   workflows: readonly Workflow[];
+  /** The host's environment kinds: a branch needs them to know which kind can restore a workspace. */
+  environments: ReadonlyMap<string, EnvironmentDefinition>;
+  /** The host's snapshot store, when it was given `snapshots`. */
+  snapshots?: SnapshotStore;
+  /** The snapshot store's lock: a branch start must not interleave with a capture, restore or removal. */
+  snapshotLock?: SnapshotLock;
 };
 
 /** Builds the run operations of one open host. */
@@ -275,6 +321,7 @@ export function createRuns(options: RunsOptions): Runs {
     key: string,
     input: JsonValue,
     startOptions: StartOptions | undefined,
+    branch?: BranchSeed,
   ): Promise<StartResult> => {
     // The index is a document, so reading it after another start's writes is allowed; a repeated start returns
     // the stored run even when the repeated input would not validate.
@@ -298,6 +345,29 @@ export function createRuns(options: RunsOptions): Runs {
       },
       { ownership: { kind: "conversation" }, conversationId: conversation.id, background: true },
     );
+    // Each execution a branch restores from names the branch in its retention record, so a removal sees the claim.
+    for (const restore of Object.values(branch?.restores ?? {})) {
+      const record = await tx.doc(SnapshotRecord, String(restore.sourceRun), emptySnapshotRecord());
+      record.pendingRestores[String(id)] = true;
+    }
+    // A branch continues each reused session in a fork of its conversation, owned by the new run; the source
+    // conversation is only read. The fork sits in the start commit, so a crash leaves either all of it or none.
+    const sessions: Record<string, ConversationId> = {};
+    for (const fork of branch?.forks ?? []) {
+      const forked = await tx.forkConversation(fork.conversationId, fork.at, {
+        ownership: { kind: "task", taskId: id },
+      });
+      // The session document starts from its initial value in a fork, as a new session's document does.
+      const session = await tx.doc(SessionDoc, forked.id);
+      session.executionId = id;
+      session.runId = id;
+      session.session = fork.session;
+      session.agent = fork.agent;
+      session.tags = { ...fork.tags };
+      // The session keeps the workspace it worked in, so the branch's live step finds the one the restore refills.
+      session.environment = fork.environment;
+      sessions[fork.session] = forked.id;
+    }
     await tx.doc(
       RunDoc,
       conversation.id,
@@ -315,6 +385,18 @@ export function createRuns(options: RunsOptions): Runs {
         tags,
         tagCalls: 0,
         createdAt,
+        ...(branch === undefined
+          ? {}
+          : {
+              reused: {
+                ops: branch.ops,
+                steps: branch.steps,
+                order: branch.order,
+                opsCount: branch.opsCount,
+                sessions,
+                restores: branch.restores,
+              },
+            }),
       }),
     );
     // The start index and the run are one commit: a commit that rolls back starts nothing, and a repeated
@@ -326,6 +408,74 @@ export function createRuns(options: RunsOptions): Runs {
     }
     await appendEvents(tx, conversation.id, events);
     return { id, started: true };
+  };
+
+  /** Starts a branch: the check of its seed and the commit that starts it, one step against a removal. */
+  const startBranchNow = async (id: RunId, branchOptions: BranchOptions): Promise<BranchResult> => {
+    const from = branchOptions.from;
+    if (typeof from !== "string" || from === "") {
+      throw new Error("A branch needs the operation key it starts from");
+    }
+    const by = branchOptions.by;
+    if (by !== undefined && (typeof by !== "string" || by === "")) {
+      throw new Error("A branch's by must be a non-empty string");
+    }
+    const record = await harness.getTask(id, BACKGROUND_CONTEXT);
+    if (record === undefined || !isRunTask(record)) return { result: "not_found" };
+    if (record.owner !== undefined) {
+      return { result: "refused", message: `Run ${id} is a child run; branch the execution's top-level run` };
+    }
+    const status = statusOf(record);
+    if (status !== "completed" && status !== "failed" && status !== "cancelled") {
+      return {
+        result: "refused",
+        message: `Run ${id} is ${status}; only a completed, failed or cancelled run can be branched`,
+      };
+    }
+    const input = parseInput(record.input);
+    if (input === undefined) return { result: "refused", message: `Run ${id} has no readable input` };
+    const workflow = options.workflows.find(
+      (candidate) => candidate.name === input.workflow && candidate.version === input.version,
+    );
+    if (workflow === undefined) {
+      return {
+        result: "refused",
+        message: `Workflow "${input.workflow}@${input.version}" is not registered in this host`,
+      };
+    }
+    const startKey = `branch:${id}:${from}`;
+    // A second branch from the same point finds the run the first one started.
+    const existing = await harness.snapshot(StartIndex, startIndexKey(workflow, startKey), BACKGROUND_CONTEXT);
+    if (existing !== undefined && existing.runId !== 0) {
+      // A start index document stores the numeric task ID.
+      return { result: "started", id: existing.runId as TaskId, started: false };
+    }
+    const oldDoc = await harness.snapshot(RunDoc, record.conversationId, String(id), BACKGROUND_CONTEXT);
+    if (oldDoc === undefined) return { result: "refused", message: `Run ${id} has no run document` };
+    const seeded = await branchSeed({
+      storage,
+      harness,
+      id,
+      conversationId: record.conversationId,
+      doc: oldDoc,
+      from,
+      environments: options.environments,
+      snapshots: options.snapshots,
+    });
+    if ("problem" in seeded) return { result: "refused", message: seeded.problem };
+    const trigger: Trigger = {
+      kind: "branch",
+      ...(by === undefined ? {} : { name: by }),
+      ref: String(id),
+      at: from,
+    };
+    const check = prepareStart(workflow, startKey, input.input, { tags: oldDoc.creationTags, trigger });
+    if (!check.ok) return { result: "refused", message: check.message };
+    const started = await harness.commit(
+      (tx) => startIn(tx, workflow, startKey, input.input, { tags: oldDoc.creationTags, trigger }, seeded.seed),
+      BACKGROUND_CONTEXT,
+    );
+    return { result: "started", id: started.id, started: started.started };
   };
 
   return {
@@ -405,6 +555,11 @@ export function createRuns(options: RunsOptions): Runs {
         BACKGROUND_CONTEXT,
       );
       return { result: "started", id: started.id, started: started.started };
+    },
+
+    async branch(id, branchOptions) {
+      const startBranch = (): Promise<BranchResult> => startBranchNow(id, branchOptions);
+      return options.snapshotLock === undefined ? startBranch() : options.snapshotLock(startBranch);
     },
 
     async deliver(id, stepKey, value, deliverOptions) {
@@ -496,10 +651,29 @@ export function createRuns(options: RunsOptions): Runs {
       const tasks = await tasksOfConversation(storage, conversationId);
       const runTasks = [...tasks.values()].filter(isRunTask);
       const nodes = new Map<number, ExecutionRun>();
+      const docs = new Map<number, Readonly<RunDocState>>();
       for (const record of runTasks) {
         const doc = await harness.snapshot(RunDoc, conversationId, String(record.id), BACKGROUND_CONTEXT)
           ?? runDocSeed(record);
-        nodes.set(record.id, executionRun(record, doc, tasks));
+        docs.set(record.id, doc);
+      }
+      // A branch's reused operations point at terminal tasks of the run they came from; read them for their times.
+      const opTasks = new Map(tasks);
+      for (const doc of docs.values()) {
+        for (const op of Object.values(doc.ops)) {
+          if (op.reusedFrom === undefined || opTasks.has(op.taskId)) continue;
+          const reused = await harness.getTask(op.taskId, BACKGROUND_CONTEXT);
+          if (reused !== undefined) opTasks.set(op.taskId, reused);
+        }
+      }
+      // The retention record is per execution, which is this top-level run.
+      const retention = await harness.snapshot(SnapshotRecord, String(id), BACKGROUND_CONTEXT) ?? emptySnapshotRecord();
+      for (const record of runTasks) {
+        const doc = docs.get(record.id);
+        if (doc === undefined) continue;
+        const reminders = await harness.snapshot(RunReminders, conversationId, String(record.id), BACKGROUND_CONTEXT);
+        const snapshots = doc.parentRunId === null ? retention : emptySnapshotRecord();
+        nodes.set(record.id, executionRun(record, doc, opTasks, reminders?.reminders ?? {}, snapshots));
       }
       const roots: ExecutionRun[] = [];
       for (const node of nodes.values()) {
@@ -692,7 +866,8 @@ function startTrigger(trigger: Trigger | undefined): Trigger {
     trigger.kind !== "manual" &&
     trigger.kind !== "webhook" &&
     trigger.kind !== "schedule" &&
-    trigger.kind !== "retry"
+    trigger.kind !== "retry" &&
+    trigger.kind !== "branch"
   ) {
     throw new Error(`Invalid trigger kind: ${String(trigger.kind)}`);
   }
@@ -701,6 +876,9 @@ function startTrigger(trigger: Trigger | undefined): Trigger {
   }
   if (trigger.ref !== undefined && typeof trigger.ref !== "string") {
     throw new Error("A trigger ref must be a string");
+  }
+  if (trigger.at !== undefined && typeof trigger.at !== "string") {
+    throw new Error("A trigger at must be a string");
   }
   return trigger;
 }
@@ -799,6 +977,8 @@ function executionRun(
   record: AnyTaskRecord,
   doc: Readonly<RunDocState>,
   tasks: Map<number, AnyTaskRecord>,
+  reminders: Readonly<Record<string, ReminderRecord>>,
+  snapshots: SnapshotRecordState,
 ): ExecutionRun {
   return {
     id: record.id,
@@ -814,6 +994,10 @@ function executionRun(
     endedAt: record.endedAt ?? doc.endedAt,
     status: statusOf(record),
     error: runError(record) ?? doc.error,
+    reminders: Object.values(reminders)
+      .map((reminder) => ({ ...reminder }))
+      .sort((left, right) => left.dueAt - right.dueAt || left.id.localeCompare(right.id)),
+    snapshots: { ...snapshots },
     operations: operationsOf(doc, tasks),
     children: [],
   };
@@ -841,18 +1025,21 @@ function operationsOf(
     const op = doc.ops[key];
     if (op !== undefined) {
       const record = tasks.get(op.taskId);
+      const reused = op.reusedFrom !== undefined;
       operations.push({
         kind: op.kind,
         key,
         taskId: op.taskId,
         session: op.session ?? null,
         agent: op.agent ?? null,
-        status: record === undefined ? "faulted" : operationStatus(record),
+        status: reused ? "reused" : record === undefined ? "faulted" : operationStatus(record),
         attempt: null,
         startedAt: record?.startedAt ?? null,
         endedAt: record?.endedAt ?? null,
         error: record === undefined ? `Operation "${key}" lost its Durable task` : operationError(record),
         value: null,
+        reusedFrom: op.reusedFrom ?? null,
+        filter: op.filter ?? null,
       });
       return;
     }
@@ -884,24 +1071,32 @@ function operationError(record: AnyTaskRecord): string | null {
 }
 
 function stepOperation(key: string, state: RunDocState["steps"][string]): ExecutionOperation {
+  const kind = isRestoreKey(key)
+    ? "restore"
+    : state.status === "done" && state.checkpoint === true
+      ? "checkpoint"
+      : "step";
+  const reusedFrom = state.status === "done" ? (state.reusedFrom ?? null) : null;
   if (state.status === "done") {
     return {
-      kind: "step",
+      kind,
       key,
       taskId: null,
       session: null,
       agent: null,
-      status: "completed",
+      status: reusedFrom === null ? "completed" : "reused",
       attempt: state.attempt,
       startedAt: null,
       endedAt: state.finishedAt,
       error: null,
       value: state.value,
+      reusedFrom,
+      filter: null,
     };
   }
   if (state.status === "failed") {
     return {
-      kind: "step",
+      kind,
       key,
       taskId: null,
       session: null,
@@ -912,11 +1107,13 @@ function stepOperation(key: string, state: RunDocState["steps"][string]): Execut
       endedAt: state.finishedAt,
       error: state.message,
       value: null,
+      reusedFrom: null,
+      filter: null,
     };
   }
   if (state.status === "retrying") {
     return {
-      kind: "step",
+      kind,
       key,
       taskId: null,
       session: null,
@@ -927,10 +1124,12 @@ function stepOperation(key: string, state: RunDocState["steps"][string]): Execut
       endedAt: null,
       error: state.lastError,
       value: null,
+      reusedFrom: null,
+      filter: null,
     };
   }
   return {
-    kind: "step",
+    kind,
     key,
     taskId: null,
     session: null,
@@ -941,6 +1140,8 @@ function stepOperation(key: string, state: RunDocState["steps"][string]): Execut
     endedAt: null,
     error: null,
     value: null,
+    reusedFrom: null,
+    filter: null,
   };
 }
 

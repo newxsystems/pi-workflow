@@ -180,8 +180,8 @@ export class StepRunner {
       const nextAttempt = attempt + 1;
       const timerKey = `$retry:${key}:${attempt}`;
       const delay = Math.min(options.backoffMs * 2 ** (attempt - 1), MAX_BACKOFF_MS);
-      const retry = {
-        status: "retrying" as const,
+      const retry: Extract<StepState, { status: "retrying" }> = {
+        status: "retrying",
         attempt,
         nextAttempt,
         lastError: message,

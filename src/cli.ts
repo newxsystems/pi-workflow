@@ -21,6 +21,9 @@ import type {
   SummaryAnswer,
 } from "./index/search.ts";
 import type { WorkspaceInfo } from "./engine/environments.ts";
+import type { ToolFilterRecord } from "./engine/tool-filter.ts";
+import { snapshotRemovalText } from "./engine/snapshots.ts";
+import type { SnapshotList, SnapshotPruneReport } from "./host/snapshot-retention.ts";
 import { pullMcp } from "./host/mcp/pull.ts";
 import { loginMcp, logoutMcp, statusMcp } from "./host/mcp/login.ts";
 import type { WorkflowEvent } from "./engine/events.ts";
@@ -48,6 +51,10 @@ const USAGE = `Usage:
   pi-workflows log <session-id> [--limit N] [--full] [--url URL] [--json]
   pi-workflows summary [--since TIME] [--until TIME] [--url URL] [--json]
   pi-workflows retry <run-id> [--by NAME] [--url URL] [--json]
+  pi-workflows branch <run-id> --from <key> [--by NAME] [--url URL] [--json]
+  pi-workflows snapshots list [--url URL] [--json]
+  pi-workflows snapshots prune [--dry-run] [--url URL] [--json]
+  pi-workflows snapshots pin|unpin|drop <run-id> [--url URL] [--json]
   pi-workflows info [--url URL] [--json]
   pi-workflows workspaces [--url URL] [--json]
   pi-workflows workspaces rm <execution> [--url URL] [--json]
@@ -63,6 +70,7 @@ Use -- before a JSON argument that starts with "-", for example: start note N-1 
 type CommandValues = {
   readonly json: boolean;
   readonly full: boolean;
+  readonly dryRun: boolean;
   readonly url?: string;
   readonly workflow?: string;
   readonly version?: string;
@@ -70,6 +78,7 @@ type CommandValues = {
   readonly limit?: string;
   readonly cursor?: string;
   readonly by?: string;
+  readonly from?: string;
   readonly tags: readonly string[];
   readonly trigger?: string;
   readonly startKey?: string;
@@ -137,6 +146,12 @@ async function run(argv: string[]): Promise<number> {
       case "retry":
         await commandRetry(args, line.values);
         return 0;
+      case "branch":
+        await commandBranch(args, line.values);
+        return 0;
+      case "snapshots":
+        await commandSnapshots(args, line.values);
+        return 0;
       case "info":
         await commandInfo(args, line.values);
         return 0;
@@ -161,6 +176,7 @@ function parseCommandLine(argv: string[]): CommandLine {
     options: {
       json: { type: "boolean", default: false },
       full: { type: "boolean", default: false },
+      "dry-run": { type: "boolean", default: false },
       url: { type: "string" },
       workflow: { type: "string" },
       version: { type: "string" },
@@ -168,6 +184,7 @@ function parseCommandLine(argv: string[]): CommandLine {
       limit: { type: "string" },
       cursor: { type: "string" },
       by: { type: "string" },
+      from: { type: "string" },
       tag: { type: "string", multiple: true },
       trigger: { type: "string" },
       "start-key": { type: "string" },
@@ -181,6 +198,7 @@ function parseCommandLine(argv: string[]): CommandLine {
     values: {
       json: parsed.values.json,
       full: parsed.values.full,
+      dryRun: parsed.values["dry-run"],
       tags: parsed.values.tag ?? [],
       ...(parsed.values.url === undefined ? {} : { url: parsed.values.url }),
       ...(parsed.values.workflow === undefined ? {} : { workflow: parsed.values.workflow }),
@@ -189,6 +207,7 @@ function parseCommandLine(argv: string[]): CommandLine {
       ...(parsed.values.limit === undefined ? {} : { limit: parsed.values.limit }),
       ...(parsed.values.cursor === undefined ? {} : { cursor: parsed.values.cursor }),
       ...(parsed.values.by === undefined ? {} : { by: parsed.values.by }),
+      ...(parsed.values.from === undefined ? {} : { from: parsed.values.from }),
       ...(parsed.values.trigger === undefined ? {} : { trigger: parsed.values.trigger }),
       ...(parsed.values["start-key"] === undefined ? {} : { startKey: parsed.values["start-key"] }),
       ...(parsed.values.since === undefined ? {} : { since: parsed.values.since }),
@@ -337,6 +356,29 @@ async function commandRuns(args: string[], values: CommandValues): Promise<void>
   writeAnswer(client, text, (body) => runsText(asList(body)));
 }
 
+/** `snapshots list`, `snapshots prune [--dry-run]` and `snapshots pin|unpin|drop <run-id>`. */
+async function commandSnapshots(args: string[], values: CommandValues): Promise<void> {
+  const action = args[0];
+  const client = clientConfig(values);
+  if (action === "list" && args.length === 1) {
+    const text = await request(client, "GET", "snapshots");
+    writeAnswer(client, text, (body) => snapshotsText(asSnapshotList(body)));
+    return;
+  }
+  if (action === "prune" && args.length === 1) {
+    const text = await request(client, "POST", "snapshots/prune", { dryRun: values.dryRun });
+    writeAnswer(client, text, (body) => pruneText(asPruneReport(body)));
+    return;
+  }
+  if ((action === "pin" || action === "unpin" || action === "drop") && args.length === 2) {
+    const id = encodeURIComponent(args[1] ?? "");
+    const text = await request(client, "POST", `runs/${id}/snapshots/${action}`, {});
+    writeAnswer(client, text, (body) => snapshotAnswerText(action, id, body));
+    return;
+  }
+  throw new Error("snapshots needs list, prune [--dry-run], pin <run-id>, unpin <run-id> or drop <run-id>");
+}
+
 async function commandShow(args: string[], values: CommandValues): Promise<void> {
   if (args.length !== 1) throw new Error("show needs one run ID");
   const client = clientConfig(values);
@@ -431,6 +473,20 @@ async function commandRetry(args: string[], values: CommandValues): Promise<void
     client,
     "POST",
     `runs/${encodeURIComponent(args[0] ?? "")}/retry`,
+    body,
+  );
+  writeAnswer(client, text, (answer) => retryText(asRetry(answer)));
+}
+
+async function commandBranch(args: string[], values: CommandValues): Promise<void> {
+  if (args.length !== 1) throw new Error("branch needs one run ID");
+  if (values.from === undefined || values.from === "") throw new Error("branch needs --from with the operation key");
+  const client = clientConfig(values);
+  const body = { from: values.from, ...(values.by === undefined ? {} : { by: values.by }) };
+  const text = await request(
+    client,
+    "POST",
+    `runs/${encodeURIComponent(args[0] ?? "")}/branch`,
     body,
   );
   writeAnswer(client, text, (answer) => retryText(asRetry(answer)));
@@ -675,6 +731,71 @@ function asDeliver(value: unknown): DeliverResult {
   return value as DeliverResult; // the server this CLI talks to writes this shape
 }
 
+function asSnapshotList(value: unknown): SnapshotList {
+  return value as SnapshotList; // the server this CLI talks to writes this shape
+}
+
+function asPruneReport(value: unknown): SnapshotPruneReport {
+  return value as SnapshotPruneReport; // the server this CLI talks to writes this shape
+}
+
+function snapshotsText(list: SnapshotList): string {
+  const lines = [`retention ${list.retentionDays} days, generated ${isoTime(list.generatedAt)}`];
+  for (const execution of list.executions) {
+    const state =
+      execution.removedAt === null
+        ? execution.pinned
+          ? "pinned"
+          : execution.removalAt === null
+            ? "kept"
+            : `removal-at=${isoTime(execution.removalAt)}`
+        : snapshotRemovalText({
+            pinned: execution.pinned,
+            pendingRestores: {},
+            removalPending: null,
+            removedAt: execution.removedAt,
+            removedWhy: execution.removedWhy,
+          });
+    lines.push(
+      `${safe(execution.execution)} ${safe(execution.status)} ${safe(execution.workflow)}@${safe(execution.version)} ` +
+        `bytes=${execution.bytes} ended=${isoTime(execution.endedAt ?? undefined)} ${safe(state)}`,
+    );
+    for (const workspace of execution.workspaces) {
+      const checkpoints = workspace.checkpoints.map((checkpoint) => checkpoint.key).join(", ");
+      lines.push(
+        `  ${safe(workspace.workspace)} bytes=${workspace.bytes} checkpoints=[${safe(checkpoints)}] ` +
+          `methods=[${safe([...new Set(workspace.checkpoints.map((checkpoint) => checkpoint.method))].join(", "))}]`,
+      );
+    }
+  }
+  if (lines.length === 1) lines.push("no snapshot data");
+  return lines.join("\n");
+}
+
+function pruneText(report: SnapshotPruneReport): string {
+  const verb = report.dryRun ? "would remove" : "removed";
+  const lines = [
+    `${report.dryRun ? "dry run: " : ""}${verb} ${report.removed.length} execution(s), ${report.bytes} bytes`,
+  ];
+  for (const removed of report.removed) {
+    lines.push(`  ${safe(removed.execution)} ${safe(removed.why)} bytes=${removed.bytes}`);
+  }
+  for (const kept of report.kept) {
+    lines.push(`  kept ${safe(kept.execution)} removal-at=${isoTime(kept.removalAt)}`);
+  }
+  return lines.join("\n");
+}
+
+function snapshotAnswerText(action: string, id: string, value: unknown): string {
+  if (typeof value !== "object" || value === null) return String(value);
+  const answer = value as { readonly result?: unknown; readonly pinned?: unknown; readonly bytes?: unknown }; // the server's answer
+  if (action === "drop") {
+    if (answer.result === "no_snapshot_data") return `run ${safe(id)} has no snapshot data`;
+    return `run ${safe(id)} removed, bytes=${String(answer.bytes ?? 0)}`;
+  }
+  return `run ${safe(id)} ${action === "pin" ? "pinned" : "unpinned"}`;
+}
+
 function startText(result: StartResult): string {
   return `run ${safe(result.id)} ${result.started ? "started" : "already started"}`;
 }
@@ -727,6 +848,26 @@ function workspaceSuffix(environment: unknown): string {
   return typeof workspace === "string" ? ` workspace=${safe(workspace)}` : "";
 }
 
+/** An agent step's filter: the patterns it named and the entries that matched none of the agent's tools. */
+function filterSuffix(filter: ToolFilterRecord): string {
+  const parts: string[] = [];
+  if (filter.tools !== undefined) parts.push(`tools=[${filter.tools.join(", ")}]`);
+  if (filter.mcp !== undefined) parts.push(`mcp=[${filter.mcp.join(", ")}]`);
+  parts.push(`unmatched=[${filter.unmatched.join(", ")}]`);
+  return parts.join(" ");
+}
+
+/** A directory checkpoint or a restore step marks its method, workspace and the size its snapshot stored. */
+function snapshotSuffix(value: unknown): string {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "";
+  const record = value as Record<string, unknown>; // a stored step value
+  const workspace = record["workspace"];
+  const bytes = record["bytes"];
+  const method = record["method"];
+  if (typeof workspace !== "string" || typeof bytes !== "number") return "";
+  return ` method=${safe(typeof method === "string" ? method : "-")} workspace=${safe(workspace)} bytes=${bytes}`;
+}
+
 function printRun(
   run: ExecutionRun,
   depth: number,
@@ -747,14 +888,31 @@ function printRun(
       `ended=${isoTime(run.endedAt)} duration=${duration}${cost}`,
   );
   if (Object.keys(run.tags).length > 0) lines.push(`${indent}  tags=${safe(JSON.stringify(run.tags))}`);
+  if (run.trigger?.kind === "branch" && run.trigger.ref !== undefined && run.trigger.at !== undefined) {
+    lines.push(`${indent}  branch-of=${safe(run.trigger.ref)}@${safe(run.trigger.at)}`);
+  }
+  if (run.snapshots !== undefined && run.snapshots.removedAt !== null) {
+    lines.push(`${indent}  ${safe(snapshotRemovalText(run.snapshots))}`);
+  }
   if (run.error !== null) lines.push(`${indent}  error=${safe(run.error)}`);
+  for (const reminder of run.reminders) {
+    lines.push(
+      `${indent}  reminder ${safe(reminder.id)} ${safe(reminder.status)} due=${isoTime(reminder.dueAt)}` +
+        ` set-by=${safe(reminder.setBy)} turn=${reminder.turn === null ? "-" : safe(reminder.turn)}` +
+        ` session=${safe(reminder.session)} note=${safe(reminder.note)}`,
+    );
+  }
   for (const operation of run.operations) {
     const session = operation.session === null ? "" : ` session=${safe(operation.session)}`;
     const agent = operation.agent === null ? "" : ` agent=${safe(operation.agent)}`;
     const error = operation.error === null ? "" : ` error=${safe(operation.error)}`;
+    const reused = operation.reusedFrom === null ? "" : ` reused-from=${operation.reusedFrom}`;
+    const snapshot = snapshotSuffix(operation.value);
+    const filter = operation.filter === null ? "" : ` filter=${safe(filterSuffix(operation.filter))}`;
     lines.push(
       `${indent}  ${safe(operation.kind)} ${safe(operation.key)} ${safe(operation.status)}${agent}${session}` +
-        ` started=${isoTime(operation.startedAt ?? undefined)} ended=${isoTime(operation.endedAt ?? undefined)}${error}`,
+        ` started=${isoTime(operation.startedAt ?? undefined)} ended=${isoTime(operation.endedAt ?? undefined)}` +
+        `${reused}${snapshot}${filter}${error}`,
     );
   }
   for (const child of run.children) printRun(child, depth + 1, lines, costs);
@@ -788,17 +946,31 @@ function eventLine(event: WorkflowEvent): string {
       return `${event.type} run=${safe(event.runId)} ${safe(event.key)}=${safe(event.value)}`;
     case "note":
       return `${event.type} run=${safe(event.runId)} ${safe(event.key)} ${safe(JSON.stringify(event.data))}`;
+    case "reminder.set":
+      return `${event.type} run=${safe(event.runId)} ${safe(event.key)} due=${isoTime(event.dueAt)} session=${safe(event.session)} set-by=${safe(event.setBy)}`;
+    case "reminder.cancelled":
+      return `${event.type} run=${safe(event.runId)} ${safe(event.key)}`;
+    case "reminder.fired":
+      return `${event.type} run=${safe(event.runId)} ${safe(event.key)} turn=${safe(event.turn)}`;
+    case "snapshot.created":
+      return `${event.type} run=${safe(event.runId)} method=${safe(event.method)} workspace=${safe(event.workspace)} key=${safe(event.key)} bytes=${event.bytes}`;
+    case "workspace.restored":
+      return `${event.type} run=${safe(event.runId)} method=${safe(event.method)} workspace=${safe(event.workspace)} from=${safe(event.from)} source-run=${event.sourceRun}`;
+    case "snapshots.removed":
+      return `${event.type} run=${safe(event.runId)} ${safe(event.why)} bytes=${event.bytes}`;
   }
 }
-
 function executionsText(page: ExecutionPage): string {
   const lines = page.executions.map((execution) => {
-    const link =
-      execution.retryOf === null
-        ? execution.retriedBy === null
-          ? ""
-          : ` retried-by=${execution.retriedBy}`
-        : ` retry-of=${execution.retryOf}${execution.retriedBy === null ? "" : ` retried-by=${execution.retriedBy}`}`;
+    const links = [
+      ...(execution.retryOf === null ? [] : [`retry-of=${execution.retryOf}`]),
+      ...(execution.retriedBy === null ? [] : [`retried-by=${execution.retriedBy}`]),
+      ...(execution.branchOf === null
+        ? []
+        : [`branch-of=${execution.branchOf}@${execution.branchAt ?? ""}`]),
+      ...(execution.branchedBy === null ? [] : [`branched-by=${execution.branchedBy}`]),
+    ];
+    const link = links.length === 0 ? "" : ` ${links.join(" ")}`;
     const error = execution.error === null ? "" : ` error=${safe(execution.error)}`;
     return (
       `${safe(execution.id)} ${safe(execution.status)} ${safe(execution.workflow)}@${safe(execution.version)}` +

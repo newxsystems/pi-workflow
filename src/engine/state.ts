@@ -1,6 +1,7 @@
 // Durable records of one workflow run: its checkpoint, operations and the identity its children carry.
 import type { TaskId, TaskOutcome } from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
+import type { ToolFilterRecord } from "./tool-filter.ts";
 
 /** The kind of child task one operation created. */
 export type OpKind = "agent" | "child" | "wait" | "sleep" | "timer";
@@ -13,11 +14,18 @@ export type OpRecord = {
   session?: string;
   /** The agent definition an agent operation runs, for the op.created record. */
   agent?: string;
+  /** An agent step's tool filter, with the entries that matched none of the agent's tools. */
+  filter?: ToolFilterRecord;
+  /**
+   * Set when a branch reused this operation: the run whose terminal task `taskId` is. Such a record is delivered
+   * from that task and never run, waited for or aborted by the branch.
+   */
+  reusedFrom?: number;
 };
 
 /** Inline step state. A stored `running` state means an attempt was cut off; it retries (at least once). */
 export type StepState =
-  | { status: "running"; attempt: number }
+  | { status: "running"; attempt: number; checkpoint?: true }
   | {
       status: "retrying";
       attempt: number;
@@ -26,9 +34,22 @@ export type StepState =
       timerKey: string;
       /** Whether this retry timer is already included in opsCount. */
       counted: boolean;
+      checkpoint?: true;
     }
-  | { status: "done"; attempt: number; value: JsonValue; finishedAt: number }
-  | { status: "failed"; attempt: number; message: string; finishedAt: number };
+  | {
+      status: "done";
+      attempt: number;
+      value: JsonValue;
+      finishedAt: number;
+      /**
+       * A checkpoint stores its name, and a directory checkpoint the snapshot reference, as the step's value. Its
+       * presence tells a checkpoint from a step in every state, including a directory checkpoint that failed.
+       */
+      checkpoint?: true;
+      /** The run a branch copied this done state from. */
+      reusedFrom?: number;
+    }
+  | { status: "failed"; attempt: number; message: string; finishedAt: number; checkpoint?: true };
 
 /**
  * Checkpoint of the workflow run task. It holds only the phase and a progress counter: every fact is in the run

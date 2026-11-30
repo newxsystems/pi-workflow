@@ -3,6 +3,7 @@ import { defineExtension, defineTool, type Extension, type ToolRegistration } fr
 import { normalizeMcpInputSchema } from "@earendil-works/pi-mcp";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { AgentDefinition, AgentMcp } from "../../engine/agents.ts";
+import type { McpToolEntry } from "../../engine/tool-filter.ts";
 import { RESERVED_TOOL_NAMES, ENVIRONMENT_TOOL_NAMES } from "../../engine/agents.ts";
 import type { EnvironmentDefinition } from "../../engine/environments.ts";
 import { sessionOf, type SessionDocState } from "../../engine/session-doc.ts";
@@ -95,9 +96,9 @@ export async function buildMcpRuntime(build: BuildMcpOptions): Promise<McpRuntim
     toolsByServer.set(server, perTool);
   }
 
-  const perAgent = new Map<AgentDefinition, ToolRegistration[]>();
+  const perAgent = new Map<AgentDefinition, McpToolEntry[]>();
   for (const agent of build.agents) {
-    const tools: ToolRegistration[] = [];
+    const tools: McpToolEntry[] = [];
     for (const [server, selected] of Object.entries(agent.mcp)) {
       const definition = servers.get(server);
       if (definition === undefined) {
@@ -116,7 +117,7 @@ export async function buildMcpRuntime(build: BuildMcpOptions): Promise<McpRuntim
         }
         const registration = toolsByServer.get(server)?.get(tool);
         if (registration === undefined) throw new Error(`MCP tool "${server}/${tool}" was not built`);
-        tools.push(registration);
+        tools.push({ server, tool, registration });
       }
     }
     perAgent.set(agent, tools);
@@ -124,7 +125,7 @@ export async function buildMcpRuntime(build: BuildMcpOptions): Promise<McpRuntim
 
   const agentMcp: AgentMcp = {
     extension: defineExtension({ name: "wf.mcp", tools: allTools }),
-    toolsFor: (definition) => perAgent.get(definition) ?? [],
+    entriesFor: (definition) => perAgent.get(definition) ?? [],
     checkEnvironment: (definition, environment) => manager.checkEnvironment(definition, environment),
   };
   return {

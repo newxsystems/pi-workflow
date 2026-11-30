@@ -1,6 +1,7 @@
-// The docker environment kind: one container per execution and workspace, its files in a kept volume, no host mount.
+// The docker environment kind: one container per execution and workspace, each in its own kept volume; the pi-env
+// program travels in a named volume per binary, so the daemon needs no folder shared with this host.
 import { createHash } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import type { Connection } from "@earendil-works/pi-env";
 import { Connection as PiEnvConnection } from "@earendil-works/pi-env";
@@ -16,6 +17,14 @@ import type {
   WorkspaceRemoval,
 } from "../../engine/environments.ts";
 import { dockerAvailable, dockerText, imagePresent, runDocker } from "./docker-cli.ts";
+import {
+  PI_ENV_HASH_LABEL,
+  PI_ENV_VOLUME_PREFIX,
+  ensurePiEnvVolume,
+  inspectPiEnvVolume,
+  piEnvDigestOf,
+  piEnvVolumeName,
+} from "./pi-env-volume.ts";
 
 const LABEL_PREFIX = "pi-workflows";
 const MANAGED = `${LABEL_PREFIX}.managed`;
@@ -30,6 +39,7 @@ const PULL_PID = `${LABEL_PREFIX}.pull-pid`;
 const PULL_DB_PREFIX = "mcp-pull-";
 const PULL_STALE_MS = 10 * 60 * 1000;
 const PI_ENV_PATH = "/opt/pi-env/pi-env";
+const PI_ENV_MOUNT = "/opt/pi-env";
 const WORKSPACE_PATH = "/workspace";
 const KEEP_MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -83,6 +93,8 @@ type Wanted = {
   network: string | undefined;
   hash: string;
   binary: string;
+  piEnvHash: string;
+  piEnvVolume: string;
 };
 
 /** `dockerEnvironment({ images: ["node:24"] })`: the Docker kind of a session's shell and file tools. */
@@ -92,6 +104,7 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
   const connectionExecutions = new Map<string, number>();
   const ensuring = new Map<string, Promise<void>>();
   const workspaceImages = new Map<string, string>();
+  const piEnvHashes = new Map<string, Promise<string>>();
   let view: EnvironmentView | undefined;
   let databaseId = "";
   let closed = false;
@@ -115,7 +128,7 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
     const fields = basicFields(reference, scope, resolved.images);
     const name = containerName(scope, fields.workspace);
     const binary = await piEnvBinary(fields.image);
-    const info = await stat(binary);
+    const piEnvHash = await digestOf(binary);
     const hash = createHash("sha256")
       .update(canonicalJson({
         image: fields.image,
@@ -124,9 +137,7 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
         cpus: resolved.cpus,
         pids: resolved.pids,
         user: resolved.user,
-        binary,
-        binarySize: info.size,
-        binaryMtime: info.mtimeMs,
+        piEnv: piEnvHash,
       }), "utf8")
       .digest("hex")
       .slice(0, 32);
@@ -139,7 +150,18 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
       network: resolved.network === "internet" ? `${name}-net` : undefined,
       hash,
       binary,
+      piEnvHash,
+      piEnvVolume: piEnvVolumeName(piEnvHash),
     };
+  };
+
+  /** The binary's content hash, computed once per path: a moved installation keeps its containers. */
+  const digestOf = (binary: string): Promise<string> => {
+    const known = piEnvHashes.get(binary);
+    if (known !== undefined) return known;
+    const digest = piEnvDigestOf(binary);
+    piEnvHashes.set(binary, digest);
+    return digest;
   };
 
   const check = async (reference: EnvironmentReference, scope: EnvironmentScope): Promise<string | undefined> => {
@@ -289,6 +311,14 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
     }
     await ensureVolume(wanted, scope);
     if (wanted.network !== undefined) await ensureNetwork(wanted, scope);
+    // Checked before every create, not once: a volume removed while the host runs is refilled here, and `docker run
+    // -v` then never gets to auto-create an unlabelled one.
+    await ensurePiEnvVolume({
+      binary: wanted.binary,
+      hash: wanted.piEnvHash,
+      image: wanted.image,
+      databaseId: scope.databaseId,
+    });
     await runContainer(wanted, scope);
     workspaceImages.set(ensureKey(scope, wanted.workspace), wanted.image);
   };
@@ -408,7 +438,7 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
       "--pids-limit", String(resolved.pids),
       "--user", resolved.user,
       "-v", `${wanted.volume}:${WORKSPACE_PATH}:rw`,
-      "-v", `${wanted.binary}:${PI_ENV_PATH}:ro`,
+      "-v", `${wanted.piEnvVolume}:${PI_ENV_MOUNT}:ro`,
       "--workdir", WORKSPACE_PATH,
       "--env", "HOME=/home/pi",
       "--env", "TMPDIR=/tmp",
@@ -502,6 +532,8 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
       )) {
         const volume = await inspectVolume(name);
         if (volume === undefined) continue;
+        // The pi-env volumes are not workspace data: their own pass below decides about them.
+        if (volume.labels[PI_ENV_HASH_LABEL] !== undefined) continue;
         const executionId = executionIdOf(volume.labels);
         if (executionId !== undefined && await view.executionLive(executionId)) continue;
         const endedAt = executionId === undefined ? undefined : await view.executionEndedAt(executionId);
@@ -509,9 +541,35 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
         const result = await runDocker(["volume", "rm", name]);
         if (result.code !== 0) report(new Error(`Could not remove volume ${name}: ${result.stderr.trim()}`));
       }
+      // A pi-env volume of a binary this host no longer has, used by no container, only wastes space.
+      const current = await currentPiEnvVolumes();
+      for (const name of await listNames(
+        ["volume", "ls", "--filter", `label=${MANAGED}=${MANAGED_VALUE}`, "--filter", `label=${DATABASE}=${databaseId}`, "--format", "{{.Name}}"],
+      )) {
+        if (!name.startsWith(PI_ENV_VOLUME_PREFIX) || current.has(name)) continue;
+        const volume = await inspectPiEnvVolume(name);
+        if (volume === undefined || volume.labels[MANAGED] !== MANAGED_VALUE) continue;
+        if ((await listNames(["ps", "-a", "--filter", `volume=${name}`, "--format", "{{.Names}}"])).length > 0) continue;
+        const result = await runDocker(["volume", "rm", name]);
+        if (result.code !== 0) report(new Error(`Could not remove volume ${name}: ${result.stderr.trim()}`));
+      }
     } catch (error) {
       report(error);
     }
+  };
+
+  /** The pi-env volumes of the binaries the configured images use now; each is kept, complete or not. */
+  const currentPiEnvVolumes = async (): Promise<Set<string>> => {
+    const current = new Set<string>();
+    for (const image of resolved.images) {
+      try {
+        if (!(await imagePresent(image))) continue;
+        current.add(piEnvVolumeName(await digestOf(await piEnvBinary(image))));
+      } catch (error) {
+        report(error);
+      }
+    }
+    return current;
   };
 
   const listWorkspaces = async (): Promise<WorkspaceInfo[]> => {
@@ -577,6 +635,9 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
 
   const definition: EnvironmentDefinition = {
     kind: "docker",
+    // Each execution gets its own container and volume, empty when it starts: a checkpoint can snapshot it,
+    // and a branch restores into the same workspace name of its own execution.
+    freshWorkspace: true,
     check,
     create,
     connection(reference, scope) {
@@ -898,5 +959,6 @@ async function piEnvBinary(image: string): Promise<string> {
   const path = fileURLToPath(new URL(`bin/${name}/pi-env`, root));
   const info = await stat(path);
   if (!info.isFile()) throw new Error(`The pi-env program ${path} is missing; run pnpm install`);
-  return path;
+  // The real file, not a symlink: `docker cp` follows the path on this host, and a link would be copied dangling.
+  return realpath(path);
 }

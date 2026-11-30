@@ -12,9 +12,21 @@ import {
 } from "@earendil-works/pi-durable";
 import type { EnvironmentDefinition } from "./environments.ts";
 import type { FinishExtensions } from "./finish-tools.ts";
+import type { SnapshotCapture, SnapshotStore } from "./snapshots.ts";
+import type { McpToolEntry } from "./tool-filter.ts";
 
 /** A tool name the framework itself offers; a host tool may not take one. */
-export const RESERVED_TOOL_NAMES: readonly string[] = ["finish", "give_up", "read", "write", "edit", "bash"];
+export const RESERVED_TOOL_NAMES: readonly string[] = [
+  "finish",
+  "give_up",
+  "read",
+  "write",
+  "edit",
+  "bash",
+  "remind",
+  "cancel_reminder",
+  "list_reminders",
+];
 
 /** The environment tools an agent may list. */
 export const ENVIRONMENT_TOOL_NAMES = ["read", "write", "edit", "bash"] as const;
@@ -32,6 +44,8 @@ export type AgentDefinition = {
   /** Locked MCP tools by server name, or `*` for every locked tool of that server. */
   readonly mcp: Readonly<Record<string, readonly string[] | "*">>;
   readonly maxTurns: number;
+  /** Whether sessions of this agent are offered remind, cancel_reminder and list_reminders. */
+  readonly reminders: boolean;
 };
 
 /** Defines an agent, refusing a name or turn limit the harness cannot run with. */
@@ -44,6 +58,8 @@ export function defineAgent(definition: {
   environmentTools?: readonly EnvironmentToolName[];
   mcp?: Readonly<Record<string, readonly string[] | "*">>;
   maxTurns?: number;
+  /** Offer remind, cancel_reminder and list_reminders to sessions of this agent. */
+  reminders?: boolean;
 }): AgentDefinition {
   if (typeof definition.name !== "string" || definition.name === "") throw new Error("An agent needs a name");
   const maxTurns = definition.maxTurns ?? 50;
@@ -91,15 +107,20 @@ export function defineAgent(definition: {
     environmentTools,
     mcp,
     maxTurns,
+    reminders: definition.reminders === true,
   };
 }
 
 /** What an open host's MCP configuration gives an agent step: one extension and the tools one agent may use. */
 export type AgentMcp = {
   readonly extension: Extension;
-  readonly toolsFor: (definition: AgentDefinition) => readonly ToolRegistration[];
-  /** Why this agent's sandbox servers cannot run in the session's environment, or undefined. */
-  readonly checkEnvironment: (definition: AgentDefinition, environment: JsonValue) => string | undefined;
+  /** This agent's MCP tools, each with the server and locked tool name a filter matches. */
+  readonly entriesFor: (definition: AgentDefinition) => readonly McpToolEntry[];
+  /** Why this agent's sandbox servers cannot run in the session's environment, or undefined; only `mcp` is read. */
+  readonly checkEnvironment: (
+    definition: { readonly mcp: Readonly<Record<string, readonly string[] | "*">> },
+    environment: JsonValue,
+  ) => string | undefined;
 };
 
 /** What one open host gives its agent steps: the definitions and the tools their conversations select. */
@@ -109,8 +130,12 @@ export type AgentHost = {
   readonly hostTools: Extension;
   readonly environmentTools: Extension;
   readonly environments: ReadonlyMap<string, EnvironmentDefinition>;
+  /** The host's directory snapshot store, when `openHost` was given `snapshots`. */
+  readonly snapshots?: SnapshotStore;
   /** A top-level run ended: remove its containers and networks in the background. */
   readonly executionEnded?: (executionId: number) => void;
+  /** A directory checkpoint was stored: add it to the host's index and catalog copy, which decide nothing. */
+  readonly snapshotCaptured?: (executionId: number, captured: SnapshotCapture) => void;
   /** The host's locked MCP tools, when it has MCP servers. */
   readonly mcp?: AgentMcp;
   /** The per-schema finish extensions this host registered, and the open steps that use them. */

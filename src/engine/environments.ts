@@ -50,9 +50,15 @@ export type WorkspaceCommandResult = {
   truncated: boolean;
 };
 
+/** How one workspace command runs: its folder inside the environment, and variables for it alone. */
+export type WorkspaceCommandOptions = {
+  cwd?: string;
+  env?: Record<string, string>;
+};
+
 /** Host code's handle on the same environment a session's tools use, e.g. a container. */
 export type WorkspaceHandle = {
-  exec(argv: readonly string[]): Promise<WorkspaceCommandResult>;
+  exec(argv: readonly string[], options?: WorkspaceCommandOptions): Promise<WorkspaceCommandResult>;
   readFile(path: string): Promise<string>;
   writeFile(path: string, content: string | Uint8Array): Promise<void>;
   copyIn(hostPath: string, path: string): Promise<void>;
@@ -76,6 +82,11 @@ export type EnvironmentDefinition = {
   released?(executionId: number): void | Promise<void>;
   /** Called once when a host closes; live containers must stay. */
   close?(): void | Promise<void>;
+  /**
+   * Whether every execution of this kind gets its own, initially empty workspace, named by the reference's `workspace`
+   * field. Only such a kind can be captured by a directory checkpoint and restored by a branch.
+   */
+  readonly freshWorkspace?: boolean;
   /** Workspace listing, when this kind has workspaces. */
   listWorkspaces?(): Promise<WorkspaceInfo[]>;
   /** Removal of every workspace of one execution, refused while it lives. */

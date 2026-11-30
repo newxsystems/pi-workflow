@@ -37,7 +37,9 @@ import {
 } from "../engine/environments.ts";
 import { FinishExtensions } from "../engine/finish-tools.ts";
 import { OpenSteps } from "../engine/open-steps.ts";
+import { ReminderExtension } from "../engine/reminder-tools.ts";
 import { createRuns, type Runs, type RunId } from "../engine/runs.ts";
+import type { SnapshotOptions, SnapshotStore } from "../engine/snapshots.ts";
 import { DatabaseId } from "../index/database-id.ts";
 import { createIndexer, type Indexer } from "../index/indexer.ts";
 import type { Search } from "../index/search.ts";
@@ -52,6 +54,8 @@ import {
   type ScheduleDefinition,
 } from "../triggers/schedule.ts";
 import { createEnvironmentTools } from "./local-environment.ts";
+import { checkSnapshots, createSnapshots } from "./snapshots.ts";
+import { createSnapshotRetention, type SnapshotAdmin } from "./snapshot-retention.ts";
 import { ProcessLock } from "./lock.ts";
 import type { McpServerState } from "./mcp/manager.ts";
 import { buildMcpRuntime, type McpOptions, type McpRuntime } from "./mcp/runtime.ts";
@@ -70,13 +74,21 @@ export type HostReport =
   | { readonly kind: "schedule_error"; readonly name: string; readonly error: unknown }
   | { readonly kind: "index_error"; readonly error: unknown }
   | { readonly kind: "environment_error"; readonly error: unknown }
-  | { readonly kind: "mcp_error"; readonly server: string; readonly error: unknown };
+  | { readonly kind: "mcp_error"; readonly server: string; readonly error: unknown }
+  | { readonly kind: "snapshot_error"; readonly error: unknown };
 
 export type HostOptions = {
   database: string;
   workflows: Workflow[];
   agents?: readonly AgentDefinition[];
   environments?: Readonly<Record<string, EnvironmentDefinition>>;
+  /**
+   * How each workspace name is snapshotted, for directory checkpoints: one entry per workspace, keyed by the
+   * `workspace` field of the environment references that name it. Without it a directory checkpoint is refused.
+   */
+  snapshots?: Readonly<Record<string, SnapshotOptions>>;
+  /** How long the snapshot data of an ended execution is kept, in days: 1 to 3650, 30 by default. */
+  snapshotRetention?: { readonly days?: number };
   mcp?: McpOptions;
   schedules?: readonly ScheduleDefinition[];
   models: Models;
@@ -108,6 +120,8 @@ export type Host = {
   removeWorkspaces(executionId: number): Promise<WorkspaceRemoval>;
   /** Every configured MCP server with its place, state and last error, without secrets. */
   mcpServers(): McpServerState[];
+  /** Snapshot retention: pins, drops, the list and a prune. */
+  snapshots: SnapshotAdmin;
   /** Hands a host failure to `onReport`; the caller answers without details. */
   report(error: unknown, where: HostFailure): void;
   close(): Promise<void>;
@@ -117,6 +131,11 @@ export type Host = {
 export async function openHost(options: HostOptions): Promise<Host> {
   checkOptions(options);
   const lock = await ProcessLock.acquire(options.database);
+  const snapshotHost = options.snapshots === undefined
+    ? undefined
+    : createSnapshots({ database: options.database, snapshots: options.snapshots });
+  const snapshots: SnapshotStore | undefined = snapshotHost?.store;
+  const retentionDays = options.snapshotRetention?.days ?? 30;
   const now = Date.now;
   // A fresh id names this open of the database; no durable input holds it beyond the host limits document.
   const hostId = randomUUID();
@@ -176,6 +195,8 @@ export async function openHost(options: HostOptions): Promise<Host> {
     const finishes = new FinishExtensions(registry);
     registry.install(hostTools);
     registry.install(environmentTools);
+    // Selected only by a reminders agent's conversation; installed so that selection can name it.
+    registry.install(ReminderExtension);
     harness = await Harness.open(
       storage,
       {
@@ -221,6 +242,9 @@ export async function openHost(options: HostOptions): Promise<Host> {
       defaultModel: options.defaultModel,
       models: options.models,
       workflows: options.workflows,
+      environments,
+      ...(snapshots === undefined ? {} : { snapshots }),
+      ...(snapshotHost === undefined ? {} : { snapshotLock: snapshotHost.lock }),
     });
     // The index is a copy: it starts in the background and no run, trigger, delivery or route outside search
     // ever waits for it or fails with it.
@@ -267,6 +291,20 @@ export async function openHost(options: HostOptions): Promise<Host> {
       });
       registry.install(mcpRuntime.extension);
     }
+    // Retention works on the durable records and the snapshot store: it is started before runs resume.
+    const retention = snapshotHost === undefined
+      ? undefined
+      : createSnapshotRetention({
+          database: options.database,
+          retentionDays,
+          storage: storage,
+          harness: openHarness,
+          workflows: options.workflows,
+          data: snapshotHost.data,
+          lock: snapshotHost.lock,
+          now,
+          report: (error) => options.onReport?.({ kind: "snapshot_error", error }),
+        });
     installAgentHost(hostId, {
       definitions: agents,
       defaultModel: options.defaultModel,
@@ -274,9 +312,12 @@ export async function openHost(options: HostOptions): Promise<Host> {
       environmentTools,
       environments,
       finishes,
+      ...(snapshots === undefined ? {} : { snapshots }),
       ...(mcpRuntime === undefined ? {} : { mcp: mcpRuntime.agentMcp }),
+      snapshotCaptured: (executionId, captured) => retention?.captured(executionId, captured),
       executionEnded: (executionId) => {
         mcpRuntime?.executionEnded(executionId);
+        retention?.executionEnded(executionId);
         for (const definition of environments.values()) {
           void Promise.resolve(definition.released?.(executionId)).catch((error: unknown) => {
             options.onReport?.({ kind: "environment_error", error });
@@ -310,6 +351,8 @@ export async function openHost(options: HostOptions): Promise<Host> {
       now,
       report: (error, name) => report(error, { kind: "schedule", name }),
     });
+    // The index is built in the background; opening does not wait for it before runs resume.
+    retention?.start();
     harness.resume();
     let closed = false;
     return {
@@ -356,12 +399,14 @@ export async function openHost(options: HostOptions): Promise<Host> {
       mcpServers() {
         return mcpRuntime?.info ?? [];
       },
+      snapshots: retention?.admin ?? NO_SNAPSHOTS,
       report,
       async close() {
         if (closed) return;
         closed = true;
         try {
-          // Close the index first: it finishes the pass in progress and writes nothing after.
+          // The daily prune timer stops and a pending catalog copy is written, then the index stops writing.
+          await retention?.close();
           await index.close();
         } finally {
           try {
@@ -448,4 +493,28 @@ function checkOptions(options: HostOptions): void {
   if (!Number.isInteger(agents) || agents < 1) {
     throw new Error(`openHost() needs limits.agents to be an integer of 1 or more, not ${String(agents)}`);
   }
+  checkSnapshots(options.snapshots);
+  const days = options.snapshotRetention?.days;
+  if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 3650)) {
+    throw new Error(`openHost() needs snapshotRetention.days to be an integer from 1 to 3650, not ${String(days)}`);
+  }
 }
+
+/** The retention admin of a host without snapshot settings: nothing to pin, list or drop. */
+const NO_SNAPSHOTS: SnapshotAdmin = {
+  async pin() {
+    return { result: "not_found" };
+  },
+  async unpin() {
+    return { result: "not_found" };
+  },
+  async drop() {
+    return { result: "not_found" };
+  },
+  async list() {
+    return { retentionDays: 30, generatedAt: Date.now(), executions: [] };
+  },
+  async prune(options) {
+    return { dryRun: options?.dryRun === true, removed: [], kept: [], bytes: 0 };
+  },
+};

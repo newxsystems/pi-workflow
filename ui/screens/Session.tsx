@@ -10,6 +10,9 @@ import {
   mergeSession,
   openSessionView,
   problemText,
+  type Execution,
+  type ExecutionRun,
+  type ReminderRow,
   type SessionContext,
   type SessionStreamFailure,
   type SessionsResult,
@@ -34,6 +37,15 @@ export function Session({ conversation }: { conversation: number }) {
     (signal) => getJson<SessionsResult>(`/runs/${String(executionId)}/sessions`, signal),
   );
   const own = info.data?.groups.flatMap((group) => group.sessions).find((session) => session.conversationId === conversation);
+  // The execution tree carries each run's reminders; this session's pending ones show in the footer.
+  const tree = usePoll(
+    executionId === undefined ? "" : `session-reminders:${executionId}`,
+    (signal) => getJson<Execution>(`/runs/${String(executionId)}`, signal),
+  );
+  const reminders = useMemo(
+    () => (own === undefined || tree.data === undefined ? [] : pendingReminders(tree.data.runs, own.runId, own.session)),
+    [tree.data, own?.runId, own?.session],
+  );
   const sessionContext = usePoll(
     `session-context:${conversation}`,
     (signal) => getJson<SessionContext>(`/sessions/${String(conversation)}/context`, signal),
@@ -179,9 +191,23 @@ export function Session({ conversation }: { conversation: number }) {
         </div>
         <ActivityLayer rows={rows} />
       </div>
-      <SessionStats usage={own?.usage} latestUsage={latestUsage} context={sessionContext.data} />
+      <SessionStats usage={own?.usage} latestUsage={latestUsage} context={sessionContext.data} reminders={reminders} />
     </section>
   );
+}
+
+/** The pending reminders of one session of one run, in due order; a run's reminders name the session that set them. */
+function pendingReminders(runs: readonly ExecutionRun[], runId: number, session: string): ReminderRow[] {
+  for (const run of runs) {
+    if (run.id === runId) {
+      return (run.reminders ?? [])
+        .filter((reminder) => reminder.status === "pending" && reminder.session === session)
+        .sort((left, right) => left.dueAt - right.dueAt);
+    }
+    const found = pendingReminders(run.children, runId, session);
+    if (found.length > 0) return found;
+  }
+  return [];
 }
 
 function streamFailureText(failure: SessionStreamFailure | undefined): string {

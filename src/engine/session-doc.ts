@@ -21,6 +21,8 @@ export type SessionDocState = {
   environment: JsonValue;
   /** The host id that configured the last step; a changed id means a later process start. */
   hostId: string;
+  /** The agent operation key of the last step that configured this session; a reminder records it. */
+  step: string;
 };
 
 /** One document per session conversation. */
@@ -41,6 +43,7 @@ export const SessionDoc = defineDoc<SessionDocState>({
     tools: [],
     environment: null,
     hostId: "",
+    step: "",
   }),
   checkpointWhen: () => false,
 });

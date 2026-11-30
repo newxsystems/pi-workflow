@@ -538,6 +538,44 @@ async function serveApi(
     sendError(response, 404, "Not found");
     return;
   }
+  if (segments[0] === "snapshots") {
+    if (segments.length === 1) {
+      if (!method(request, response, "GET")) return;
+      sendJson(response, 200, await host.snapshots.list());
+      return;
+    }
+    if (segments.length === 2 && segments[1] === "prune") {
+      if (!method(request, response, "POST")) return;
+      const body = await readBody(request);
+      if (body.kind === "too_large") {
+        sendError(response, 413, `The body is above ${MAX_BODY_BYTES} bytes`);
+        return;
+      }
+      if (body.kind === "error") {
+        sendError(response, 400, "The body could not be read");
+        return;
+      }
+      let dryRun = false;
+      if (body.bytes.length > 0) {
+        const json = parseJson(body.bytes);
+        const object = json === undefined ? undefined : jsonObject(json);
+        if (object === undefined) {
+          sendError(response, 400, "The body must be a JSON object");
+          return;
+        }
+        const value = object["dryRun"];
+        if (value !== undefined && typeof value !== "boolean") {
+          sendError(response, 400, "dryRun must be a boolean");
+          return;
+        }
+        dryRun = value === true;
+      }
+      sendJson(response, 200, await host.snapshots.prune({ dryRun }));
+      return;
+    }
+    sendError(response, 404, "Not found");
+    return;
+  }
   if (segments[0] === "sessions" && segments.length === 1) {
     if (!method(request, response, "GET")) return;
     const query = sessionQuery(url);
@@ -609,12 +647,45 @@ async function serveApi(
     }
     if (segments.length === 3 && segments[2] === "retry") {
       if (!method(request, response, "POST")) return;
-      const body = await readRetryBody(request, response);
+      const body = await readRunBody(request, response, "retry");
       if (!body.ok) return;
       const result = await host.runs.retry(id, body.by === undefined ? undefined : { by: body.by });
       if (result.result === "not_found") sendError(response, 404, "Not found");
       else if (result.result === "refused") sendError(response, 422, result.message);
       else sendJson(response, 202, { id: result.id, started: result.started });
+      return;
+    }
+    if (segments.length === 3 && segments[2] === "branch") {
+      if (!method(request, response, "POST")) return;
+      const body = await readRunBody(request, response, "branch");
+      if (!body.ok || body.from === undefined) return;
+      const result = await host.runs.branch(id, {
+        from: body.from,
+        ...(body.by === undefined ? {} : { by: body.by }),
+      });
+      if (result.result === "not_found") sendError(response, 404, "Not found");
+      else if (result.result === "refused") sendError(response, 422, result.message);
+      else sendJson(response, 202, { id: result.id, started: result.started });
+      return;
+    }
+    if (segments.length === 4 && segments[2] === "snapshots") {
+      const action = segments[3];
+      if (action !== "pin" && action !== "unpin" && action !== "drop") {
+        sendError(response, 404, "Not found");
+        return;
+      }
+      if (!method(request, response, "POST")) return;
+      if (action === "drop") {
+        const result = await host.snapshots.drop(id);
+        if (result.result === "not_found") sendError(response, 404, "Not found");
+        else if (result.result === "refused") sendError(response, 422, result.message);
+        else sendJson(response, 200, result);
+        return;
+      }
+      const result = action === "pin" ? await host.snapshots.pin(id) : await host.snapshots.unpin(id);
+      if (result.result === "not_found") sendError(response, 404, "Not found");
+      else if (result.result === "refused") sendError(response, 422, result.message);
+      else sendJson(response, 200, result);
       return;
     }
     if (segments.length === 4 && segments[2] === "events") {
@@ -1432,13 +1503,17 @@ function integerText(text: string): number | undefined {
 }
 
 function isTriggerKind(value: string): value is TriggerKind {
-  return value === "manual" || value === "webhook" || value === "schedule" || value === "retry";
+  return value === "manual" || value === "webhook" || value === "schedule" || value === "retry" || value === "branch";
 }
 
-type RetryBody = { ok: true; by?: string } | { ok: false };
+type RunBody = { ok: true; from?: string; by?: string } | { ok: false };
 
-/** The optional `by` of a retry; an empty body means no name. */
-async function readRetryBody(request: IncomingMessage, response: ServerResponse): Promise<RetryBody> {
+/** The body of a retry or a branch: an optional `by`, and for a branch the `from` operation key. */
+async function readRunBody(
+  request: IncomingMessage,
+  response: ServerResponse,
+  kind: "retry" | "branch",
+): Promise<RunBody> {
   const body = await readBody(request);
   if (body.kind === "too_large") {
     sendError(response, 413, `The body is above ${MAX_BODY_BYTES} bytes`);
@@ -1448,7 +1523,11 @@ async function readRetryBody(request: IncomingMessage, response: ServerResponse)
     sendError(response, 400, "The body could not be read");
     return { ok: false };
   }
-  if (body.bytes.length === 0) return { ok: true };
+  if (body.bytes.length === 0) {
+    if (kind === "retry") return { ok: true };
+    sendError(response, 400, "A branch needs the operation key it starts from");
+    return { ok: false };
+  }
   const json = parseJson(body.bytes);
   if (json === undefined) {
     sendError(response, 400, "The body is not JSON");
@@ -1459,13 +1538,21 @@ async function readRetryBody(request: IncomingMessage, response: ServerResponse)
     sendError(response, 400, "The body must be a JSON object");
     return { ok: false };
   }
-  const by = object["by"];
-  if (by === undefined) return { ok: true };
-  if (typeof by !== "string" || by === "") {
-    sendError(response, 400, "A retry's by must be a non-empty string");
+  const from = object["from"];
+  if (kind === "branch" && (typeof from !== "string" || from === "")) {
+    sendError(response, 400, "A branch needs the operation key it starts from");
     return { ok: false };
   }
-  return { ok: true, by };
+  const by = object["by"];
+  if (by !== undefined && (typeof by !== "string" || by === "")) {
+    sendError(response, 400, `A ${kind}'s by must be a non-empty string`);
+    return { ok: false };
+  }
+  return {
+    ok: true,
+    ...(typeof from === "string" ? { from } : {}),
+    ...(typeof by === "string" ? { by } : {}),
+  };
 }
 
 /** The parsed body, or undefined after a 413, a 400 or an empty body was already answered. */

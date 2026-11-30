@@ -6,6 +6,7 @@ export { StepFailed } from "./engine/context.ts";
 export type {
   AgentOptions,
   AgentOperation,
+  CheckpointOptions,
   ChildOperation,
   EventResult,
   StepInfo,
@@ -30,6 +31,8 @@ export type {
   PageQuery,
   RetryOptions,
   RetryResult,
+  BranchOptions,
+  BranchResult,
   RunId,
   RunInfo,
   RunStatus,
@@ -66,21 +69,44 @@ export type {
   TriggerKind,
 } from "./index/search.ts";
 export type { Trigger } from "./engine/run-doc.ts";
+export type { ReminderRecord } from "./engine/reminders.ts";
 export type {
   EnvironmentDefinition,
   EnvironmentReference,
   EnvironmentScope,
+  WorkspaceCommandOptions,
   WorkspaceCommandResult,
   WorkspaceHandle,
   WorkspaceInfo,
   WorkspaceRemoval,
 } from "./engine/environments.ts";
+export type {
+  ChunkSnapshotOptions,
+  ChunkSnapshotReference,
+  GitSnapshotOptions,
+  GitSnapshotReference,
+  SnapshotMethod,
+  SnapshotOptions,
+  SnapshotReference,
+} from "./engine/snapshots.ts";
 export { sessionOf } from "./engine/session-doc.ts";
 export type { SessionDocState } from "./engine/session-doc.ts";
 export type { WorkflowEvent } from "./engine/events.ts";
 export { defineTool } from "@earendil-works/pi-durable";
 export { openHost } from "./host/host.ts";
 export type { Host, HostFailure, HostOptions, HostReport } from "./host/host.ts";
+export { snapshotRemovalText } from "./engine/snapshots.ts";
+export type {
+  SnapshotAdmin,
+  SnapshotCheckpointRow,
+  SnapshotDropResult,
+  SnapshotExecutionRow,
+  SnapshotList,
+  SnapshotPruneReport,
+  SnapshotResult,
+  SnapshotWorkspaceRow,
+} from "./host/snapshot-retention.ts";
+export type { SnapshotRecordState, SnapshotRemovalWhy } from "./engine/snapshots.ts";
 export { defineApp } from "./host/app.ts";
 export type { App, AppDefinition, AppHttp } from "./host/app.ts";
 export { serveHttp } from "./host/http.ts";

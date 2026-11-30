@@ -1,6 +1,7 @@
 // The execution's append-only event log: one tagged union, data-only entries of kind wf.event.
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineEntry, type ConversationId, type Tx } from "@earendil-works/pi-durable";
+import type { SnapshotMethod, SnapshotRemovalWhy } from "./snapshots.ts";
 import type { OpKind } from "./state.ts";
 
 /** Error details in the log are cut here; full errors stay in the run document and task records. */
@@ -29,7 +30,39 @@ export type WorkflowEvent =
   | { at: number; runId: number; type: "step.ended"; key: string; status: EventStepStatus; error: string | null }
   | { at: number; runId: number; type: "event.delivered"; key: string; by: string | null }
   | { at: number; runId: number; type: "tag.set"; key: string; value: string }
-  | { at: number; runId: number; type: "note"; key: string; data: JsonValue };
+  | { at: number; runId: number; type: "note"; key: string; data: JsonValue }
+  | {
+      at: number;
+      runId: number;
+      type: "reminder.set";
+      /** The reminder ID, which is the tool task that set it. */
+      key: string;
+      session: string;
+      dueAt: number;
+      /** The agent operation that set it. */
+      setBy: string;
+    }
+  | { at: number; runId: number; type: "reminder.cancelled"; key: string }
+  | { at: number; runId: number; type: "reminder.fired"; key: string; turn: string }
+  | {
+      at: number;
+      runId: number;
+      type: "snapshot.created";
+      workspace: string;
+      key: string;
+      method: SnapshotMethod;
+      bytes: number;
+    }
+  | {
+      at: number;
+      runId: number;
+      type: "workspace.restored";
+      workspace: string;
+      from: string;
+      sourceRun: number;
+      method: SnapshotMethod;
+    }
+  | { at: number; runId: number; type: "snapshots.removed"; why: SnapshotRemovalWhy; bytes: number };
 
 export const EventEntry = defineEntry<WorkflowEvent>("wf.event");
 

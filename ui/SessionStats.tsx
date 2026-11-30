@@ -1,7 +1,8 @@
-// The session footer: cost, cache reuse and the estimated context, never a model or thinking control.
+// The session footer: cost, cache reuse, pending reminders and the estimated context, never a model or thinking control.
 import type { Usage } from "@earendil-works/pi-ai";
-import type { SessionContext, SessionUsage } from "./data.ts";
+import type { ReminderRow, SessionContext, SessionUsage } from "./data.ts";
 import { money } from "./money.ts";
+import { Reminders } from "./Reminders.tsx";
 import { cacheHitRate } from "./runtime/conversation-stats.ts";
 import { tokens } from "./tokens.ts";
 
@@ -61,10 +62,12 @@ export function SessionStats({
   usage,
   latestUsage,
   context,
+  reminders,
 }: {
   usage: SessionUsage | undefined;
   latestUsage: Usage | undefined;
   context: SessionContext | undefined;
+  reminders: readonly ReminderRow[];
 }) {
   const hit = latestUsage === undefined ? undefined : cacheHitRate(latestUsage);
   return (
@@ -77,6 +80,8 @@ export function SessionStats({
         <span className="session-stat" title={usage === undefined ? "No usage recorded for this session" : usageTitle(usage)}>
           {usage === undefined ? "— tok" : `${tokens(usage.totalTokens)} tok`}
         </span>
+        {reminders.length > 0 && <span className="session-stat-sep">·</span>}
+        <Reminders reminders={reminders} />
         <span className="session-stat cost" title={usage === undefined ? "No cost recorded for this session" : `Session total cost: ${usageTitle(usage)}`}>
           {usage === undefined ? "—" : money(usage.cost)}
         </span>

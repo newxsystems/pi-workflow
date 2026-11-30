@@ -316,6 +316,8 @@ export function createIndexer(options: IndexerOptions): Indexer {
           tokens,
           cost,
           retryOf: retryOf(trigger),
+          branchOf: refId(trigger, "branch"),
+          branchAt: trigger.kind === "branch" && trigger.at !== undefined ? trigger.at : null,
           final,
         },
         tags: top.tags,
@@ -642,7 +644,8 @@ async function readEvents(
 function eventRow(record: EntryRecord & { readonly data: WorkflowEvent }, executionId: number): IndexEvent {
   const event = record.data;
   const key =
-    event.type === "run.started" || event.type === "run.ended" || event.type === "run.cancel-requested"
+    event.type === "run.started" || event.type === "run.ended" || event.type === "run.cancel-requested" ||
+        event.type === "workspace.restored" || event.type === "snapshots.removed"
       ? null
       : event.key;
   const status =
@@ -689,6 +692,7 @@ function operationRow(runId: number, operation: ExecutionOperation): IndexOperat
     startedAt: operation.startedAt,
     endedAt: operation.endedAt,
     error: operation.error === null ? null : clipError(operation.error),
+    reusedFrom: operation.reusedFrom,
   };
 }
 
@@ -762,7 +766,12 @@ function sessionTimes(nodes: readonly ExecutionRun[]): Map<string, { created: nu
 }
 
 function retryOf(trigger: Trigger): number | null {
-  if (trigger.kind !== "retry" || trigger.ref === undefined || !/^\d+$/.test(trigger.ref)) return null;
+  return refId(trigger, "retry");
+}
+
+/** The numeric execution ID a retry or a branch ref names, or null. */
+function refId(trigger: Trigger, kind: "retry" | "branch"): number | null {
+  if (trigger.kind !== kind || trigger.ref === undefined || !/^\d+$/.test(trigger.ref)) return null;
   const id = Number(trigger.ref);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }

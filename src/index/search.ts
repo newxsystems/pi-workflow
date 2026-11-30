@@ -42,6 +42,12 @@ export type ExecutionRow = {
   retryOf: number | null;
   /** The execution that retries this one, or null. */
   retriedBy: number | null;
+  /** The execution this one branches, or null. */
+  branchOf: number | null;
+  /** The operation key this execution branches from, or null. */
+  branchAt: string | null;
+  /** The newest execution that branches this one, or null. */
+  branchedBy: number | null;
 };
 
 export type ExecutionPage = { executions: ExecutionRow[]; cursor?: string; pending: number };

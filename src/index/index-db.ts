@@ -22,7 +22,7 @@ import {
 } from "./search.ts";
 
 /** The index schema version; another one deletes and rebuilds the file. */
-export const INDEX_SCHEMA_VERSION = "3";
+export const INDEX_SCHEMA_VERSION = "5";
 
 const META_SCHEMA = "schema";
 const META_DATABASE = "database";
@@ -33,7 +33,7 @@ const GROUP_LIMIT_MAX = 100;
 const GROUP_SESSION_LIMIT = 100;
 
 const RUN_STATUSES: readonly RunStatus[] = ["running", "waiting", "completed", "failed", "cancelled"];
-const TRIGGER_KINDS: readonly TriggerKind[] = ["manual", "webhook", "schedule", "retry"];
+const TRIGGER_KINDS: readonly TriggerKind[] = ["manual", "webhook", "schedule", "retry", "branch"];
 
 type Param = number | string | null;
 type Row = Record<string, unknown>;
@@ -55,6 +55,9 @@ export type IndexExecution = {
   tokens: number;
   cost: number;
   retryOf: number | null;
+  /** The execution this one branches and the operation key it starts from. */
+  branchOf: number | null;
+  branchAt: string | null;
   /** Every run task of this execution was terminal when the pass read them. */
   final: boolean;
 };
@@ -85,6 +88,8 @@ export type IndexOperation = {
   startedAt: number | null;
   endedAt: number | null;
   error: string | null;
+  /** The source run of an operation a branch reused; null otherwise. */
+  reusedFrom: number | null;
 };
 
 export type IndexSession = {
@@ -155,6 +160,8 @@ CREATE TABLE IF NOT EXISTS executions (
   tokens INTEGER NOT NULL,
   cost REAL NOT NULL,
   retry_of INTEGER,
+  branch_of INTEGER,
+  branch_at TEXT,
   final INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS executions_workflow ON executions (workflow, version, id);
@@ -164,6 +171,7 @@ CREATE INDEX IF NOT EXISTS executions_created ON executions (created, id);
 CREATE INDEX IF NOT EXISTS executions_start_key ON executions (start_key, id);
 CREATE INDEX IF NOT EXISTS executions_trigger ON executions (trigger_kind, trigger_name, id);
 CREATE INDEX IF NOT EXISTS executions_retry_of ON executions (retry_of);
+CREATE INDEX IF NOT EXISTS executions_branch_of ON executions (branch_of);
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY,
   execution_id INTEGER NOT NULL,
@@ -200,6 +208,7 @@ CREATE TABLE IF NOT EXISTS operations (
   started_at INTEGER,
   ended_at INTEGER,
   error TEXT,
+  reused_from INTEGER,
   PRIMARY KEY (run_id, key)
 );
 CREATE INDEX IF NOT EXISTS operations_execution ON operations (execution_id);
@@ -338,7 +347,8 @@ export class IndexDb {
       db.prepare(
         "INSERT INTO executions (id, workflow, version, status, start_key, workflow_lower, start_key_lower, " +
           "trigger_kind, trigger_name, created, ended, error, run_count, operation_count, session_count, tokens, cost, " +
-          "retry_of, final) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "retry_of, branch_of, branch_at, final) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).run(
         execution.id,
         execution.workflow,
@@ -358,6 +368,8 @@ export class IndexDb {
         execution.tokens,
         execution.cost,
         execution.retryOf,
+        execution.branchOf,
+        execution.branchAt,
         execution.final ? 1 : 0,
       );
       const insertRun = db.prepare(
@@ -385,7 +397,7 @@ export class IndexDb {
       for (const [key, value] of Object.entries(write.tags)) insertTag.run(executionId, key, value);
       const insertOperation = db.prepare(
         "INSERT INTO operations (run_id, key, execution_id, kind, session, agent, status, attempt, started_at, " +
-          "ended_at, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "ended_at, error, reused_from) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       );
       for (const operation of write.operations) {
         insertOperation.run(
@@ -400,6 +412,7 @@ export class IndexDb {
           operation.startedAt,
           operation.endedAt,
           operation.error,
+          operation.reusedFrom,
         );
       }
       const insertSession = db.prepare(
@@ -519,7 +532,8 @@ export class IndexDb {
     }
     const where = conditions.length === 0 ? "" : ` WHERE ${conditions.join(" AND ")}`;
     const sql =
-      "SELECT e.*, (SELECT MAX(n.id) FROM executions n WHERE n.retry_of = e.id) AS retried_by " +
+      "SELECT e.*, (SELECT MAX(n.id) FROM executions n WHERE n.retry_of = e.id) AS retried_by, " +
+      "(SELECT MAX(n.id) FROM executions n WHERE n.branch_of = e.id) AS branched_by " +
       `FROM executions e${where} ORDER BY e.id DESC LIMIT ?`;
     const rows = this.#db.prepare(sql).all(...params, limit + 1);
     const page = rows.slice(0, limit);
@@ -765,6 +779,9 @@ export class IndexDb {
       cost: numberAt(row, "cost"),
       retryOf: optionalNumberAt(row, "retry_of"),
       retriedBy: optionalNumberAt(row, "retried_by"),
+      branchOf: optionalNumberAt(row, "branch_of"),
+      branchAt: optionalTextAt(row, "branch_at"),
+      branchedBy: optionalNumberAt(row, "branched_by"),
     };
   }
 }

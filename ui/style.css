@@ -1529,3 +1529,71 @@ button.history-edge:disabled {
     width: 100%;
   }
 }
+/* The footer's reminder count and its hover card (ui/HoverCard.tsx, Base UI PreviewCard). */
+.reminders-chip {
+  cursor: default;
+  color: var(--working);
+  border-radius: var(--radius);
+  outline-offset: 2px;
+}
+.reminders-chip:hover,
+.reminders-chip[data-popup-open] {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.hover-card {
+  z-index: 30;
+  min-width: 260px;
+  max-width: min(440px, calc(100vw - 16px));
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.16);
+  transform-origin: var(--transform-origin);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+.hover-card[data-starting-style],
+.hover-card[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.97);
+}
+.hover-card-title {
+  margin-bottom: var(--s1);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+.reminder-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.reminder-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: var(--s3);
+  font-size: var(--fs-sm);
+}
+.reminder-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reminder-time,
+.reminder-left {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.reminder-left {
+  min-width: 7ch;
+  color: var(--working);
+  text-align: right;
+}

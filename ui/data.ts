@@ -13,7 +13,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 export type RunStatus = "running" | "waiting" | "completed" | "failed" | "cancelled";
-export type TriggerKind = "manual" | "webhook" | "schedule" | "retry";
+export type TriggerKind = "manual" | "webhook" | "schedule" | "retry" | "branch";
 
 export type ExecutionRow = {
   id: number;
@@ -34,6 +34,9 @@ export type ExecutionRow = {
   cost: number;
   retryOf: number | null;
   retriedBy: number | null;
+  branchOf: number | null;
+  branchAt: string | null;
+  branchedBy: number | null;
 };
 
 export type ExecutionPage = { executions: ExecutionRow[]; cursor?: string; pending: number };
@@ -118,10 +121,11 @@ export type OperationStatus =
   | "failed"
   | "aborted"
   | "orphaned"
-  | "faulted";
+  | "faulted"
+  | "reused";
 
 export type ExecutionOperation = {
-  kind: "agent" | "child" | "wait" | "sleep" | "step" | string;
+  kind: "agent" | "child" | "wait" | "sleep" | "step" | "checkpoint" | string;
   key: string;
   taskId: number | null;
   session: string | null;
@@ -132,6 +136,7 @@ export type ExecutionOperation = {
   endedAt: number | null;
   error: string | null;
   value: unknown;
+  reusedFrom?: number | null;
 };
 
 export type ExecutionRun = {
@@ -148,8 +153,21 @@ export type ExecutionRun = {
   endedAt: number | null;
   status: RunStatus;
   error: string | null;
+  reminders: ReminderRow[];
   operations: ExecutionOperation[];
   children: ExecutionRun[];
+};
+
+/** One reminder of a run, as `GET /runs/:id` returns it; `session` is the session name that set it. */
+export type ReminderRow = {
+  id: string;
+  session: string;
+  note: string;
+  setAt: number;
+  dueAt: number;
+  setBy: string;
+  status: "pending" | "fired" | "cancelled";
+  turn: string | null;
 };
 
 export type Execution = { id: number; runs: ExecutionRun[] };

@@ -1,13 +1,32 @@
 // The durable run document: everything about one run that must outlive its task checkpoint.
 import type { ConversationId, TaskId } from "@earendil-works/pi-durable";
 import { defineDocFamily } from "@earendil-works/pi-durable";
+import type { EnvironmentReference } from "./environments.ts";
+import type { SnapshotReference } from "./snapshots.ts";
 import type { OpRecord, StepState } from "./state.ts";
 
 /** How a run was started. A child run has its parent instead of a trigger. */
 export type Trigger = {
-  kind: "manual" | "webhook" | "schedule" | "retry";
+  kind: "manual" | "webhook" | "schedule" | "retry" | "branch";
   name?: string;
+  /** The execution a retry or a branch continues. */
   ref?: string;
+  /** The operation key a branch starts from. */
+  at?: string;
+};
+
+/**
+ * One workspace a branch restores before its first live operation. A branch writes these in the commit that starts
+ * it, so a crash leaves either the whole restore list or none of it.
+ */
+export type RunRestore = {
+  /** The operation key of the directory checkpoint the workspace comes from. */
+  key: string;
+  reference: SnapshotReference;
+  /** The environment the branch opens the workspace with. */
+  environment: EnvironmentReference;
+  /** The execution of that checkpoint, for the workspace.restored event. */
+  sourceRun: number;
 };
 
 /** The state a run document keeps. A scheduler-ended run leaves it at its last written state. */
@@ -35,6 +54,8 @@ export type RunDocState = {
   order: string[];
   /** Session name to the conversation that holds it. */
   sessions: Record<string, ConversationId>;
+  /** Directory checkpoints of a branch's workspaces, by workspace name; absent in run documents written before MB2. */
+  restores?: Record<string, RunRestore>;
   /** Inline step results and final failures. */
   steps: Record<string, StepState>;
   /** Note keys already written; a replay must not append the note again. */
@@ -57,6 +78,15 @@ export type RunDocSeed = {
   tags: Record<string, string>;
   tagCalls: number;
   createdAt: number;
+  /** Facts a branch already holds in the commit that starts it: copied operations and the sessions it continues. */
+  reused?: {
+    ops: Record<string, OpRecord>;
+    steps: Record<string, StepState>;
+    order: string[];
+    opsCount: number;
+    sessions: Record<string, ConversationId>;
+    restores: Record<string, RunRestore>;
+  };
 };
 
 /** The initial state of a run document. */
@@ -76,12 +106,13 @@ export function initialRunDoc(seed: RunDocSeed): RunDocState {
     endedAt: null,
     status: "running",
     error: null,
-    ops: {},
-    order: [],
-    sessions: {},
-    steps: {},
+    ops: { ...seed.reused?.ops },
+    order: [...(seed.reused?.order ?? [])],
+    sessions: { ...seed.reused?.sessions },
+    restores: { ...seed.reused?.restores },
+    steps: { ...seed.reused?.steps },
     notes: {},
-    opsCount: 0,
+    opsCount: seed.reused?.opsCount ?? 0,
   };
 }
 

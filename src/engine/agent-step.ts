@@ -31,8 +31,15 @@ import { appendEvents, opEndedEvent } from "./events.ts";
 import { isEnvironmentReference, sameJson, type EnvironmentScope } from "./environments.ts";
 import type { DeclaredFinish } from "./finish-tools.ts";
 import { forgetOpenStep, rememberOpenStep } from "./open-steps.ts";
+import { REMINDER_TOOLS, ReminderExtension } from "./reminder-tools.ts";
 import { SessionDoc, type SessionDocState } from "./session-doc.ts";
 import { HostLimits, releaseSlot, SLOT_RECHECK_MS, Slots, SlotFree } from "./slots.ts";
+import {
+  narrowMcpTools,
+  narrowTools,
+  type AgentToolFilter,
+  type McpToolEntry,
+} from "./tool-filter.ts";
 
 /** The default limit of one agent step. */
 export const DEFAULT_AGENT_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -50,6 +57,8 @@ export type AgentInput = {
   agent: string | null;
   /** The environment named by the step, or null to keep the session's environment. */
   environment: JsonValue;
+  /** The step's own narrowing of its agent's tools, stored with the request. */
+  filter?: AgentToolFilter;
   timeoutMs: number;
 };
 
@@ -59,11 +68,12 @@ export type AgentState =
   | { phase: "verify"; deadline: number }
   | { phase: "read"; attempt: number; deadline: number };
 
-/** The tool plan of one step: the exact extensions and tools its conversation is offered. */
+/** The tool plan of one step: the exact extensions and tools its conversation is offered, and its ignored entries. */
 type ToolPlan = {
   extensions: ReturnType<typeof extensionList>;
   tools: ToolRegistration[];
   names: string[];
+  unmatched: string[];
 };
 
 function extensionList(hasEnvironment: boolean, host: AgentHost, finish: DeclaredFinish) {
@@ -82,27 +92,46 @@ function environmentTools(definition: AgentDefinition, host: AgentHost): ToolReg
   return tools;
 }
 
+/** The MCP servers a narrowed selection keeps; a server with no kept tool is not required. */
+function mcpServers(entries: readonly McpToolEntry[]): Record<string, readonly string[]> {
+  const servers: Record<string, readonly string[]> = {};
+  for (const entry of entries) servers[entry.server] = [...(servers[entry.server] ?? []), entry.tool];
+  return servers;
+}
+
 function planOf(
   definition: AgentDefinition,
   hasEnvironment: boolean,
   host: AgentHost,
   finish: DeclaredFinish,
+  filter: AgentToolFilter | undefined,
 ): ToolPlan {
-  const mcpTools = host.mcp?.toolsFor(definition) ?? [];
-  const tools = [
+  const entries = host.mcp?.entriesFor(definition) ?? [];
+  // Only the agent's own host tools, reminder tools and environment tools can be narrowed; finish and give_up stay.
+  const narrowable = [
     ...definition.tools,
+    ...(definition.reminders ? REMINDER_TOOLS : []),
+    ...(hasEnvironment ? environmentTools(definition, host) : []),
+  ];
+  const narrowed =
+    filter?.tools === undefined ? { tools: narrowable, unmatched: [] } : narrowTools(narrowable, filter.tools);
+  const narrowedMcp =
+    filter?.mcp === undefined ? { entries, unmatched: [] } : narrowMcpTools(entries, filter.mcp);
+  const tools = [
+    ...narrowed.tools,
     finish.tool,
     GiveUpTool,
-    ...(hasEnvironment ? environmentTools(definition, host) : []),
-    ...mcpTools,
+    ...narrowedMcp.entries.map((entry) => entry.registration),
   ];
   return {
     extensions: [
       ...extensionList(hasEnvironment, host, finish),
-      ...(mcpTools.length > 0 && host.mcp !== undefined ? [host.mcp.extension] : []),
+      ...(definition.reminders ? [ReminderExtension] : []),
+      ...(narrowedMcp.entries.length > 0 && host.mcp !== undefined ? [host.mcp.extension] : []),
     ],
     tools,
     names: tools.map((tool) => tool.name),
+    unmatched: [...narrowed.unmatched, ...narrowedMcp.unmatched],
   };
 }
 
@@ -151,6 +180,7 @@ async function prepare(
   hostId: string,
   scope: EnvironmentScope,
 ): Promise<Prepared | { problem: string }> {
+  const filter = input.filter;
   const host = agentHost(hostId);
   if (host === undefined) {
     return { problem: `The host that owns agent step "${input.key}" is not open` };
@@ -180,7 +210,12 @@ async function prepare(
       return { problem: `Environment of session "${input.session}" is refused: ${problem}` };
     }
   }
-  const mcpProblem = host.mcp?.checkEnvironment(definition, environment);
+  // Only the servers this step still offers are checked: a filtered-out server is not required (rule 9/I18).
+  const mcpDefinition =
+    filter?.mcp === undefined || host.mcp === undefined
+      ? definition
+      : { mcp: mcpServers(narrowMcpTools(host.mcp.entriesFor(definition), filter.mcp).entries) };
+  const mcpProblem = host.mcp?.checkEnvironment(mcpDefinition, environment);
   if (mcpProblem !== undefined) {
     return { problem: `MCP of session "${input.session}" is refused: ${mcpProblem}` };
   }
@@ -369,7 +404,7 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
       const deadline = now + task.input.timeoutMs;
       // The extension is registered before the commit that selects it, so the model is never offered a name that is skipped.
       const finish = prepared.host.finishes.adopt(task.id, task.input.schema);
-      const plan = planOf(prepared.definition, prepared.environment !== null, prepared.host, finish);
+      const plan = planOf(prepared.definition, prepared.environment !== null, prepared.host, finish, task.input.filter);
       await runtime.commit(async (tx) => {
         const current = await tx.doc(SessionDoc, task.input.conversationId);
         current.agent = prepared.definition.name;
@@ -378,6 +413,7 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
         current.tools = [...plan.names];
         current.environment = copyJson(prepared.environment);
         current.hostId = limits.hostId;
+        current.step = task.input.key;
         await configure(tx, task.input.conversationId, {
           model: prepared.model,
           thinkingLevel: prepared.definition.thinking,

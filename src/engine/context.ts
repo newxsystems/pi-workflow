@@ -39,6 +39,13 @@ export type AgentOptions<S extends Schema> = {
   session?: string;
   /** A plain environment reference stored with the session in the commit that creates it. */
   environment?: { readonly kind: string; readonly [key: string]: JsonValue };
+  /**
+   * Narrows the agent's host tools, environment tools and reminder tools; `[]` removes them all. `finish` and
+   * `give_up` stay. Wildcards: `*` matches any run of characters.
+   */
+  tools?: readonly string[];
+  /** Narrows the agent's MCP tools, as `<server>.<tool pattern>`; the server must match exactly. */
+  mcp?: readonly string[];
   /** Tags for the session conversation, written when it is created. */
   tags?: Record<string, string>;
   /** Limit of this agent step; the default is one hour. */
@@ -50,9 +57,16 @@ export type AgentOperation = <S extends Schema>(key: string, options: AgentOptio
 /** The result of waiting for an outside event. */
 export type EventResult<T = JsonValue> = { kind: "value"; value: T } | { kind: "expired" };
 
+/** Options of a wait. */
 export type WaitOptions<S extends Schema> = {
   schema?: S;
   timeoutMs?: number;
+};
+
+/** Options of `ctx.checkpoint`. An environment makes it a directory checkpoint of that workspace. */
+export type CheckpointOptions = {
+  /** The workspace to snapshot; a kind whose every execution gets its own, empty workspace names it. */
+  environment?: EnvironmentReference;
 };
 
 export type WaitOperation = <S extends Schema = Schema<JsonValue>>(
@@ -76,6 +90,13 @@ export type WorkflowContext = {
   readonly child: ChildOperation;
   readonly waitFor: WaitOperation;
   readonly sleep: (key: string, ms: number) => Promise<void>;
+  /** A named point a branch can start from, and with an environment also a snapshot of that workspace. */
+  readonly checkpoint: (key: string, options?: CheckpointOptions) => Promise<void>;
+  /**
+   * Marks this execution so its snapshot data is removed when it completes; a second call in one run does nothing.
+   * A failed or cancelled run keeps its data, because that is the one most likely to be branched.
+   */
+  readonly discardSnapshots: () => Promise<void>;
   /** Adds or changes tags on this run; a replay writes only a changed value. */
   readonly tag: (tags: Record<string, string>) => void;
   /** One event-log entry, written once under an operation key. */
