@@ -215,7 +215,8 @@ those files. A call interrupted by a crash is reported to the model as interrupt
 
 An agent defined with `reminders: true` gets `remind`, `cancel_reminder` and `list_reminders`. It can set a reminder,
 keep working and end its turn; no slot is held while it waits. When the time comes, the agent is woken in the same
-session with its tools (a busy session queues the turn). A run whose workflow returned waits for its pending reminders;
+session with its tools (a busy session queues the turn). When every agent slot is taken, a due reminder turn waits
+ahead of ordinary steps, behind only reminder turns that were due before it. A run whose workflow returned waits for its pending reminders;
 a failed or cancelled run cancels them. Limits: 20 pending and 200 in all per run, at most 30 days ahead.
 
 ```ts

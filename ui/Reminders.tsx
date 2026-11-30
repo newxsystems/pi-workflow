@@ -1,5 +1,6 @@
-// The session footer's reminder count, with a hover card listing each pending reminder, its time and the time left.
-import { useEffect, useState } from "react";
+// The session's reminders in the UI: the footer's count with a hover card listing each pending reminder, its time and
+// the time left, and the trigger section in a `remind` call's detail in the activity panel.
+import { createContext, useContext, useEffect, useState } from "react";
 import type { ReminderRow } from "./data.ts";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./HoverCard.tsx";
 
@@ -65,5 +66,52 @@ export function Reminders({ reminders }: { reminders: readonly ReminderRow[] }) 
         <ReminderList reminders={reminders} />
       </HoverCardContent>
     </HoverCard>
+  );
+}
+
+/** This session's reminders by id, every status, for the activity panel; the session screen provides it. */
+export const SessionReminders = createContext<ReadonlyMap<string, ReminderRow>>(new Map());
+
+/** The reminder a successful `remind` call set, from its output `Reminder set: {"reminderId":…,"at":…}`. */
+function setBy(output: string): { id: string; at: number } | undefined {
+  const start = output.indexOf("{");
+  if (start === -1) return undefined;
+  try {
+    const value = JSON.parse(output.slice(start)) as { reminderId?: unknown; at?: unknown }; // the tool's own JSON
+    if (typeof value.reminderId !== "string" || typeof value.at !== "string") return undefined;
+    const at = Date.parse(value.at);
+    return Number.isNaN(at) ? undefined : { id: value.reminderId, at };
+  } catch {
+    return undefined;
+  }
+}
+
+function TriggerText({ id, at }: { id: string; at: number }) {
+  const now = useNow();
+  const record = useContext(SessionReminders).get(id);
+  const due = record?.dueAt ?? at;
+  const status = record?.status ?? (due > now ? "pending" : undefined);
+  const state =
+    status === "fired" ? "fired" : status === "cancelled" ? "cancelled" : status === "pending" ? left(due - now) : "due";
+  return (
+    <div className="reminder-trigger">
+      <span className="reminder-trigger-time">{clock(due)}</span>
+      <span className="reminder-trigger-state" data-status={status ?? "unknown"}>
+        {state}
+      </span>
+    </div>
+  );
+}
+
+/** A `remind` call's detail section: when it triggers and how long is left, or that it fired or was cancelled. */
+export function ReminderTrigger({ name, output, failed }: { name: string; output: string; failed: boolean }) {
+  if (name !== "remind" || failed) return null;
+  const reminder = setBy(output);
+  if (reminder === undefined) return null;
+  return (
+    <section className="detail-section">
+      <p className="detail-label">Triggers</p>
+      <TriggerText id={reminder.id} at={reminder.at} />
+    </section>
   );
 }

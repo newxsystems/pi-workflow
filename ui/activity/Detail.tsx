@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { CodeBlock } from "../Code.tsx";
 import type { ShownImage } from "../runtime/entry-images.ts";
 import { Markdown } from "../Markdown.tsx";
+import { ReminderTrigger } from "../Reminders.tsx";
 import type { Step } from "./model.ts";
 
 /** A quiet line: what a section lacks, how a call ended. */
@@ -110,6 +111,7 @@ function GenericDetail({ step }: { step: Step }) {
   const { tool } = step;
   return (
     <>
+      <ReminderTrigger name={tool.name} output={tool.output} failed={step.status !== "done"} />
       <InputOutput
         input={<CodeBlock code={JSON.stringify(tool.args, null, 2)} language="json" />}
         output={

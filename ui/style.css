@@ -1597,3 +1597,22 @@ button.history-edge:disabled {
   color: var(--working);
   text-align: right;
 }
+/* The trigger section in a `remind` call's detail: the time and what is left, in a box like the output's. */
+.reminder-trigger {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--radius);
+  background: var(--code);
+  font-family: var(--mono);
+  font-size: var(--fs-code);
+}
+.reminder-trigger-state {
+  color: var(--working);
+  white-space: nowrap;
+}
+.reminder-trigger-state:not([data-status="pending"]) {
+  color: var(--muted);
+}

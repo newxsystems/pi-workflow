@@ -18,6 +18,7 @@ import {
   type SessionsResult,
   usePoll,
 } from "../data.ts";
+import { SessionReminders } from "../Reminders.tsx";
 import { SessionStats } from "../SessionStats.tsx";
 import { FillGap, Messages, rowEstimates, transcriptRows } from "../Messages.tsx";
 import { buildTranscript, type Item } from "../transcript.ts";
@@ -42,10 +43,12 @@ export function Session({ conversation }: { conversation: number }) {
     executionId === undefined ? "" : `session-reminders:${executionId}`,
     (signal) => getJson<Execution>(`/runs/${String(executionId)}`, signal),
   );
-  const reminders = useMemo(
-    () => (own === undefined || tree.data === undefined ? [] : pendingReminders(tree.data.runs, own.runId, own.session)),
+  const all = useMemo(
+    () => (own === undefined || tree.data === undefined ? [] : sessionReminders(tree.data.runs, own.runId, own.session)),
     [tree.data, own?.runId, own?.session],
   );
+  const reminders = useMemo(() => all.filter((reminder) => reminder.status === "pending"), [all]);
+  const byId = useMemo(() => new Map(all.map((reminder) => [reminder.id, reminder])), [all]);
   const sessionContext = usePoll(
     `session-context:${conversation}`,
     (signal) => getJson<SessionContext>(`/sessions/${String(conversation)}/context`, signal),
@@ -146,65 +149,67 @@ export function Session({ conversation }: { conversation: number }) {
         : "start";
 
   return (
-    <section className="session">
-      <header className="session-head">
-        <nav className="crumbs">
-          <a href="/ui/">Executions</a>
-          <span>/</span>
-          {executionId !== undefined && (
-            <>
-              <a href={`/ui/e/${executionId}`}>Execution {executionId}</a>
-              <span>/</span>
-            </>
+    <SessionReminders.Provider value={byId}>
+      <section className="session">
+        <header className="session-head">
+          <nav className="crumbs">
+            <a href="/ui/">Executions</a>
+            <span>/</span>
+            {executionId !== undefined && (
+              <>
+                <a href={`/ui/e/${executionId}`}>Execution {executionId}</a>
+                <span>/</span>
+              </>
+            )}
+            <span>Session {conversation}</span>
+          </nav>
+          {own !== undefined && (
+            <span className="quiet">
+              agent {own.agent === null ? "-" : agentLabel(own.agent)} · model {own.model === null ? "-" : `${own.model.provider}/${own.model.modelId}`}
+            </span>
           )}
-          <span>Session {conversation}</span>
-        </nav>
-        {own !== undefined && (
-          <span className="quiet">
-            agent {own.agent === null ? "-" : agentLabel(own.agent)} · model {own.model === null ? "-" : `${own.model.provider}/${own.model.modelId}`}
-          </span>
+        </header>
+        {(streamFailure !== undefined || actionError !== undefined) && (
+          <p className="notice error">{actionError ?? streamFailureText(streamFailure)}</p>
         )}
-      </header>
-      {(streamFailure !== undefined || actionError !== undefined) && (
-        <p className="notice error">{actionError ?? streamFailureText(streamFailure)}</p>
-      )}
-      <div className="session-body">
-        <div className="scroller transcript" ref={scroll.scroller}>
-          {build === undefined ? (
-            <p className="quiet centered">
-              {streamFailure?.kind === "missing" || streamFailure?.kind === "unauthorized"
-                ? "Could not open the session."
-                : "Loading…"}
-            </p>
-          ) : (
-            <FillGap value={fillGap}>
-              <Messages
-                transcript={build}
-                rows={rows}
-                list={scroll.list}
-                range={scroll.range}
-                earlier={earlier}
-                onEarlier={onEarlier}
-              />
-            </FillGap>
-          )}
+        <div className="session-body">
+          <div className="scroller transcript" ref={scroll.scroller}>
+            {build === undefined ? (
+              <p className="quiet centered">
+                {streamFailure?.kind === "missing" || streamFailure?.kind === "unauthorized"
+                  ? "Could not open the session."
+                  : "Loading…"}
+              </p>
+            ) : (
+              <FillGap value={fillGap}>
+                <Messages
+                  transcript={build}
+                  rows={rows}
+                  list={scroll.list}
+                  range={scroll.range}
+                  earlier={earlier}
+                  onEarlier={onEarlier}
+                />
+              </FillGap>
+            )}
+          </div>
+          <ActivityLayer rows={rows} />
         </div>
-        <ActivityLayer rows={rows} />
-      </div>
-      <SessionStats usage={own?.usage} latestUsage={latestUsage} context={sessionContext.data} reminders={reminders} />
-    </section>
+        <SessionStats usage={own?.usage} latestUsage={latestUsage} context={sessionContext.data} reminders={reminders} />
+      </section>
+    </SessionReminders.Provider>
   );
 }
 
-/** The pending reminders of one session of one run, in due order; a run's reminders name the session that set them. */
-function pendingReminders(runs: readonly ExecutionRun[], runId: number, session: string): ReminderRow[] {
+/** Every reminder of one session of one run, in due order; a run's reminders name the session that set them. */
+function sessionReminders(runs: readonly ExecutionRun[], runId: number, session: string): ReminderRow[] {
   for (const run of runs) {
     if (run.id === runId) {
       return (run.reminders ?? [])
-        .filter((reminder) => reminder.status === "pending" && reminder.session === session)
+        .filter((reminder) => reminder.session === session)
         .sort((left, right) => left.dueAt - right.dueAt);
     }
-    const found = pendingReminders(run.children, runId, session);
+    const found = sessionReminders(run.children, runId, session);
     if (found.length > 0) return found;
   }
   return [];

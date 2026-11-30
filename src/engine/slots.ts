@@ -1,4 +1,4 @@
-// Durable, first-come-first-served agent slots shared by every run in one database.
+// Durable agent slots shared by every run in one database: first come, first served, reminder turns first.
 import type { TaskId, Tx } from "@earendil-works/pi-durable";
 import { defineDoc, defineSignal } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
@@ -8,8 +8,21 @@ export const SLOT_RECHECK_MS = 1_000;
 
 export type SlotState = {
   holders: TaskId[];
-  queue: { id: TaskId; key: string }[];
+  queue: SlotEntry[];
 };
+
+/** One queued turn; `reminder` marks a reminder turn, which waits ahead of ordinary steps (absent in older entries). */
+export type SlotEntry = { id: TaskId; key: string; reminder?: true };
+
+/**
+ * Where a turn joins the queue: a reminder turn goes after the reminder turns already waiting and before every
+ * ordinary step, so a due reminder does not wait behind a backlog; an ordinary step goes to the end.
+ */
+export function enqueue(queue: readonly SlotEntry[], entry: SlotEntry): SlotEntry[] {
+  if (entry.reminder !== true) return [...queue, entry];
+  const at = queue.findIndex((candidate) => candidate.reminder !== true);
+  return at === -1 ? [...queue, entry] : [...queue.slice(0, at), entry, ...queue.slice(at)];
+}
 
 /** Session-scoped, so the limit is global for this database. */
 export const Slots = defineDoc<SlotState>({

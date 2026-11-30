@@ -32,8 +32,9 @@ import { isEnvironmentReference, sameJson, type EnvironmentScope } from "./envir
 import type { DeclaredFinish } from "./finish-tools.ts";
 import { forgetOpenStep, rememberOpenStep } from "./open-steps.ts";
 import { REMINDER_TOOLS, ReminderExtension } from "./reminder-tools.ts";
+import { isReminderKey } from "./reminders.ts";
 import { SessionDoc, type SessionDocState } from "./session-doc.ts";
-import { HostLimits, releaseSlot, SLOT_RECHECK_MS, Slots, SlotFree } from "./slots.ts";
+import { enqueue, HostLimits, releaseSlot, SLOT_RECHECK_MS, type SlotEntry, Slots, SlotFree } from "./slots.ts";
 import {
   narrowMcpTools,
   narrowTools,
@@ -336,7 +337,7 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
           const record = await tx.task(holder);
           if (record !== undefined && record.state.status !== "terminal") holders.push(holder);
         }
-        const queue: { id: TaskId; key: string }[] = [];
+        const queue: SlotEntry[] = [];
         for (const entry of slots.queue) {
           const record = await tx.task(entry.id);
           if (record !== undefined && record.state.status !== "terminal") queue.push(entry);
@@ -363,12 +364,15 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
         if (holders.length < limit && first !== undefined) {
           await tx.signal(first.id, SlotFree, first.key, {});
         }
-        // A signal key serves one wait, so every recheck sleeps on a new key. A recheck keeps its place.
-        const entry = { id: task.id, key: `slot-${n}` };
+        // A signal key serves one wait, so every recheck sleeps on a new key. A recheck keeps its place; a reminder turn
+        // joins ahead of ordinary steps, so a due reminder does not wait behind the whole backlog.
+        const entry: SlotEntry = isReminderKey(task.input.key)
+          ? { id: task.id, key: `slot-${n}`, reminder: true }
+          : { id: task.id, key: `slot-${n}` };
         const position = queue.findIndex((candidate) => candidate.id === task.id);
         slots.queue =
           position === -1
-            ? [...queue, entry]
+            ? enqueue(queue, entry)
             : queue.map((candidate) => (candidate.id === task.id ? entry : candidate));
         return {
           status: "sleeping",
