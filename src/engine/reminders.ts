@@ -64,9 +64,17 @@ export function isReminderKey(key: string): boolean {
 /** The answer schema of every reminder turn. */
 export const ReminderAnswer = obj({ summary: str() });
 
-/** The prompt of a reminder turn: when it was set, what the clock says now, and the note. */
+/**
+ * The prompt of a reminder turn: when it was set, what the clock says now, and the note. It names the answer shape,
+ * because the session's earlier steps finished with their own schema and the model tends to repeat that one.
+ */
 export function reminderPrompt(record: ReminderRecord, now: number): string {
-  return `Reminder you set at ${clock(record.setAt)} (now ${clock(now)}): ${record.note}`;
+  return (
+    `Reminder you set at ${clock(record.setAt)} (now ${clock(now)}): ${record.note}\n\n` +
+    `Act on it now. When you are done, call finish with {"summary": "<what you did>"}: this turn's answer has only a ` +
+    `summary field, whatever shape earlier answers in this session had. Use remind only to set a new reminder; it ` +
+    `does not answer or end this turn.`
+  );
 }
 
 /** A clock time in UTC, HH:MM; the record keeps epoch milliseconds. */

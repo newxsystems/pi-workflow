@@ -97,7 +97,8 @@ function reminderLine(record: ReminderRecord): string {
 const RemindTool = defineTool({
   name: "remind",
   description:
-    "Set a reminder for yourself. Give exactly one of inSeconds (1 to 2592000) or at (an ISO 8601 time with an " +
+    "Set a reminder for yourself. This tool only sets a reminder: it does not answer the task or end your turn, so " +
+    "call finish for that as usual. Give exactly one of inSeconds (1 to 2592000) or at (an ISO 8601 time with an " +
     "offset, not in the past, at most thirty days ahead), and a note of 1 to 2000 characters. You are woken in this " +
     "session at the due time to act on it. Cancel it with cancel_reminder before then if it is no longer needed.",
   parameters: obj({ inSeconds: opt(num()), at: opt(str()), note: opt(str()) }),
