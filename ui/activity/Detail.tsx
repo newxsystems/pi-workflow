@@ -106,7 +106,7 @@ function GiveUpDetail({ step }: { step: Step }) {
   );
 }
 
-/** The generic detail: the input as JSON, then the output and images. */
+/** The generic detail: the input as JSON, then the output, the calls it made itself, and images. */
 function GenericDetail({ step }: { step: Step }) {
   const { tool } = step;
   return (
@@ -123,8 +123,41 @@ function GenericDetail({ step }: { step: Step }) {
           </>
         }
       />
+      <NestedCalls step={step} />
       <Interrupted step={step} />
     </>
+  );
+}
+
+/** The calls a tool made itself, such as a code mode script's, while Durable still lists them. */
+function NestedCalls({ step }: { step: Step }) {
+  const nested = step.tool.nested ?? [];
+  if (nested.length === 0) return null;
+  return (
+    <DetailSection label={`Calls it made (${nested.length})`}>
+      <ul className="step-list nested-calls">
+        {nested.map((call) => (
+          <li key={call.id} data-state={call.status === "error" ? "error" : call.status}>
+            <span className="step-icon" aria-hidden="true" />
+            <span className="step-words">
+              <span className="step-name">{call.name}</span>
+              {call.error !== undefined && <span className="step-argument">{call.error}</span>}
+            </span>
+            <span className="step-end">
+              <span className="step-state" data-state={call.status === "error" ? "error" : call.status}>
+                {call.status === "error"
+                  ? "✗ failed"
+                  : call.status === "done"
+                    ? call.durationMs === undefined
+                      ? "✓"
+                      : `✓ ${call.durationMs < 1000 ? `${Math.round(call.durationMs)}ms` : `${(call.durationMs / 1000).toFixed(1)}s`}`
+                    : "● running"}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </DetailSection>
   );
 }
 

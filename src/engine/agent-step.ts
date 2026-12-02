@@ -78,9 +78,10 @@ type ToolPlan = {
 };
 
 function extensionList(hasEnvironment: boolean, host: AgentHost, finish: DeclaredFinish) {
-  return hasEnvironment
+  const list = hasEnvironment
     ? [finish.extension, AnswerExtension, host.hostTools, host.environmentTools]
     : [finish.extension, AnswerExtension, host.hostTools];
+  return host.codemode === undefined ? list : [...list, host.codemode.extension];
 }
 
 function environmentTools(definition: AgentDefinition, host: AgentHost): ToolRegistration[] {
@@ -122,6 +123,7 @@ function planOf(
     ...narrowed.tools,
     finish.tool,
     GiveUpTool,
+    ...(host.codemode === undefined ? [] : [host.codemode.tool]),
     ...narrowedMcp.entries.map((entry) => entry.registration),
   ];
   return {
@@ -131,7 +133,8 @@ function planOf(
       ...(narrowedMcp.entries.length > 0 && host.mcp !== undefined ? [host.mcp.extension] : []),
     ],
     tools,
-    names: tools.map((tool) => tool.name),
+    // A deferred tool is enabled for scripts and not offered to the model, so only the offered ones are recorded.
+    names: tools.filter((tool) => tool.deferred !== true).map((tool) => tool.name),
     unmatched: [...narrowed.unmatched, ...narrowedMcp.unmatched],
   };
 }

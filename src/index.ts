@@ -122,6 +122,7 @@ export type {
   McpStdioDefinition,
 } from "./host/mcp/definitions.ts";
 export type { McpOptions, McpRuntime } from "./host/mcp/runtime.ts";
+export type { CodemodeOptions, CodemodeRuntime } from "./host/codemode.ts";
 export type { McpServerState } from "./host/mcp/manager.ts";
 export type { AgentMcp } from "./engine/agents.ts";
 export { openModels } from "./host/models.ts";

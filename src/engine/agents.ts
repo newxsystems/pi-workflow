@@ -138,6 +138,8 @@ export type AgentHost = {
   readonly snapshotCaptured?: (executionId: number, captured: SnapshotCapture) => void;
   /** The host's locked MCP tools, when it has MCP servers. */
   readonly mcp?: AgentMcp;
+  /** The host's code mode extension and its tool, when `openHost` was given `codemode`. */
+  readonly codemode?: { readonly extension: Extension; readonly tool: ToolRegistration };
   /** The per-schema finish extensions this host registered, and the open steps that use them. */
   readonly finishes: FinishExtensions;
   /** The resolved agent of one session conversation, read through the host's open Harness. */

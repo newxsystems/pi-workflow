@@ -211,6 +211,39 @@ of an MCP server process and the state inside a container between commands (a sh
 program). Files stay in the workspace volume, and a stopped or removed container comes back at the next operation with
 those files. A call interrupted by a crash is reported to the model as interrupted, never replayed.
 
+## Code mode
+
+An agent can be given one more tool, `codemode`, that runs model-written JavaScript in a QuickJS sandbox whose only
+capability is calling the tools the step already enables. Only the script's output reaches the model.
+
+```ts
+export default defineApp({
+  // …database, workflows, models, http, mcp
+  codemode: {},                 // {} or { memoryLimitBytes, inlineBudget }
+  agents: [defineAgent({ name: "coder", mcp: { playwright: "*" } })],
+});
+```
+
+- **It is off without the option.** The option's presence turns it on for the whole host; there is no per-agent or
+  per-step switch.
+- **MCP tools become deferred while it is on.** A step still enables the tools its `mcp` filter keeps, so a script calls
+  them as `tools.mcp__playwright__browser_navigate({ url })`, and finds them with `searchTools()`, `describeTool()` and
+  `ALL_TOOLS`. The model is not offered them, so they cost no prompt: 100 servers no longer means thousands of schemas
+  in every request. `sessions` therefore lists only the tools the model is offered.
+- **Nested calls are durable.** Each call a script makes is its own Durable task with its own record; a crash replays the
+  script from stored results and reattaches the calls instead of repeating them. A call that was interrupted is
+  interrupted, never replayed twice.
+- **The session screen shows them live.** While a script runs, the activity row names the call it is on, and the step's
+  detail lists the calls it made with their state and time. Durable drops those live slots when the script settles, so
+  they are a live view, not history; the script's own output and the transcript remain.
+- Scripts also reach non-chat models with `models.classify()` and `models.generateImages()`, using the host's
+  credentials and counting toward the session cost.
+- `memoryLimitBytes` caps one script's heap (default 256 MiB); `inlineBudget` caps the tool declarations in the
+  `codemode` section (Durable's default 3000 estimated tokens).
+
+Run `examples/21-codemode.ts` to see it: the same Playwright server as example 20, deferred, with `pnpm check`-clean
+UI code showing each nested call.
+
 ## Reminders
 
 An agent defined with `reminders: true` gets `remind`, `cancel_reminder` and `list_reminders`. It can set a reminder,

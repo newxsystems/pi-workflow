@@ -269,7 +269,26 @@ const sameTool = (one: ToolView, other: ToolView): boolean =>
     one.durationMs === other.durationMs &&
     one.images.length === other.images.length &&
     one.images.every((image, index) => image === other.images[index]) &&
+    sameNested(one.nested, other.nested) &&
     JSON.stringify(one.args) === JSON.stringify(other.args));
+
+const sameNested = (one: ToolView["nested"], other: ToolView["nested"]): boolean =>
+  one === other ||
+  (one !== undefined &&
+    other !== undefined &&
+    one.length === other.length &&
+    one.every((call, index) => {
+      const that = other[index];
+      return (
+        that !== undefined &&
+        call.id === that.id &&
+        call.name === that.name &&
+        call.status === that.status &&
+        call.output === that.output &&
+        call.error === that.error &&
+        call.durationMs === that.durationMs
+      );
+    }));
 
 const sameStep = (step: Step, same: Step): boolean =>
   step.id === same.id && step.status === same.status && sameTool(step.tool, same.tool);
@@ -446,9 +465,12 @@ export function describe(step: Step): Described {
   };
 }
 
-/** A step for the ticker: its label in the present tense while it runs. */
+/** A step for the ticker: its label in the present tense while it runs, and a nested call's while it makes one. */
 export function live(step: Step): Label {
   if (step.status === "running") {
+    // A script can run for minutes; the ticker names the call it is on, not the script that makes it.
+    const running = step.tool.nested?.findLast((call) => call.status === "running");
+    if (running !== undefined) return { kind: "tool", verb: running.name };
     if (step.tool.name === "finish") return { kind: "handoff", verb: "Finishing" };
     if (step.tool.name === "give_up") return { kind: "tool", verb: "Giving up" };
   }

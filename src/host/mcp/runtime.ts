@@ -38,6 +38,8 @@ export type BuildMcpOptions = {
   hostToolNames: readonly string[];
   environments: ReadonlyMap<string, EnvironmentDefinition>;
   databaseId: string;
+  /** Code mode is on: a step enables these tools and a script calls them, but the model is not offered them. */
+  deferred: boolean;
   report: (server: string, error: unknown) => void;
 };
 
@@ -89,7 +91,7 @@ export async function buildMcpRuntime(build: BuildMcpOptions): Promise<McpRuntim
   for (const [server, entry] of Object.entries(active.servers)) {
     const perTool = new Map<string, ToolRegistration>();
     for (const locked of entry.tools) {
-      const tool = mcpTool(server, locked, manager, named.names.get(server)?.get(locked.name) ?? locked.name);
+      const tool = mcpTool(server, locked, manager, named.names.get(server)?.get(locked.name) ?? locked.name, build.deferred);
       perTool.set(locked.name, tool);
       allTools.push(tool);
     }
@@ -147,12 +149,15 @@ function mcpTool(
   locked: McpLockedTool,
   manager: McpManager,
   name: string,
+  deferred: boolean,
 ): ToolRegistration {
   const parameters = normalizeMcpInputSchema(locked.inputSchema as Record<string, unknown>); // the lock holds an object schema
   return defineTool({
     name,
     description: locked.description === "" ? `MCP tool ${server}/${locked.name}` : locked.description,
     parameters,
+    // With code mode a script finds and calls these; the model is not offered them, so they cost no prompt.
+    ...(deferred ? { deferred: true as const } : {}),
     // Not replay-safe, whatever annotations the server claims: a crash must not repeat the call.
     async execute(args, api, context) {
       const session: Readonly<SessionDocState> | undefined = await sessionOf(api, context);

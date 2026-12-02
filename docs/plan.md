@@ -34,6 +34,7 @@ Not goals for now: several machines, hot reload of workflow code, pi CLI extensi
 | D10 | Every fact is written by the engine in the commit that makes it true. Search data is a copy that can be rebuilt. | Durable drops a task's checkpoint and memos when it ends; history that was not recorded cannot be recovered. |
 | D11 | No tests. Quality comes from review by reading, type checks, and running the examples. | Owner decision. |
 | D12 | A run that completes cancels its leftover work (for example the loser of a `Promise.race`). Since MR, a run whose workflow returned first waits for its pending reminders; failure and cancel still cancel them. | Owner decision. Otherwise the run and its parent stay `running` until that work ends by itself. |
+| D13 | Code mode is one host option, off by default. While it is on, MCP tools are deferred and reached from scripts; no per-agent toggle, and Durable's `tool_search` is not installed. | The token win and the way to call a deferred tool must be the same switch, or a host pays either the schemas or the discovery twice. |
 
 ## 3. How it works
 
@@ -278,6 +279,14 @@ Approved by the owner on 2026-11-30; starts after MB1 is accepted, before MB2. A
 reserved `wf:` key and then starts a reminder turn in the same session. No slot is held while waiting. Changes: a run whose
 workflow returned completes only when no reminder is pending (D12 applies to failure and cancel only); I16 adds the three
 tools for such agents; one live turn per session queues a reminder turn instead of refusing it.
+
+### MC Code mode — done (2026-12-02), `docs/tasks/mc1-codemode.md`
+
+`openHost({ codemode })` installs Durable's `codemode` tool over one QuickJS sandbox per host. While it is on, MCP tools
+are deferred: a step enables them and a script calls them, but the model is offered none of them, which is what makes a
+host with many MCP servers affordable. Nested calls are durable (journaled and replayed, never repeated), and the session
+screen shows them while the script runs. Off by default; nothing changes without the option. New pinned dependency:
+`@earendil-works/pi-codemode@1.6.0`.
 
 ### M7 Port `crm-research`
 

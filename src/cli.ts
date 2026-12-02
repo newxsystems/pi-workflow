@@ -270,6 +270,7 @@ async function serveApp(args: string[]): Promise<void> {
       agents: [...app.agents],
       environments: { ...app.environments },
       ...(app.mcp === undefined ? {} : { mcp: app.mcp }),
+      ...(app.codemode === undefined ? {} : { codemode: app.codemode }),
       schedules: [...app.schedules],
       models: app.models,
       defaultModel: app.defaultModel,

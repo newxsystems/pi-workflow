@@ -26,6 +26,17 @@ function shownStatus(status: "pending" | "running" | "sleeping" | "waiting"): To
   return status === "sleeping" || status === "waiting" ? "running" : status;
 }
 
+/** One nested call a running tool made, as the live view shows it while it runs. */
+export type NestedView = {
+  id: string;
+  name: string;
+  status: ToolStatus;
+  args: Record<string, unknown>;
+  output: string;
+  error?: string;
+  durationMs?: number;
+};
+
 export type ToolView = {
   id: string;
   name: string;
@@ -38,6 +49,8 @@ export type ToolView = {
   durationMs?: number;
   /** When the call started, in ms: its result's time less its duration; absent until it has a result. */
   at?: number;
+  /** Calls this tool made itself (a code mode script), while Durable still lists them. */
+  nested?: NestedView[];
 };
 
 export type Item =
@@ -284,6 +297,8 @@ export function buildTranscript(view: TranscriptView, filling: ReadonlySet<strin
           const slot = slots.get(call.id);
           return [result, slot, result || slot ? undefined : busy && current];
         }),
+        // The live slots keep their identity while unchanged, so nested calls rebuild the row only when they change.
+        live?.nestedTools,
       ];
       const [item] = cachedItems(entry, inputs, () => [
         { ...assistantItem(responseKey(message), message, calls, current), entryId: entry.id },
@@ -310,11 +325,14 @@ export function buildTranscript(view: TranscriptView, filling: ReadonlySet<strin
     const tools = calls.map((part): ToolView => {
       const result = results.get(part.id);
       const slot = slots.get(part.id);
+      const nested = nestedOf(part.id, live);
+      const withNested = nested.length === 0 ? {} : { nested };
       if (result)
         return {
           ...resultTool(result, part.name),
           args: part.arguments,
           ...(slot?.output && !text(result.content) ? { output: slot.output } : {}),
+          ...withNested,
         };
       const status: ToolStatus = slot
         ? slot.status === "done"
@@ -331,9 +349,30 @@ export function buildTranscript(view: TranscriptView, filling: ReadonlySet<strin
         output: slot?.output ?? "",
         ...(slot?.details === undefined ? {} : { details: slot.details }),
         images: [],
+        ...withNested,
       };
     });
     return { type: "assistant", key, message, tools, streaming: false };
+  }
+
+  /** A call's own nested calls, from the live document; the parent's ID prefixes theirs, so a chain is found too. */
+  function nestedOf(callId: string, state: LiveState | undefined): NestedView[] {
+    const slots = state?.nestedTools ?? [];
+    const views: NestedView[] = [];
+    for (const slot of slots) {
+      if (slot.parentCallId !== callId && !slot.callId.startsWith(`${callId}/`)) continue;
+      views.push({
+        id: slot.callId,
+        name: slot.name,
+        status:
+          slot.summary?.isError === true ? "error" : slot.status === "done" ? "done" : shownStatus(slot.status),
+        args: slot.arguments as Record<string, unknown>, // the slot's arguments are a JSON object
+        output: slot.output ?? "",
+        ...(slot.summary?.error === undefined ? {} : { error: slot.summary.error }),
+        ...(slot.summary?.durationMs === undefined ? {} : { durationMs: slot.summary.durationMs }),
+      });
+    }
+    return views;
   }
   const partial = live?.generation?.message as unknown as AssistantMessage | undefined; // the live partial is an assistant message
   if (partial) {

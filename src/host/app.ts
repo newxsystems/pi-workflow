@@ -5,6 +5,7 @@ import type { AgentDefinition } from "../engine/agents.ts";
 import type { Workflow } from "../engine/context.ts";
 import type { EnvironmentDefinition } from "../engine/environments.ts";
 import type { McpOptions } from "./mcp/runtime.ts";
+import type { CodemodeOptions } from "./codemode.ts";
 import type { ScheduleDefinition } from "../triggers/schedule.ts";
 import type { WebhookDefinition } from "../triggers/webhook.ts";
 import type { WebUi } from "./http.ts";
@@ -23,6 +24,7 @@ export type AppDefinition = {
   readonly agents?: readonly AgentDefinition[];
   readonly environments?: Readonly<Record<string, EnvironmentDefinition>>;
   readonly mcp?: McpOptions;
+  readonly codemode?: CodemodeOptions;
   readonly webhooks?: readonly WebhookDefinition[];
   readonly schedules?: readonly ScheduleDefinition[];
   readonly models: Models;
@@ -40,6 +42,7 @@ export type App = {
   readonly agents: readonly AgentDefinition[];
   readonly environments: Readonly<Record<string, EnvironmentDefinition>>;
   readonly mcp?: McpOptions;
+  readonly codemode?: CodemodeOptions;
   readonly webhooks: readonly WebhookDefinition[];
   readonly schedules: readonly ScheduleDefinition[];
   readonly models: Models;
@@ -59,6 +62,7 @@ export function defineApp(definition: AppDefinition): App {
     ...(definition.mcp === undefined
       ? {}
       : { mcp: { lock: definition.mcp.lock, ...(definition.mcp.authFile === undefined ? {} : { authFile: definition.mcp.authFile }), servers: { ...definition.mcp.servers } } }),
+    ...(definition.codemode === undefined ? {} : { codemode: { ...definition.codemode } }),
     webhooks: [...(definition.webhooks ?? [])],
     schedules: [...(definition.schedules ?? [])],
     models: definition.models,
@@ -85,6 +89,7 @@ export function isApp(value: unknown): value is App {
   if (!Array.isArray(app.workflows) || !Array.isArray(app.agents)) return false;
   if (typeof app.environments !== "object" || app.environments === null || Array.isArray(app.environments)) return false;
   if (app.mcp !== undefined && !isMcpOptions(app.mcp)) return false;
+  if (app.codemode !== undefined && !isCodemodeOptions(app.codemode)) return false;
   if (!Array.isArray(app.webhooks) || !Array.isArray(app.schedules)) return false;
   if (typeof app.models !== "object" || app.models === null) return false;
   if (!isModelRef(app.defaultModel)) return false;
@@ -106,6 +111,15 @@ function isMcpOptions(value: unknown): value is McpOptions {
   if (typeof mcp["lock"] !== "string" || mcp["lock"] === "") return false;
   if (mcp["authFile"] !== undefined && typeof mcp["authFile"] !== "string") return false;
   return typeof mcp["servers"] === "object" && mcp["servers"] !== null && !Array.isArray(mcp["servers"]);
+}
+
+function isCodemodeOptions(value: unknown): value is CodemodeOptions {
+  if (typeof value !== "object" || value === null) return false;
+  const codemode = value as Record<string, unknown>; // checked field by field below
+  const memory = codemode["memoryLimitBytes"];
+  if (memory !== undefined && typeof memory !== "number") return false;
+  const budget = codemode["inlineBudget"];
+  return budget === undefined || typeof budget === "number";
 }
 
 function isWebUi(value: unknown): value is WebUi {

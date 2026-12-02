@@ -1459,6 +1459,15 @@ button.history-edge:disabled {
   min-width: 0;
   max-width: 100%;
 }
+/* The calls a tool made itself: rows of the panel's own list, without the tap target's padding. */
+.nested-calls li {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: calc(var(--row) - var(--s3));
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
 .detail-section pre {
   max-width: 100%;
   overflow-x: auto;

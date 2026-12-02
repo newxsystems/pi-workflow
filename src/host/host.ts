@@ -54,6 +54,7 @@ import {
   type ScheduleDefinition,
 } from "../triggers/schedule.ts";
 import { createEnvironmentTools } from "./local-environment.ts";
+import { openCodemode, codemodeProblem, type CodemodeOptions, type CodemodeRuntime } from "./codemode.ts";
 import { checkSnapshots, createSnapshots } from "./snapshots.ts";
 import { createSnapshotRetention, type SnapshotAdmin } from "./snapshot-retention.ts";
 import { ProcessLock } from "./lock.ts";
@@ -90,6 +91,11 @@ export type HostOptions = {
   /** How long the snapshot data of an ended execution is kept, in days: 1 to 3650, 30 by default. */
   snapshotRetention?: { readonly days?: number };
   mcp?: McpOptions;
+  /**
+   * Code mode: the model writes scripts that call the step's other tools. Turns on the token-saving presentation too:
+   * MCP tools are then enabled but not offered, and a script reaches them through `tools.<name>` or `searchTools()`.
+   */
+  codemode?: CodemodeOptions;
   schedules?: readonly ScheduleDefinition[];
   models: Models;
   defaultModel: ModelRef;
@@ -145,6 +151,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
   let schedulesInstalled = false;
   let agentsInstalled = false;
   let mcpRuntime: McpRuntime | undefined;
+  let codemode: CodemodeRuntime | undefined;
   let environmentsOpened = false;
   let databaseId = "";
   const environments = new Map<string, EnvironmentDefinition>();
@@ -287,9 +294,14 @@ export async function openHost(options: HostOptions): Promise<Host> {
         hostToolNames: (hostTools.tools ?? []).map((tool) => tool.name),
         environments,
         databaseId,
+        deferred: options.codemode !== undefined,
         report: (server, error) => options.onReport?.({ kind: "mcp_error", server, error }),
       });
       registry.install(mcpRuntime.extension);
+    }
+    if (options.codemode !== undefined) {
+      codemode = await openCodemode(options.codemode);
+      registry.install(codemode.extension);
     }
     // Retention works on the durable records and the snapshot store: it is started before runs resume.
     const retention = snapshotHost === undefined
@@ -314,6 +326,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
       finishes,
       ...(snapshots === undefined ? {} : { snapshots }),
       ...(mcpRuntime === undefined ? {} : { mcp: mcpRuntime.agentMcp }),
+      ...(codemode === undefined ? {} : { codemode: { extension: codemode.extension, tool: codemode.tool } }),
       snapshotCaptured: (executionId, captured) => retention?.captured(executionId, captured),
       executionEnded: (executionId) => {
         mcpRuntime?.executionEnded(executionId);
@@ -415,6 +428,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
             try {
               await mcpRuntime?.close();
             } finally {
+              await codemode?.close().catch(() => {});
               for (const definition of environments.values()) {
                 await Promise.resolve(definition.close?.()).catch((error: unknown) => {
                   options.onReport?.({ kind: "environment_error", error });
@@ -430,6 +444,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
     };
   } catch (error) {
     if (mcpRuntime !== undefined) await mcpRuntime.close().catch(() => {});
+    if (codemode !== undefined) await codemode.close().catch(() => {});
     if (environmentsOpened) {
       for (const definition of environments.values()) await Promise.resolve(definition.close?.()).catch(() => {});
     }
@@ -483,6 +498,8 @@ function checkOptions(options: HostOptions): void {
   if (typeof options.database !== "string" || options.database === "") {
     throw new Error("openHost() needs a database path");
   }
+  const codemode = options.codemode === undefined ? undefined : codemodeProblem(options.codemode);
+  if (codemode !== undefined) throw new Error(codemode);
   const seen = new Set<string>();
   for (const workflow of options.workflows) {
     const key = `${workflow.name}@${workflow.version}`;
