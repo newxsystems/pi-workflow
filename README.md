@@ -181,7 +181,8 @@ server whose every tool a filter removes is not required for the step. Before th
 list is compared with the lock: a missing or changed tool is an error result that names `mcp pull`. Arguments are checked
 against the locked schema. Results use pi-mcp's conversion and its 20 KiB text limit; images pass as images and server
 errors are error results. A call has 60 seconds without progress and 10 minutes in all; the step's abort cancels it. MCP
-tools are not replay-safe: after a crash the model is told the call was interrupted.
+tools are not replay-safe: after a crash the model is told the call was interrupted. While code mode is on, these tools
+are deferred: a script reaches them, and the model is not offered them (see Code mode).
 
 A sandbox server needs the session's `docker` environment and exactly the server's image. A host or remote MCP server is
 a way out of the sandbox: an agent without network can still send data through it.
@@ -237,12 +238,14 @@ export default defineApp({
   detail lists the calls it made with their state and time. Durable drops those live slots when the script settles, so
   they are a live view, not history; the script's own output and the transcript remain.
 - Scripts also reach non-chat models with `models.classify()` and `models.generateImages()`, using the host's
-  credentials and counting toward the session cost.
+  credentials and counting toward the session cost. They run as Durable's internal `pi.codemode.models.*` tools, which a
+  step enables together with `codemode` and which `sessions` does not list, because the model is never offered them.
 - `memoryLimitBytes` caps one script's heap (default 256 MiB); `inlineBudget` caps the tool declarations in the
   `codemode` section (Durable's default 3000 estimated tokens).
 
-Run `examples/21-codemode.ts` to see it: the same Playwright server as example 20, deferred, with `pnpm check`-clean
-UI code showing each nested call.
+Run `examples/21-codemode.ts` to see it: the same Playwright server as example 20, deferred, with the session screen
+showing each nested call. `examples/22-codemode-fanout.ts` uses a local MCP server of made-up shops with slow lookups, so
+one script's parallel calls stay on screen long enough to watch: running calls on top, the rest behind "+N more".
 
 ## Reminders
 

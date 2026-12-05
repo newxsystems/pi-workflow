@@ -326,7 +326,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
       finishes,
       ...(snapshots === undefined ? {} : { snapshots }),
       ...(mcpRuntime === undefined ? {} : { mcp: mcpRuntime.agentMcp }),
-      ...(codemode === undefined ? {} : { codemode: { extension: codemode.extension, tool: codemode.tool } }),
+      ...(codemode === undefined ? {} : { codemode: { extension: codemode.extension, tools: codemode.tools } }),
       snapshotCaptured: (executionId, captured) => retention?.captured(executionId, captured),
       executionEnded: (executionId) => {
         mcpRuntime?.executionEnded(executionId);

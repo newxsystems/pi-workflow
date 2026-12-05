@@ -101,6 +101,11 @@ function mcpServers(entries: readonly McpToolEntry[]): Record<string, readonly s
   return servers;
 }
 
+/** Whether the model is offered the tool: not deferred, and callable by the model and not only by scripts. */
+function offered(tool: ToolRegistration): boolean {
+  return tool.deferred !== true && (tool.callers === undefined || tool.callers.includes("model"));
+}
+
 function planOf(
   definition: AgentDefinition,
   hasEnvironment: boolean,
@@ -123,7 +128,7 @@ function planOf(
     ...narrowed.tools,
     finish.tool,
     GiveUpTool,
-    ...(host.codemode === undefined ? [] : [host.codemode.tool]),
+    ...(host.codemode?.tools ?? []),
     ...narrowedMcp.entries.map((entry) => entry.registration),
   ];
   return {
@@ -133,8 +138,9 @@ function planOf(
       ...(narrowedMcp.entries.length > 0 && host.mcp !== undefined ? [host.mcp.extension] : []),
     ],
     tools,
-    // A deferred tool is enabled for scripts and not offered to the model, so only the offered ones are recorded.
-    names: tools.filter((tool) => tool.deferred !== true).map((tool) => tool.name),
+    // Only what the model is offered is recorded. A deferred MCP tool and code mode's internal `pi.codemode.models.*`
+    // tools (`callers: ["tools"]`) are enabled for scripts to call, but never offered.
+    names: tools.filter(offered).map((tool) => tool.name),
     unmatched: [...narrowed.unmatched, ...narrowedMcp.unmatched],
   };
 }

@@ -114,7 +114,7 @@ function isMcpOptions(value: unknown): value is McpOptions {
 }
 
 function isCodemodeOptions(value: unknown): value is CodemodeOptions {
-  if (typeof value !== "object" || value === null) return false;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const codemode = value as Record<string, unknown>; // checked field by field below
   const memory = codemode["memoryLimitBytes"];
   if (memory !== undefined && typeof memory !== "number") return false;

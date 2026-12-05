@@ -7,6 +7,7 @@ import type {
   EntryRecord,
   InboxState,
   LiveState,
+  NestedToolSlot,
   RunFailure,
   ToolSlot,
   TranscriptItem,
@@ -197,6 +198,42 @@ function runFailureText(failure: RunFailure): string | undefined {
   }
 }
 
+/** The nested calls under one model-issued call, and the text that changes exactly when what they show changes. */
+type NestedGroup = { views: NestedView[]; signature: string };
+
+/**
+ * `pi.live.nestedTools` grouped by the model-issued call at the root of each chain. Durable lists parents before their
+ * children, so one pass finds the root of every slot.
+ */
+function nestedByCall(slots: readonly NestedToolSlot[]): Map<string, NestedGroup> {
+  const rootOf = new Map<string, string>();
+  const groups = new Map<string, NestedGroup>();
+  for (const slot of slots) {
+    const root = rootOf.get(slot.parentCallId) ?? slot.parentCallId;
+    rootOf.set(slot.callId, root);
+    const view = nestedView(slot);
+    const group = groups.get(root) ?? { views: [], signature: "" };
+    group.views.push(view);
+    // The arguments are left out: the view does not show them.
+    group.signature += `${view.id}\u0000${view.status}\u0000${view.error ?? ""}\u0000${view.durationMs ?? ""}\u0000${view.output}\u0001`;
+    groups.set(root, group);
+  }
+  return groups;
+}
+
+/** One nested slot as the view shows it. */
+function nestedView(slot: NestedToolSlot): NestedView {
+  return {
+    id: slot.callId,
+    name: slot.name,
+    status: slot.summary?.isError === true ? "error" : slot.status === "done" ? "done" : shownStatus(slot.status),
+    args: slot.arguments as Record<string, unknown>, // the slot's arguments are a JSON object
+    output: slot.output ?? "",
+    ...(slot.summary?.error === undefined ? {} : { error: slot.summary.error }),
+    ...(slot.summary?.durationMs === undefined ? {} : { durationMs: slot.summary.durationMs }),
+  };
+}
+
 /** The display items of a conversation's transcript: its entries in ID order with each gap and its live state. */
 export function buildTranscript(view: TranscriptView, filling: ReadonlySet<string> = new Set()): Transcript {
   // Durable's built-in documents hold the states its types name; the view only types them as JSON.
@@ -214,6 +251,7 @@ export function buildTranscript(view: TranscriptView, filling: ReadonlySet<strin
     else if (message?.role === "assistant") latest = item.entry;
   }
   const slots = new Map<string, ToolSlot>((live?.tools ?? []).map((slot) => [slot.callId, slot]));
+  const nested = nestedByCall(live?.nestedTools ?? []);
   const called = new Set<string>();
   /** Keys of responses already placed: a second response in the same millisecond keys by its entry. */
   const responseKeys = new Set<string>();
@@ -295,10 +333,10 @@ export function buildTranscript(view: TranscriptView, filling: ReadonlySet<strin
         ...calls.flatMap((call) => {
           const result = results.get(call.id);
           const slot = slots.get(call.id);
-          return [result, slot, result || slot ? undefined : busy && current];
+          // Every delta of `pi.live` brings new slot objects, so the nested calls count by value: the row is rebuilt
+          // only when what it shows of them changed, and a row without nested calls keeps its item.
+          return [result, slot, result || slot ? undefined : busy && current, nested.get(call.id)?.signature];
         }),
-        // The live slots keep their identity while unchanged, so nested calls rebuild the row only when they change.
-        live?.nestedTools,
       ];
       const [item] = cachedItems(entry, inputs, () => [
         { ...assistantItem(responseKey(message), message, calls, current), entryId: entry.id },
@@ -325,8 +363,8 @@ export function buildTranscript(view: TranscriptView, filling: ReadonlySet<strin
     const tools = calls.map((part): ToolView => {
       const result = results.get(part.id);
       const slot = slots.get(part.id);
-      const nested = nestedOf(part.id, live);
-      const withNested = nested.length === 0 ? {} : { nested };
+      const views = nested.get(part.id)?.views;
+      const withNested = views === undefined ? {} : { nested: views };
       if (result)
         return {
           ...resultTool(result, part.name),
@@ -355,25 +393,6 @@ export function buildTranscript(view: TranscriptView, filling: ReadonlySet<strin
     return { type: "assistant", key, message, tools, streaming: false };
   }
 
-  /** A call's own nested calls, from the live document; the parent's ID prefixes theirs, so a chain is found too. */
-  function nestedOf(callId: string, state: LiveState | undefined): NestedView[] {
-    const slots = state?.nestedTools ?? [];
-    const views: NestedView[] = [];
-    for (const slot of slots) {
-      if (slot.parentCallId !== callId && !slot.callId.startsWith(`${callId}/`)) continue;
-      views.push({
-        id: slot.callId,
-        name: slot.name,
-        status:
-          slot.summary?.isError === true ? "error" : slot.status === "done" ? "done" : shownStatus(slot.status),
-        args: slot.arguments as Record<string, unknown>, // the slot's arguments are a JSON object
-        output: slot.output ?? "",
-        ...(slot.summary?.error === undefined ? {} : { error: slot.summary.error }),
-        ...(slot.summary?.durationMs === undefined ? {} : { durationMs: slot.summary.durationMs }),
-      });
-    }
-    return views;
-  }
   const partial = live?.generation?.message as unknown as AssistantMessage | undefined; // the live partial is an assistant message
   if (partial) {
     let item = liveItems.get(partial);

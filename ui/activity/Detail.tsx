@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { CodeBlock } from "../Code.tsx";
 import type { ShownImage } from "../runtime/entry-images.ts";
+import type { NestedView } from "../transcript.ts";
 import { Markdown } from "../Markdown.tsx";
 import { ReminderTrigger } from "../Reminders.tsx";
 import type { Step } from "./model.ts";
@@ -129,18 +130,39 @@ function GenericDetail({ step }: { step: Step }) {
   );
 }
 
+const NESTED_SHOWN_WHILE_RUNNING = 5;
+const NESTED_OUTPUT_CHARS = 120;
+
+/** The last line of a live output, cut to one short line: the newest text is the part still changing. */
+function oneLine(output: string): string {
+  const line = output.trim().split("\n").at(-1) ?? "";
+  return line.length > NESTED_OUTPUT_CHARS ? `${line.slice(0, NESTED_OUTPUT_CHARS - 1)}…` : line;
+}
+
+/** Running calls in the order they started, then the finished ones newest first. */
+function runningFirst(nested: readonly NestedView[]): NestedView[] {
+  const running = nested.filter((call) => call.status === "running" || call.status === "pending");
+  const finished = nested.filter((call) => call.status !== "running" && call.status !== "pending").reverse();
+  return [...running, ...finished];
+}
+
 /** The calls a tool made itself, such as a code mode script's, while Durable still lists them. */
 function NestedCalls({ step }: { step: Step }) {
   const nested = step.tool.nested ?? [];
   if (nested.length === 0) return null;
+  // A script can make hundreds of calls. While it runs, the calls still running come first and then the newest
+  // finished ones, cut to a few; once it is done every call is listed in the order it was made.
+  const shown = step.status === "running" ? runningFirst(nested).slice(0, NESTED_SHOWN_WHILE_RUNNING) : nested;
+  const hidden = nested.length - shown.length;
   return (
     <DetailSection label={`Calls it made (${nested.length})`}>
       <ul className="step-list nested-calls">
-        {nested.map((call) => (
+        {shown.map((call) => (
           <li key={call.id} data-state={call.status === "error" ? "error" : call.status}>
             <span className="step-icon" aria-hidden="true" />
             <span className="step-words">
               <span className="step-name">{call.name}</span>
+              {call.output.trim() !== "" && <span className="step-argument">{oneLine(call.output)}</span>}
               {call.error !== undefined && <span className="step-argument">{call.error}</span>}
             </span>
             <span className="step-end">
@@ -156,6 +178,7 @@ function NestedCalls({ step }: { step: Step }) {
             </span>
           </li>
         ))}
+        {hidden > 0 && <li className="step-argument">+{hidden} more</li>}
       </ul>
     </DetailSection>
   );
