@@ -1,5 +1,6 @@
 // The workflow inputs and the schema one research agent must answer with.
 import { arr, bool, int, obj, oneOf, opt, str, type Static } from "@earendil-works/pi-schema";
+import { RECIPES } from "./outreach/recipes.ts";
 import { RESEARCH_TYPES } from "./rules.ts";
 
 /** The lead run's input: one company, by id and name. */
@@ -44,16 +45,31 @@ export type FormResult = Static<typeof FormResultSchema>;
 
 export const DraftSchema = obj({
   angle: str({ maxLength: 120 }),
+  recipe: oneOf([...RECIPES, ""], {
+    description: "First messages: the recipe of the opener used. Later messages: an empty string.",
+  }),
   selectionStatus: oneOf(["SELECTED", "STOPPED", "NO_ELIGIBLE_OPENER"], {
     description: "SELECTED when a message is written; otherwise the reason there is none, with refuseReason filled.",
   }),
-  primarySignal: str({ maxLength: 40, description: "The one signal code that opens the message; empty unless SELECTED." }),
-  supportSignal: str({ maxLength: 40, description: "The one body-support signal code, or an empty string for none." }),
-  factUsed: str({ maxLength: 400, description: "The primary observation, exactly as the evidence states it, in one sentence." }),
-  supportFact: str({ maxLength: 400, description: "The support observation in one sentence, or an empty string." }),
-  relationship: str({
-    maxLength: 300,
-    description: "One factual sentence tying both observations to the customer action; empty for a single finding.",
+  moment: oneOf(["finding", "judging", "phone", "reaching", "seeing", ""], {
+    description: "The one customer moment the message is about; empty unless SELECTED.",
+  }),
+  signals: arr(str({ minLength: 1, maxLength: 40 }), {
+    maxItems: 3,
+    uniqueItems: true,
+    description: "The problem signal codes the body uses, the lead first, all from the chosen moment; empty unless SELECTED.",
+  }),
+  observations: arr(str({ minLength: 1, maxLength: 400 }), {
+    maxItems: 3,
+    description: "One sentence per signal, in the same order, each exactly as its evidence states it.",
+  }),
+  strength: str({ maxLength: 40, description: "The confirmed strength code the message opens with, or an empty string." }),
+  strengthFact: str({ maxLength: 300, description: "The strength as its evidence states it, or an empty string." }),
+  citedFact: str({ maxLength: 40, description: "The id of the one kit fact the body cites, or an empty string." }),
+  lossCard: str({ maxLength: 40, description: "The id of the loss-logic card the body reasons from, or an empty string." }),
+  lossArgument: str({
+    maxLength: 400,
+    description: "The loss argument in one sentence, naming its proof: measured, cited (fact id) or reasoned (card id).",
   }),
   readyToOffer: arr(str({ minLength: 1, maxLength: 200 }), {
     maxItems: 4,
@@ -62,7 +78,7 @@ export const DraftSchema = obj({
   decisionLog: str({
     minLength: 1,
     maxLength: 1_500,
-    description: "Why this primary, every pair rule tested with each check YES/NO/UNKNOWN and its source, every exclusion.",
+    description: "Why this moment and lead (harm for this business, provability), the strengths used or cancelled, every exclusion.",
   }),
   askType: oneOf(["REPLY_FOR_GIVE", "FREE_REVIEW", "PERMISSION_TO_EMAIL", "OTHER"]),
   askText: str({ maxLength: 200 }),

@@ -17,12 +17,14 @@ export type SignalRule = {
   readonly outreachWeight: number;
   /** May support another signal in a message body but never open one (CERT_ERROR). */
   readonly supportOnly?: true;
+  /** Something the business does well: never a problem, never opens a message (weight 0). The writer may use one to set up the problem. */
+  readonly strength?: true;
   /** The definition from research-rules.json: what the code means and how far a claim may go. */
   readonly notes: string;
 };
 
 /** The version of the CRM repo's research-rules.json these rules are ported from. */
-export const RULES_VERSION = 2;
+export const RULES_VERSION = 3;
 
 /**
  * Every signal this CRM knows, in the order of research-rules.json: that order breaks ties between
@@ -44,9 +46,9 @@ export const SIGNAL_RULES: Record<string, SignalRule> = {
   SHARED_SITE: { researchType: "BUSINESS_FIT", needsReview: false, outreachWeight: 0, notes: "the site belongs to another business as well, so the scope needs a person" },
   VENDOR_BUILT_SITE: { researchType: "BUSINESS_FIT", needsReview: false, outreachWeight: 0, notes: "a web vendor built and runs the site; the owner may not control it" },
   SUPPLIER_PROVIDED_SITE: { researchType: "BUSINESS_FIT", needsReview: false, outreachWeight: 0, notes: "the supplier provides the site; the owner may not be free to change it" },
-  CERT_ERROR: { researchType: "TECHNICAL", needsReview: false, outreachWeight: 1, supportOnly: true, notes: "weak on its own, a supporting point only" },
-  MIXED_CONTENT: { researchType: "TECHNICAL", needsReview: false, outreachWeight: 2, notes: "the page loads insecure content, so browsers warn about it" },
-  SLOW_MOBILE: { researchType: "TECHNICAL", needsReview: false, outreachWeight: 2, notes: "mobile PageSpeed under 50; never claim slowness at 50 or more" },
+  CERT_ERROR: { researchType: "TECHNICAL", needsReview: false, outreachWeight: 1, supportOnly: true, notes: "weak on its own, a supporting point only; describe the full-page warning and never claim most visitors leave" },
+  MIXED_CONTENT: { researchType: "TECHNICAL", needsReview: false, outreachWeight: 2, notes: "an HTTPS page loads some files over HTTP; current browsers upgrade or block them, so a photo, script or frame may not load. Name the file; never say browsers warn visitors" },
+  SLOW_MOBILE: { researchType: "TECHNICAL", needsReview: false, outreachWeight: 2, notes: "the measured mobile largest contentful paint is over 4 seconds, Google's own 'poor' line; never claim slowness at 4 seconds or less. Say 'in Google's own mobile speed test', give the seconds, and never a per-second loss rate" },
   OUTDATED_PLATFORM: { researchType: "TECHNICAL", needsReview: false, outreachWeight: 1, notes: "the platform is many releases behind the current one" },
   LEGACY_BUILDER: { researchType: "TECHNICAL", needsReview: false, outreachWeight: 1, notes: "built with an old site builder" },
   HAND_BUILT: { researchType: "TECHNICAL", needsReview: false, outreachWeight: 1, notes: "pages are written by hand, with no content system" },
@@ -71,6 +73,22 @@ export const SIGNAL_RULES: Record<string, SignalRule> = {
   DATED_DESIGN: { researchType: "DESIGN_REVIEW", needsReview: false, outreachWeight: 1, notes: "the design looks old; judged, and say what looks old" },
   BAD_COPY: { researchType: "DESIGN_REVIEW", needsReview: false, outreachWeight: 1, notes: "the wording is unclear or wrong; judged" },
   NO_CLEAR_CTA: { researchType: "DESIGN_REVIEW", needsReview: false, outreachWeight: 2, notes: "no clear next step for a visitor; judged" },
+  NOT_IN_MAP_PACK: { researchType: "PROFILE", needsReview: false, outreachWeight: 4, notes: "not in the top 3 map results when searching the listing's main category and city on Google; evidence names the query, the date and the businesses shown, with a screenshot" },
+  NOT_ON_PAGE_ONE: { researchType: "PROFILE", needsReview: false, outreachWeight: 3, notes: "not in the first 10 regular results for the same search; evidence gives the query, the date, the position or 'not in the first 20', and who appears above" },
+  STRONG_REVIEWS: { researchType: "PROFILE", needsReview: false, outreachWeight: 0, strength: true, notes: "strength: Google rating of 4.5 or more with 50 or more reviews; evidence gives the rating and the count" },
+  RANKS_WELL: { researchType: "PROFILE", needsReview: false, outreachWeight: 0, strength: true, notes: "strength: in the top 3 map results for the main search in their city; evidence gives the query and the position" },
+  SPECIALTY: { researchType: "BUSINESS_FIT", needsReview: false, outreachWeight: 0, strength: true, notes: "strength: a stated specialty or depth (antique or Oriental restoration, a rare or large inventory, a named technique); evidence quotes where it is stated" },
+  NO_SERVICE_PAGES: { researchType: "CONTENT", needsReview: false, outreachWeight: 2, notes: "no page whose title or main heading names the main service, so nothing on the site matches the search; evidence lists the page titles checked" },
+  NO_CITY_ON_SITE: { researchType: "CONTENT", needsReview: false, outreachWeight: 2, notes: "the home page and service pages never name the city or area served; evidence lists the pages checked" },
+  LONG_CONTACT_FORM: { researchType: "CONTENT", needsReview: false, outreachWeight: 2, notes: "the only written way to ask is a form with many required fields; evidence gives the page and the field count" },
+  LONG_ESTABLISHED: { researchType: "CONTENT", needsReview: false, outreachWeight: 0, strength: true, notes: "strength: the business states its founding year or years in business; evidence quotes where" },
+  CONTACT_BELOW_FOLD: { researchType: "DESIGN_REVIEW", needsReview: false, outreachWeight: 3, notes: "on the phone screenshot, the first screen shows no phone number, call button or quote button; evidence says how far down the first one is" },
+  VAGUE_BUTTONS: { researchType: "DESIGN_REVIEW", needsReview: false, outreachWeight: 2, notes: "the main buttons say things like 'Learn more' and none says what happens next ('Call', 'Get a quote'); evidence quotes the button texts" },
+  FIXED_WIDTH_LAYOUT: { researchType: "DESIGN_REVIEW", needsReview: false, outreachWeight: 2, notes: "the desktop layout is a narrow fixed-width column with wide empty margins; an objective sign of an older design" },
+  NO_REAL_PHOTOS: { researchType: "DESIGN_REVIEW", needsReview: false, outreachWeight: 2, notes: "no photos of the actual shop, team, rugs or work, only stock or decorative images; evidence names the images" },
+  LOW_RES_IMAGES: { researchType: "DESIGN_REVIEW", needsReview: false, outreachWeight: 1, notes: "the main images are visibly low resolution or tiny on a modern screen; evidence names them" },
+  REAL_PHOTOS: { researchType: "DESIGN_REVIEW", needsReview: false, outreachWeight: 0, strength: true, notes: "strength: the site shows real photos of the shop, team, rugs or work; evidence names them" },
+  FAST_MOBILE: { researchType: "TECHNICAL", needsReview: false, outreachWeight: 0, strength: true, notes: "strength: Google's mobile PageSpeed performance score is 90 or more (Google's 'good' band) and the measured largest contentful paint is 4 seconds or less; evidence gives the score, the seconds and the date" },
   CHANNEL_FOUND: { researchType: "CHANNEL_HUNT", needsReview: false, outreachWeight: 0, notes: "a usable email address was found, published by the business" },
   STILL_NO_CHANNEL: { researchType: "CHANNEL_HUNT", needsReview: false, outreachWeight: 0, notes: "the hunt ended with no usable email address" },
 };

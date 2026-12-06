@@ -44,9 +44,9 @@ export const FORM_REPLY_TO = (process.env["FORM_REPLY_TO"] ?? "").trim();
 export const EVIDENCE_DIR = "/workspace/evidence";
 export const MAX_ATTEMPTS = 2;
 /** The most lead runs at once. */
-export const MAX_EXECUTIONS = 3;
+export const MAX_EXECUTIONS = 6;
 /** The most outreach-write runs at once, one per lead. */
-export const MAX_WRITES = 6;
+export const MAX_WRITES = 5;
 /** The most contact-form runs at once. */
 export const MAX_FORMS_ACTIVE = 1;
 /** The app's agent limit: one slot for every run the schedules may start, so no run waits for a slot with old data. */
@@ -68,6 +68,8 @@ export const FORM_PROMPT = await readFile(new URL("outreach-form.md", PROMPT_DIR
 export const WRITE_COMMON = await readFile(new URL("outreach-write-common.md", PROMPT_DIR), "utf8");
 export const WRITE_WRITER = await readFile(new URL("outreach-write-writer.md", PROMPT_DIR), "utf8");
 export const WRITE_REVIEWER = await readFile(new URL("outreach-write-reviewer.md", PROMPT_DIR), "utf8");
+export const FIRST_WRITER = await readFile(new URL("outreach-first-writer.md", PROMPT_DIR), "utf8");
+export const FIRST_REVIEWER = await readFile(new URL("outreach-first-reviewer.md", PROMPT_DIR), "utf8");
 /** The signal selection rules: the writer follows them, the reviewer checks the draft against them. */
 export const WRITE_SELECTION = await readFile(new URL("outreach-signal-selection.md", PROMPT_DIR), "utf8");
 

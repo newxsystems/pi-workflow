@@ -65,6 +65,7 @@ Measured, recorded as facts:
 | `NO_ITEM_PAGES` | Rugs are shown but none has a page of its own. |
 | `CATALOG_NO_CHECKOUT` | A catalog exists, but there is no checkout and no price request. |
 | `SERVICES_ONLY` | The site sells services such as cleaning, repair or appraisal and no rugs. |
+| `SPECIALTY` | A strength: the business states a specialty or depth, such as antique or Oriental rug restoration, a large or rare inventory, or a named technique. Quote the sentence and the page. A generic "we clean all rugs" is not one. |
 
 Judged, recorded from your evidence:
 

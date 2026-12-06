@@ -1,6 +1,7 @@
 // The six research agents. Each has its own prompt, tools and model so one type can change without the others.
 import { defineAgent, type AgentDefinition } from "../../src/index.ts";
-import { COMMON_PROMPT, FORM_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
+import { COMMON_PROMPT, FIRST_REVIEWER, FIRST_WRITER, FORM_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
+import { kitInstructions } from "./outreach/kit.ts";
 import type { ResearchType } from "./rules.ts";
 import {
   twentyAddChannel,
@@ -17,7 +18,7 @@ export const profileResearcher = defineAgent({
   model: RESEARCH_MODEL,
   thinking: "high",
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("PROFILE")}`,
-  tools: [twentyGetLead, twentyAddChannel, twentyAddPerson, twentyAddSignal, twentyRetractSignal, twentySetCompany],
+  tools: [twentyGetLead, twentyAddChannel, twentyAddPerson, twentyAddSignal, twentyRetractSignal, twentySetCompany, twentyUploadEvidence],
   environmentTools: ["read", "write", "bash"],
   maxTurns: 120,
 });
@@ -114,7 +115,28 @@ export const outreachWriter = defineAgent({
   name: "outreach-writer",
   model: RESEARCH_MODEL,
   thinking: "high",
-  instructions: `${WRITE_COMMON}\n\n${WRITE_SELECTION}\n\n${WRITE_WRITER}`,
+  instructions: `${WRITE_COMMON}\n\n${kitInstructions()}\n\n${WRITE_SELECTION}\n\n${WRITE_WRITER}`,
+  tools: [],
+  environmentTools: [],
+  maxTurns: 20,
+});
+
+/** The first message to a lead: one recipe, one checkable finding, short instructions and a small task. */
+export const firstWriter = defineAgent({
+  name: "outreach-first-writer",
+  model: RESEARCH_MODEL,
+  thinking: "high",
+  instructions: FIRST_WRITER,
+  tools: [],
+  environmentTools: [],
+  maxTurns: 20,
+});
+
+export const firstReviewer = defineAgent({
+  name: "outreach-first-reviewer",
+  model: RESEARCH_MODEL,
+  thinking: "high",
+  instructions: FIRST_REVIEWER,
   tools: [],
   environmentTools: [],
   maxTurns: 20,
@@ -124,7 +146,7 @@ export const outreachReviewer = defineAgent({
   name: "outreach-reviewer",
   model: RESEARCH_MODEL,
   thinking: "high",
-  instructions: `${WRITE_COMMON}\n\n${WRITE_SELECTION}\n\n${WRITE_REVIEWER}`,
+  instructions: `${WRITE_COMMON}\n\n${kitInstructions()}\n\n${WRITE_SELECTION}\n\n${WRITE_REVIEWER}`,
   tools: [],
   environmentTools: [],
   maxTurns: 20,

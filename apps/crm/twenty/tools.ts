@@ -11,7 +11,7 @@ import { EVIDENCE_DIR, TWENTY } from "../config.ts";
 import { allowedSignals, isResearchType, RESEARCH_TYPES, SIGNAL_RULES, signalDefaultStatus, type ResearchType } from "../rules.ts";
 import { evidenceName } from "./evidence.ts";
 import { loadCompany, loadChannels, loadLead, loadPeople, SIGNAL_FIELDS } from "./load.ts";
-import { measuredMobileFor } from "./measure.ts";
+import { FAST_MOBILE_SCORE, measuredMobileFor, SLOW_LCP_SECONDS } from "./measure.ts";
 import { rememberSignal, signalRunOf } from "./signal-run.ts";
 import { uploadEvidence, type UploadTarget } from "./upload.ts";
 
@@ -184,9 +184,17 @@ export const twentyAddSignal = defineTool({
       throw new Error(`Signal ${input.code} does not belong to ${type} research. Allowed codes: ${allowedSignals(type).join(", ")}.`);
     }
     if (input.code === "SLOW_MOBILE") {
-      const score = measuredMobileFor(runId);
-      if (typeof score !== "number" || score >= 50) {
-        throw new Error("SLOW_MOBILE needs the mobile PageSpeed this run measured below 50; a missing or older measurement is not enough, and never claim slowness at 50 or more.");
+      const lcp = measuredMobileFor(runId)?.lcpSeconds;
+      if (typeof lcp !== "number" || lcp <= SLOW_LCP_SECONDS) {
+        throw new Error(`SLOW_MOBILE needs the mobile Largest Contentful Paint this run measured to be over ${SLOW_LCP_SECONDS} seconds, Google's own "poor" line; a missing or older measurement is not enough.`);
+      }
+    }
+    if (input.code === "FAST_MOBILE") {
+      const measured = measuredMobileFor(runId);
+      const fast = typeof measured?.score === "number" && measured.score >= FAST_MOBILE_SCORE
+        && typeof measured.lcpSeconds === "number" && measured.lcpSeconds <= SLOW_LCP_SECONDS;
+      if (!fast) {
+        throw new Error(`FAST_MOBILE needs this run's mobile PageSpeed at ${FAST_MOBILE_SCORE} or more and its Largest Contentful Paint at ${SLOW_LCP_SECONDS} seconds or less.`);
       }
     }
     const company = await loadCompany(TWENTY, companyId);
@@ -376,7 +384,7 @@ export const twentyUploadEvidence = defineTool({
   replay: "safe",
   executionMode: "sequential",
   async execute(input: Static<typeof UploadEvidenceInput>, api, context) {
-    const { companyId, type } = await scopeOf(api, context, ["DESIGN_REVIEW"]);
+    const { companyId, type } = await scopeOf(api, context, ["DESIGN_REVIEW", "PROFILE"]);
     const name = input.name;
     if (!evidenceName(name)) throw new Error(`${name} is not a plain file name inside ${EVIDENCE_DIR}.`);
     const env = api.env;

@@ -16,6 +16,10 @@ support `STALE_IMAGES`, but the photos themselves must be visible.
 - Published credentials: ORRA, ARCS, WoolSafe, IICRC, ASA or similar.
 - Before-and-after photos for repair or cleaning work.
 - Opening hours on the site against the hours on the Google listing.
+- Whether the site has a page for each main service (a page whose title or main heading names it, such as "Rug
+  cleaning" or "Rug repair"), and whether the home page or the service pages name the city or area served.
+- The contact page: when the only written way to ask is a form, count its fields and the required ones.
+- A founding year or years in business stated on the site ("since 1985", "family owned for 40 years").
 
 ## Listing hours
 
@@ -40,6 +44,10 @@ itself is reported, not recorded.
 | `NO_CREDENTIALS` | No certifications are published. In a message, ask about them; never claim they have none. |
 | `NO_BEFORE_AFTER` | No before-and-after photos for repair or cleaning work. |
 | `HOURS_MISMATCH` | The site and the listing show different opening hours. |
+| `NO_SERVICE_PAGES` | No page whose title or main heading names the main service. |
+| `NO_CITY_ON_SITE` | The home page and the service pages never name the city or area served. |
+| `LONG_CONTACT_FORM` | The only written way to ask is a form with many required fields. |
+| `LONG_ESTABLISHED` | A strength: the site states the founding year or the years in business. |
 
 `NO_CREDENTIALS` means "ask about them". It never means "they have no certifications". Write the code and the
 phrasing that way in the report too.
@@ -53,6 +61,14 @@ phrasing that way in the report too.
 - `STALE_IMAGES`: give "n of m" photos with their dates, for example "6 of 9 photos carry 2013–2015 in the path".
   Never say "every photo" unless you checked every photo.
 - `NO_BEFORE_AFTER` only for a business that cleans or repairs rugs or carpet.
+- `NO_SERVICE_PAGES`: list the page titles and main headings you checked. Not when a page names the service, even a
+  short one. A one-page site with a section headed by the service is not it either.
+- `NO_CITY_ON_SITE`: list the pages you checked. Not when the city or an area served appears in visible text (the
+  address in the footer counts).
+- `LONG_CONTACT_FORM`: only when no email address is published and the phone number is not shown on that page. Give
+  the URL, the number of fields and the number of required fields. Six or more required fields counts.
+- `LONG_ESTABLISHED`: a strength. Quote the sentence and the page. It must be stated in visible text; a year you
+  work out yourself does not count.
 
 Record one signal per finding, with the URL, the date and a short quote (for example the footer line) or the
 screenshot name.

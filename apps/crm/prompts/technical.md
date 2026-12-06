@@ -17,8 +17,10 @@ tag, whether there is a `tel:` link, and how many `http://` sub-resources an htt
   read a `null` in `https.httpsWorksWithValidCertificate` as unknown. Look at the site with `playwright-cli` and
   judge from what you see.
 - This type attaches no files: leave `evidenceFiles` empty and cite the page-speed links in the report instead.
-- `SLOW_MOBILE` only when the measured mobile PageSpeed is under 50. Never claim a site is slow at 50 or more.
-  The tool refuses it.
+- `SLOW_MOBILE` when the measured mobile Largest Contentful Paint is over 4 seconds, Google's own "poor" line,
+  whatever the score. Never at 4 seconds or less. The tool refuses it.
+- `FAST_MOBILE`, a strength, when the measured mobile PageSpeed is 90 or more and the mobile Largest Contentful Paint
+  is 4 seconds or less. The tool refuses it otherwise.
 - Read `measured.platform` for the platform, the version, the releases behind, the page builders, the old markup
   signs, the copyright year and the footer credits. It is a lead, never proof: check the platform and the version
   in the pages yourself before you record a judgement. jQuery's `?ver=3.7.1` is not WordPress 3.7.1; the core
@@ -43,8 +45,9 @@ resource the page loads (an image, script, stylesheet, frame, video or audio sou
 | Code | Meaning |
 |---|---|
 | `CERT_ERROR` | Weak on its own, a supporting point only. |
-| `MIXED_CONTENT` | The page loads insecure content, so browsers warn about it. |
-| `SLOW_MOBILE` | Mobile PageSpeed under 50. Never at 50 or more. |
+| `MIXED_CONTENT` | The page loads a file over HTTP. Current browsers upgrade or block it, so it may not load. Name the file and whether a visitor would see it. |
+| `SLOW_MOBILE` | Mobile Largest Contentful Paint over 4 seconds. Give the seconds, the score, the desktop Largest Contentful Paint for comparison, the page and the date. |
+| `FAST_MOBILE` | Strength: mobile PageSpeed 90 or more, and mobile Largest Contentful Paint 4 seconds or less. Give the score, the seconds, the page and the date. |
 | `OUTDATED_PLATFORM` | The platform is many releases behind the current one. |
 | `LEGACY_BUILDER` | Built with an old site builder. |
 | `HAND_BUILT` | Pages are written by hand, with no content system. |

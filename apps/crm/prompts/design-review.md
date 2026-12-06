@@ -55,6 +55,12 @@ finish; leave `evidenceFiles` empty when both screenshots belong to signals.
 | `DATED_DESIGN` | The design looks old; say what looks old. |
 | `BAD_COPY` | The wording is unclear or wrong. |
 | `NO_CLEAR_CTA` | No clear next step for a visitor. |
+| `CONTACT_BELOW_FOLD` | On the phone screenshot's first screen there is no phone number, call button or quote button. |
+| `VAGUE_BUTTONS` | The main buttons say things like "Learn more" and none says what happens next. |
+| `FIXED_WIDTH_LAYOUT` | The desktop layout is a narrow fixed-width column with wide empty margins. |
+| `NO_REAL_PHOTOS` | No photos of the actual shop, team, rugs or work: only stock or decorative images. |
+| `LOW_RES_IMAGES` | The main images are visibly low resolution or tiny on a modern screen. |
+| `REAL_PHOTOS` | A strength: real photos of the shop, team, rugs or work. |
 
 ## What each code means
 
@@ -69,6 +75,29 @@ finish; leave `evidenceFiles` empty when both screenshots belong to signals.
   desktop window.
 - `NO_CLEAR_CTA`: a visitor finds no next step: no call, contact, visit or shop button near the top or at the end of
   a page. Not when a working call or contact button is visible near the top.
+- `CONTACT_BELOW_FOLD`: judged on `phone-390x844.png`, the first screen only. Measure how far down the first phone
+  number or contact button is:
+
+  `timeout 120 playwright-cli eval "JSON.stringify([...document.querySelectorAll('a[href^=tel], a[href*=contact], button, a')].filter(e => /call|phone|contact|quote|book|\\(\\d{3}\\)|\\d{3}[-. ]\\d{3}[-. ]\\d{4}/i.test(e.textContent + e.getAttribute('href'))).slice(0, 5).map(e => ({text: e.textContent.trim().slice(0, 40), top: Math.round(e.getBoundingClientRect().top + scrollY)})))"`
+
+  Run it in the phone session. Give that position in screens, as the top ÷ 844 rounded to one decimal, for example
+  "the first phone number is 2.6 screens down, in the footer". A number in a menu that opens from the first screen
+  counts as visible: do not record it then.
+  - It may stand next to `NO_TAP_TO_CALL`: one is where the number is, the other whether it can be tapped.
+  - It overlaps with `NO_CLEAR_CTA`. Record `CONTACT_BELOW_FOLD` when the screenshot shows it. Keep `NO_CLEAR_CTA`
+    for a site with no next step anywhere.
+- `VAGUE_BUTTONS`: quote the texts of the main buttons on the home page. Not when any of them says "Call", "Get a
+  quote", "Book", "Visit" or names the service.
+- `FIXED_WIDTH_LAYOUT`: on `desktop-1366x900.png` the content sits in a column about 1000 px wide or less, with empty
+  side margins. Give the measured width of the main container. An objective sign of an older design, separate from
+  `DATED_DESIGN`.
+- `NO_REAL_PHOTOS`: every photo a visitor sees is stock or decorative. Name the images, and say why they look like
+  stock: a watermark, people in generic poses, the same image found on a stock site. Not when even one photo shows the
+  shop, the team, the rugs or the work. Then record `REAL_PHOTOS` instead.
+- `LOW_RES_IMAGES`: the main images are blurred or pixelated on the screenshots. Give the image's natural size against
+  its displayed size, for example "hero.jpg is 480×320, shown 1366 wide".
+- `REAL_PHOTOS`: a strength. Name two or three of the real photos and what they show. Record it whenever it is true,
+  even with problems elsewhere: a message uses it to set up the problem honestly.
 - `DATED_DESIGN`: once per site, with every symptom in one evidence line, for example "1990s look: centred body
   text, 12 px Arial, a tiled background, a visitor counter". Not: one old-looking element, and not a modern template
   with old photos.

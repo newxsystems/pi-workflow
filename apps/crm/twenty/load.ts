@@ -5,7 +5,7 @@ import { asArray, asObject, booleanField, numberField, stringField, type JsonObj
 import type { Channel, Company, Lead, Person, ResearchRow, Signal, Touch } from "./types.ts";
 
 export const COMPANY_FIELDS =
-  "id name stage doNotContact researchComplete contactLevel website mainPhone placeId source sourceDetail " +
+  "id name stage doNotContact researchOn researchComplete contactLevel website mainPhone placeId source sourceDetail " +
   "segment metro mobilePagespeed desktopPagespeed outreach signalsToConfirm firstSentAt lives tier scoreTotal updatedAt " +
   "address { addressStreet1 addressCity addressState addressPostcode addressCountry }";
 export const RESEARCH_STEP_FIELDS =
@@ -36,6 +36,7 @@ export function companyOf(row: JsonObject): Company {
     name: stringField(row, "name"),
     stage: stringField(row, "stage"),
     doNotContact: booleanField(row, "doNotContact"),
+    researchOn: booleanField(row, "researchOn"),
     researchComplete: booleanField(row, "researchComplete"),
     contactLevel: stringField(row, "contactLevel"),
     website: stringField(row, "website"),
@@ -153,10 +154,11 @@ export async function loadCompany(client: TwentyClient, id: string): Promise<Com
   return companyOf(row);
 }
 
-/** Companies the poll may offer a lead for: the configured stages, not do-not-contact, research not complete. */
+/** Companies the poll may offer a lead for: research switched on, the configured stages, not do-not-contact, research not complete. */
 export async function loadEligibleCompanies(client: TwentyClient, stages: readonly string[]): Promise<Company[]> {
   const rows = await client.listAll("companies", "Company", COMPANY_FIELDS, {
     and: [
+      { researchOn: { eq: true } },
       { stage: { in: [...stages] } },
       { or: [{ doNotContact: { eq: false } }, { doNotContact: { is: "NULL" } }] },
       { or: [{ researchComplete: { eq: false } }, { researchComplete: { is: "NULL" } }] },

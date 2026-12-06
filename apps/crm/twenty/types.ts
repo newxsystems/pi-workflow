@@ -6,6 +6,8 @@ export type Company = {
   readonly name: string | null;
   readonly stage: string | null;
   readonly doNotContact: boolean | null;
+  /** The research switch a person turns on; off, the engine never researches the lead. */
+  readonly researchOn: boolean | null;
   readonly researchComplete: boolean | null;
   readonly contactLevel: string | null;
   readonly website: string | null;

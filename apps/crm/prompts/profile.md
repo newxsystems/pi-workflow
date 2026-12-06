@@ -13,6 +13,34 @@ Read the Google listing first. When it says "Permanently closed", go straight to
    contact form, Facebook, Instagram, LinkedIn, WhatsApp.
 3. **Who runs it.** The owner's or manager's name and where it is published, years in business, services, address
    and opening hours.
+4. **The listing's reputation.** The Google rating and the review count, as the listing shows them, and the date of
+   the newest review when it is visible.
+5. **The search check.** Whether customers searching for this kind of business in this city see it. See "The search
+   check" below.
+
+## The search check
+
+Search what a customer would search: the Google listing's primary category, in plain words, plus the city and state.
+For example `rug store Denver CO`, or `carpet cleaning service Plano TX`. Not the business name.
+
+1. Run `mkdir -p /workspace/evidence`.
+2. Open `https://www.google.com/search?q=<query>&hl=en&gl=us` with `playwright-cli`, using the phone config
+   (`--config=/opt/crm/playwright-cli.mobile.config.json`).
+3. Save a screenshot as `/workspace/evidence/search-phone.png` and read it. Scroll and save
+   `search-phone-2.png` when the map results continue below the first screen.
+4. Note:
+   - the businesses in the map results, in order;
+   - this business's position in the regular results, or "not in the first 20" when it is not there.
+
+   Check the second page for the regular results if needed.
+
+If Google shows a consent page, a captcha or an "unusual traffic" page that you cannot pass in two tries, stop.
+Record no search signal, and write "search check not possible: <what blocked it>" in the report. A blocked search
+proves nothing either way.
+
+The searcher is not in the city, so the query carries the city. Write the exact query and the date into the
+evidence, so a message can say "when we searched '<query>'". Never claim the search shows what a customer in the shop's
+own street sees.
 
 ## What to write
 
@@ -57,14 +85,41 @@ stops every other research type, so this is the whole answer for the lead: say i
 | `SITE_DOWN` | The site does not load at all. Record the date and the error. |
 | `PERMANENTLY_CLOSED` | The listing or the business itself says it is permanently closed or sold. Stops all research at once. |
 | `EMAIL_ONLY_IN_CODE` | An address exists only in the page code or behind a `mailto:` link, not written on the page. Weak on its own. |
+| `NOT_IN_MAP_PACK` | The business is not among the top 3 map results for the search check. |
+| `NOT_ON_PAGE_ONE` | The business's website is not among the first 10 regular results for the search check. |
+| `STRONG_REVIEWS` | A strength: the Google rating is 4.5 or more with 50 or more reviews. |
+| `RANKS_WELL` | A strength: the business is among the top 3 map results for the search check. |
+
+**Search signals.**
+- The evidence gives the query, the date and the businesses shown above this one, in order, by name as Google shows
+  them.
+- Put `search-phone.png` in `evidenceFile`, and attach it with `twenty_upload_evidence`, after recording the signal.
+- `NOT_IN_MAP_PACK` and `RANKS_WELL` exclude each other.
+- `NOT_ON_PAGE_ONE` needs a website: never record it with `NO_WEBSITE`.
+- A business found under another name, or only through its listing, is still found. When in doubt, record nothing
+  and explain.
+
+**Strengths.**
+- These record what the business does well, so a message can set up a problem honestly.
+- `STRONG_REVIEWS` evidence gives the rating and the count exactly as shown, for example "4.8 stars, 142 Google
+  reviews (2026-12-05)".
+- Record no strength you would have to round up.
 
 `NO_WEBSITE` and `SITE_DOWN` are different: a site that will not load is `SITE_DOWN`, never `NO_WEBSITE`. A
 business with only a Facebook page and no site at all is `NO_WEBSITE`.
 
 ## Report
 
-In `resultMd` list every channel with its source, the person with the role and where the name is published, and the
-website decision. Say "not visible" for anything you could not see.
+In `resultMd`, write:
+- every channel with its source;
+- the person, with the role and where the name is published;
+- the website decision;
+- a "Listing" line: the rating, the review count, the newest review's date, and the years in business when the
+  listing gives them;
+- a "Search check" section: the query, the date, the map results in order, this business's position, or what blocked
+  the search.
+
+Say "not visible" for anything you could not see.
 
 Write a short "Fit hints" section with the Google listing's primary category and any sign that the business is not
 a rug or carpet business we serve (a tile store, a hardware store, a furniture shop without rugs, a dry cleaner, a

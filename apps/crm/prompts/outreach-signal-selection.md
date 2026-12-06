@@ -1,98 +1,180 @@
-# Choosing the signals a message uses
+# Choosing the story a message tells
 
-The research agents found and confirmed every signal in `task.signals`; each one is valid. Your job is to choose
-which of them a message uses and how far each claim may go. Choose before you write a word, then record the choice.
+The research agents found and confirmed every signal in `task.signals` and `task.strengths`; each one is valid. Your
+job is to choose which of them a message uses, what proof carries the loss, and how far each claim may go. Choose
+before you write a word, then record the choice.
 
-## The outreach weight
+## What you are choosing from
 
-Each signal carries `weight`, from the CRM's research rules (`task.rulesVersion`). It ranks how well that signal can
-open a message on its own for a business it applies to. It is ordinal: never add weights, never average them, and
-never take it from the lead's score or from how bad the finding sounds. `task.signals` is already sorted strongest
-first, ties in rules-file order.
+- `task.signals`: confirmed **problems**, most provable first. Each has:
+  - `weight` (0 to 4): how provable it is and how well it opens a message. Ordinal: never add or average weights.
+  - `moment`: the customer moment it belongs to.
+  - `harm`: how much it is likely to hurt **this kind of business**, from the kit's business lens (`task.businessTypes`).
+  - `definition`: what the code means and how far a claim may go. Its `evidence` is the proof.
+- `task.strengths`: confirmed things the business does well (`STRONG_REVIEWS`, `RANKS_WELL`, `REAL_PHOTOS`,
+  `LONG_ESTABLISHED`, `SPECIALTY`). Never problems.
+- `task.kit`: the per-lead part of the fact kit.
+  - `businessTypes`: the business lens used for `harm`.
+  - `signalGuide`: per problem code, the fact to lead with, backups, how strong the evidence is, and warnings.
+  - `cards`: the loss-logic cards that touch these signals.
+  - `facts`: the **only** facts a message may cite.
+- The kit's rules that are the same for every lead (writing rules, proof types, story choice, moments, strengths and
+  what each strength cancels) are in your instructions, under "The fact kit: rules for every lead".
+- `task.used`: moments and lead signals that earlier messages in this life already used.
 
-| Weight | Meaning |
-|---:|---|
-| 4 | The definition establishes a specific obstacle or discrepancy in something a customer is trying to do. |
-| 3 | The owner recognises the observation and sees why it matters with little inference. |
-| 2 | Whether it matters depends on where it occurs, what it affects or how the business works. |
-| 1 | Technical, subjective or indirect; a weak opener on its own. |
-| 0 | Never opens a message and never supports one. It keeps its job elsewhere in the CRM. |
+## The four kinds of proof
 
-`supportOnly: true` (`CERT_ERROR`) may support another signal but never opens a message. A code whose `definition`
-says "unknown code" is never used.
+| Kind | Where it comes from | Verbs it allows |
+|---|---|---|
+| **Measured** | the lead's own evidence | "we saw", "when we searched", "in Google's mobile test" |
+| **Compared** | competitors named in the lead's evidence, such as the businesses a search showed | "when we searched, [names] appeared instead" |
+| **Cited** | one fact from `task.kit.facts` | the fact's `say` wording, or a faithful shortening |
+| **Reasoned** | one card from `task.kit.cards` | "usually", "often", "can", "likely"; never a number |
+
+Every loss argument rests on at least one measured or compared observation. A cited fact or a card supports an
+observation; it never replaces one.
 
 ## The procedure
 
-1. **Stop codes.** If `PERMANENTLY_CLOSED`, `NOT_OUR_BUSINESS`, `CHAIN_OR_FRANCHISE` or `OUTSIDE_MARKET` is in
-   `task.signals`, write nothing: `selectionStatus` `STOPPED`, `refuseReason` naming the code.
-2. **Candidates.** A signal may open the message only when its weight is 1 or more, it is not support-only, and its
-   evidence carries the exact claim you would make, within the limits of its `definition`. When the evidence falls
-   short, leave that signal out and say why in `decisionLog`. Free text in `task.research` never adds a code.
-3. **The primary.** Take the highest-weight candidate. On a tie, prefer the one that has a verified pair below;
-   after that, the one listed first. If none is left: `selectionStatus` `NO_ELIGIBLE_OPENER`, empty `body`, and
-   `refuseReason` plus `decisionLog` giving every exclusion.
-4. **At most one support.** One primary, and at most one body-support signal from the pairs below. A primary alone is
-   a good message. Never lower the primary's weight, or pick a weaker primary, to make a pair possible.
+1. **Stop codes.** If `PERMANENTLY_CLOSED`, `NOT_OUR_BUSINESS`, `CHAIN_OR_FRANCHISE` or `OUTSIDE_MARKET` is confirmed,
+   write nothing: `selectionStatus` `STOPPED`, `refuseReason` naming the code.
+2. **Strengths cancel claims.** Each strength in the kit rules in your instructions lists the loss claims it cancels. A confirmed
+   `RANKS_WELL` means no "you can't be found" argument. `REAL_PHOTOS` means no "no real photos" argument.
+3. **Candidates.** A problem may be used only when:
+   - its weight is 1 or more;
+   - its evidence carries the exact claim you would make, within its `definition` and the claim limits below;
+   - no strength cancels it.
 
-## The pairs: the only allowed body support
+   When the evidence falls short, leave it out and say why in `decisionLog`. Free text in `task.research` never adds a
+   code.
+4. **The moment.** Group the candidates by `moment`. Choose the moment with the best combination of:
+   - **harm** for this business, from the problems' `harm`;
+   - **provability**: the best weight among its candidates, and whether its evidence includes a screenshot or a
+     measurement.
 
-Attach a support only when one of these rules fits and **every** check is YES from the evidence text. Mark each check
-YES, NO or UNKNOWN in `decisionLog`, quoting the evidence or naming the research row it comes from. Missing evidence
-is UNKNOWN, and UNKNOWN means no support. A contact route the evidence does not mention is not proven absent.
+   Both matter. A "very high" harm moment with only a weight-1 judgement loses to a "high" harm moment with a weight-3
+   screenshot. Prefer a moment not in `task.used.moments`.
 
-| Rule · primary → support | Checks, all YES | The customer action |
-|---|---|---|
-| R1 · `HOURS_MISMATCH` (4) → `NO_TAP_TO_CALL` (3) | 1. The business has a physical location. 2. Site and listing give different hours for the same location and day, both quoted with their source. 3. The evidence shows the shop's own number is not tappable on the page that shows those hours, header or footer included, at phone width. | Calling to confirm the hours before a visit. |
-| R2 · `NO_ITEM_PAGES` (2) → `NO_CLEAR_CTA` (2) | 1. A rug showroom or retailer shows individual rugs on a named collection page. 2. Those rugs have no pages of their own. 3. The evidence for that collection page states there is no inquiry form, email link, phone number and price or inquiry button. | Asking about one particular rug. |
-| R3 · `NO_TAP_TO_CALL` (3) → `CATALOG_NO_CHECKOUT` (2) | 1. A rug showroom or retailer has a named catalog page. 2. The evidence records no checkout and no price request there. 3. The contact routes on that page were checked and the shop's phone number is the only one. 4. The evidence shows that number is not tappable there, at phone width. | Calling about a price seen in the catalog. |
-
-A number seen as untappable on a different page proves nothing for R1. An untappable number can still be dialled by
-hand: say the call takes more effort, never that customers cannot call.
-
-`relationship` is one factual sentence that ties both observations to that customer action, and nothing more. With
-no support it is empty, and so are `supportSignal` and `supportFact`.
+   A problem whose `harm` is "low" or "n/a" for this business stays out of the messages. It belongs in the offer, for
+   example a dated look for a cleaner.
+5. **The lead and the support.**
+   - The most provable candidate in the moment leads. It must not be support-only, and it must not be in
+     `task.used.leads`.
+   - Up to two more candidates **from the same moment** may support it, joined naturally: "on a phone, your site takes
+     7 seconds to appear and scrolls sideways".
+   - At most three problems in a message. One problem alone is a good message.
+   - `CERT_ERROR` is support-only: it may support, never lead.
+6. **The proof for the loss.** Use the lead signal's `signalGuide` entry:
+   - **A fact.** Take its `lead` fact when it fits this business. Otherwise take a fact from `also`. Otherwise use a
+     foundation fact that bears on this moment. One cited fact per message at most. Tier A, then B, then C. Tier C
+     only when no A or B fact fits, and the message names the source. When `mustStateYear` is true, the message states
+     the year.
+   - **A card.** Use one when a card in `task.kit.cards` covers a signal you use and its `requires` is met by the
+     evidence. A card's `requires` that the evidence does not meet makes the card unusable.
+   - **Neither.** When no fact or card fits, describe the customer's moment in plain words, with no number.
+   - Never add numbers from different facts together. Never turn a percentage into their visitors, customers or money.
+7. **At most one strength.** Use a confirmed strength only when it sets up the chosen problem: "strength, but the
+   site lets it down". Use it in one sentence, measured and specific, as its evidence states it. If none connects,
+   use none.
+8. **Nothing left?** If no candidate remains, or every remaining lead was already used, set `selectionStatus` to
+   `NO_ELIGIBLE_OPENER`. Leave `body` empty, and fill `refuseReason` and `decisionLog` with every exclusion.
 
 ## Claim limits by code
 
+**Reach and phone**
 - `SITE_DOWN` (4): use the date and the error observed in the check, nothing broader.
 - `PHONE_LAYOUT_BROKEN` (4): only when the evidence shows that specific page is unusable on a phone. A blank space
-  under a banner, on a page whose menu still works, is not enough on its own: leave it out as a primary.
+  under a banner, on a page whose menu still works, is not enough on its own.
+- `SLOW_MOBILE` (2):
+  - only under 50 on mobile PageSpeed, with the score;
+  - always "in Google's mobile test";
+  - give the largest contentful paint in seconds when the evidence has it;
+  - never a per-second loss rate.
+
+**Contact and information**
 - `HOURS_MISMATCH` (4): quote both sets of hours and where each comes from.
-- `NO_TAP_TO_CALL` (3): the number cannot be tapped; it can still be dialled by hand.
+- `NO_TAP_TO_CALL` (3): the number cannot be tapped; it can still be dialled by hand. Say the call takes more effort,
+  never that customers cannot call.
+- `CONTACT_BELOW_FOLD` (3): say what the first phone screen shows and how far down the first contact option is, as
+  the evidence states it.
+- `VAGUE_BUTTONS` (2): quote the button texts.
+- `LONG_CONTACT_FORM` (2): give the field count from the evidence.
+
+**Search visibility**
+- `NOT_IN_MAP_PACK` (4) and `NOT_ON_PAGE_ONE` (3):
+  - give the query and that it was "when we searched";
+  - name the businesses that appeared, only as the evidence lists them, and never disparage them;
+  - never promise a position.
+- `NO_SERVICE_PAGES`, `NO_CITY_ON_SITE` (2): say what the site lacks; the loss is reasoning (LL-visibility), never a
+  number.
+- `LOW_SEO_SCORE` (1): only a failed `noindex` or not-found audit on a page that matters carries a message. The score
+  itself never does.
+
+**Content and proof**
 - `NO_BEFORE_AFTER` (3): only for cleaning or repair work.
 - `PLACEHOLDER_TEXT` (3): quote the exact sample text and name the public page. Never say how the owner feels about it.
+- `NO_CREDENTIALS` (1): ask about certifications; never claim they have none. Never a lead.
+
+**Products**
 - `NO_WEBSITE` (2): customers may still find them on Google or social media; never claim they cannot be found.
 - `CATALOG_NO_CHECKOUT` (2): the catalog may support sales by phone or in person; never claim it loses sales.
 - `NO_ITEM_PAGES` (2): a customer cannot link to one rug, but can still ask about it another way.
-- `BROKEN_IMAGES`, `BROKEN_LINKS` (2): name the image or link affected; the code alone does not say it matters.
-- `SLOW_MOBILE` (2): only under 50 on mobile PageSpeed, with the score.
-- `NO_CREDENTIALS` (1): ask about certifications; never claim they have none.
-- `DATED_DESIGN` (1): say what looks old.
-- Every other code: no further than its `definition`.
+
+**Broken things and security**
+- `BROKEN_IMAGES`, `BROKEN_LINKS` (2): name the image or link affected. Never claim an SEO penalty.
+- `MIXED_CONTENT` (2):
+  - name the insecure file;
+  - say it may not load in current browsers;
+  - never say browsers warn visitors.
+- `CERT_ERROR` (1, support only): describe the full-page warning; never claim most visitors leave.
+
+**Look and age**
+- `DATED_DESIGN` (1): say what looks old, using an objective marker from the evidence. Never call the site ugly,
+  outdated or unprofessional.
+- `FIXED_WIDTH_LAYOUT`, `NO_REAL_PHOTOS`, `LOW_RES_IMAGES`: describe what the evidence shows. Let the owner judge.
+- `OUTDATED_PLATFORM`, `LEGACY_BUILDER`, `HAND_BUILT` (1): never a hacking probability, never "you will be hacked".
+
+**Every other code:** no further than its `definition`.
 
 ## What the message may offer
 
 `readyToOffer` lists extra findings the message may offer to send, each as `CODE: the item`. An offer qualifies only
-when the signal is confirmed, it concerns the same customer action as the message, it is not the body's support
-finding, it stays inside the claim limits, and its evidence names a screenshot or file that shows that finding and
-that file is in `task.evidenceNames`. A file name alone, without the evidence saying what it shows, does not qualify.
+when every one of these holds:
+- the signal is confirmed;
+- it is not one of the body's signals;
+- it stays inside the claim limits;
+- its evidence names a screenshot or file that shows that finding, and that file is in `task.evidenceNames`.
+
+A file name alone, without the evidence saying what it shows, does not qualify. Offers may come from any moment.
 Count one defect once, under one code. Offer only what is listed, in the quantity listed: "two more things" needs two
 entries. With none, leave it empty and offer nothing extra.
 
 ## Later messages
 
-`task.history` lists each earlier message's `signalUsed` (primary first) and the brief it was written from. A later
-message follows the same procedure on the signals that are left, and tries a combination not used before: a new
-primary first, otherwise the same primary with a different verified support. Never repeat a primary-and-support
-combination that was already used. When nothing new qualifies, refuse with `NO_ELIGIBLE_OPENER` rather than repeat
-an angle.
+`task.history` lists each earlier message's `signalUsed`, lead first, and the brief it was written from. A later
+message:
+- follows the same procedure;
+- prefers a moment not in `task.used.moments`;
+- never leads with a signal in `task.used.leads`;
+- never repeats an angle;
+- never writes as if the earlier message never happened.
+
+When nothing new qualifies, refuse with `NO_ELIGIBLE_OPENER` rather than repeat yourself.
 
 ## Recording the choice
 
-- `selectionStatus` — `SELECTED`, `STOPPED` or `NO_ELIGIBLE_OPENER`.
-- `primarySignal`, `factUsed` — the opening code, and its observation in one sentence as the evidence states it.
-- `supportSignal`, `supportFact` — the support code and observation, or empty strings.
-- `relationship` — see above.
-- `readyToOffer` — see above.
-- `decisionLog` — why this primary over the others with equal or higher weight; for each pair rule you tested, every
-  check with YES, NO or UNKNOWN and its source; every signal left out, and why.
+- `selectionStatus`: `SELECTED`, `STOPPED` or `NO_ELIGIBLE_OPENER`.
+- `moment`: the chosen moment, or an empty string.
+- `signals`: the problem codes the body uses, the lead first.
+- `observations`: one sentence per signal, in the same order, as the evidence states it.
+- `strength`, `strengthFact`: the strength code and its evidence sentence, or empty strings.
+- `citedFact`: the fact id, or an empty string.
+- `lossCard`: the card id, or an empty string.
+- `lossArgument`: the loss argument in one sentence, naming its proof, for example "cited 02-speed-06 plus measured
+  LCP", or "reasoned LL-contact-path on the phone screenshot".
+- `readyToOffer`: see above.
+- `decisionLog`:
+  - why this moment, with the harm and provability you weighed against the other moments;
+  - why this lead;
+  - which strengths cancelled what;
+  - every signal you left out, and why.

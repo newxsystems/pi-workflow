@@ -37,8 +37,9 @@ function time(value: string | null): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/** The three conditions of the poll: a listed stage, not do-not-contact, research not complete. */
+/** The conditions of the poll: research switched on, a listed stage, not do-not-contact, research not complete. */
 export function isEligible(company: Company, stages: readonly string[]): boolean {
+  if (company.researchOn !== true) return false;
   if (company.stage === null || !stages.includes(company.stage)) return false;
   return company.doNotContact !== true && company.researchComplete !== true;
 }

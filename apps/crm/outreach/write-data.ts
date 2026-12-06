@@ -6,7 +6,10 @@ import type { JsonObject } from "../twenty/json.ts";
 import { loadChannels, loadCompany, loadOutreachCompanies, loadPeople, loadRows, loadSignals, loadTouches, today } from "../twenty/load.ts";
 import type { ResearchRow, Signal, Touch } from "../twenty/types.ts";
 import type { Draft, Review } from "../schemas.ts";
+import { KIT, kitFor, momentOf, type BusinessType, type HarmLevel, type LeadKit, type Moment } from "./kit.ts";
 import { canWrite, chooseChannel, dueMessages, formChannel, transportOf } from "./rules.ts";
+
+const KIT_VERSION = `${KIT.version} (${KIT.kitUpdated})`;
 
 export type WriteSelector = {
   readonly companyId: string;
@@ -35,18 +38,32 @@ export type WriteTask = {
   readonly today: string;
   /** The rules version the weights and definitions below come from. */
   readonly rulesVersion: number;
-  /** Confirmed signals, strongest opener first: outreach weight descending, ties in rules-file order. */
+  /** Confirmed problem signals, most provable opener first: outreach weight descending, ties in rules-file order. */
   readonly signals: {
     readonly code: string;
+    /** How provable and how good an opener the signal is (the outreach weight, 0 to 4). */
     readonly weight: number;
     readonly supportOnly: boolean;
+    /** The customer moment the problem belongs to. */
+    readonly moment: Moment | null;
+    /** How much it is likely to hurt this kind of business (the kit's business lens). */
+    readonly harm: HarmLevel;
     readonly definition: string;
     readonly evidence: string | null;
     readonly evidenceFile: string | null;
   }[];
+  /** Confirmed strengths: things the business does well, each with its evidence. Never problems. */
+  readonly strengths: { readonly code: string; readonly definition: string; readonly evidence: string | null; readonly evidenceFile: string | null }[];
+  /** What kind of rug business this is, from its CRM segment; the lens behind every `harm`. */
+  readonly businessTypes: BusinessType[];
+  /** The fact kit, cut down to this lead: proof rules, moments, the signal guide, the loss-logic cards and the citable facts. */
+  readonly kit: LeadKit;
+  /** Moments and lead signals already used by earlier messages in this life. */
+  readonly used: { readonly moments: Moment[]; readonly leads: string[] };
   readonly research: { readonly aspect: string; readonly summary: string; readonly resultMd: string; readonly evidenceFiles: string[] }[];
   readonly evidenceNames: string[];
   readonly history: {
+    life: number | null;
     messageNumber: number | null;
     angle: string | null;
     /** The signals that message used, its primary first. */
@@ -67,6 +84,16 @@ export type WriteStart = WriteSelector & {
   readonly attempt: number;
   readonly dueAt: number;
 };
+
+/**
+ * How much of each research report the writer and reviewer get. Claims rest on the signals' and strengths' evidence;
+ * the report adds context, and its full text stays on the CRM row.
+ */
+const RESEARCH_EXCERPT = 1_500;
+
+function excerpt(text: string, limit: number): string {
+  return text.length <= limit ? text : `${text.slice(0, limit)}\n[… the rest of this report is on the CRM row]`;
+}
 
 function time(value: string | null): number {
   if (value === null) return 0;
@@ -101,19 +128,26 @@ function existingTouch(touches: readonly Touch[], selector: WriteSelector, trans
   );
 }
 
-/** Confirmed signals in the order the writer should consider them, each with its weight and definition. */
-function rankedSignals(signals: readonly Signal[]): WriteTask["signals"] {
+function confirmedSignals(signals: readonly Signal[]): Map<string, Signal> {
   const confirmed = new Map<string, Signal>();
   for (const signal of signals) {
     if (signal.status === "CONFIRMED" && signal.code !== null && !confirmed.has(signal.code)) confirmed.set(signal.code, signal);
   }
-  return byOutreachWeight([...confirmed.keys()]).map((code) => {
+  return confirmed;
+}
+
+/** Confirmed problem signals in the order the writer should consider them, each with its weight, moment and harm. */
+function rankedSignals(confirmed: ReadonlyMap<string, Signal>, kit: LeadKit): WriteTask["signals"] {
+  const problems = [...confirmed.keys()].filter((code) => SIGNAL_RULES[code]?.strength !== true);
+  return byOutreachWeight(problems).map((code) => {
     const signal = confirmed.get(code);
     const rule = SIGNAL_RULES[code];
     return {
       code,
       weight: rule?.outreachWeight ?? 0,
       supportOnly: rule?.supportOnly === true,
+      moment: momentOf(code),
+      harm: kit.signalGuide[code]?.harm ?? "medium",
       definition: rule?.notes ?? "unknown code: flag it, never use it",
       evidence: signal?.evidence ?? null,
       evidenceFile: signal?.evidenceFile ?? null,
@@ -121,22 +155,56 @@ function rankedSignals(signals: readonly Signal[]): WriteTask["signals"] {
   });
 }
 
-/** The brief a message was written from, as the Touch's fact-used text: primary, support, why, offers, log. */
+function strengthsOf(confirmed: ReadonlyMap<string, Signal>): WriteTask["strengths"] {
+  return [...confirmed.entries()]
+    .filter(([code]) => SIGNAL_RULES[code]?.strength === true)
+    .map(([code, signal]) => ({
+      code,
+      definition: SIGNAL_RULES[code]?.notes ?? "",
+      evidence: signal.evidence ?? null,
+      evidenceFile: signal.evidenceFile ?? null,
+    }));
+}
+
+/** Touches that count as used: written or sent, not cancelled, failed, blocked or rejected. */
+const NOT_USED = new Set(["CANCELLED", "FAILED", "BLOCKED", "REJECTED"]);
+
+/** The moments and lead signals earlier messages in this life already used; the lead is the first signal used. */
+export function usedBefore(history: WriteTask["history"], life: number): WriteTask["used"] {
+  const moments = new Set<Moment>();
+  const leads = new Set<string>();
+  for (const entry of history) {
+    if (Number(entry.life ?? 1) !== life || NOT_USED.has(String(entry.status ?? ""))) continue;
+    const lead = entry.signalUsed[0];
+    if (lead === undefined) continue;
+    leads.add(lead);
+    const moment = momentOf(lead);
+    if (moment !== null) moments.add(moment);
+  }
+  return { moments: [...moments], leads: [...leads] };
+}
+
+/** The brief a message was written from, as the Touch's fact-used text: moment, observations, strength, loss argument, offers, log. */
 export function briefText(draft: Draft): string {
   const weight = (code: string): string => `${code} (weight ${SIGNAL_RULES[code]?.outreachWeight ?? "?"})`;
+  const observed = draftSignals(draft).map((code, index) => `${weight(code)}: ${draft.observations[index] ?? ""}`);
   return [
-    `Selection: ${draft.selectionStatus}, rules v${RULES_VERSION}`,
-    `Opener: ${draft.primarySignal === "" ? "NONE" : `${weight(draft.primarySignal)}: ${draft.factUsed}`}`,
-    `Support: ${draft.supportSignal === "" ? "NONE" : `${weight(draft.supportSignal)}: ${draft.supportFact}`}`,
-    `Relationship: ${draft.relationship === "" ? "NONE" : draft.relationship}`,
+    `Selection: ${draft.selectionStatus}, rules v${RULES_VERSION}, kit v${KIT_VERSION}`,
+    `Recipe: ${draft.recipe === "" ? "NONE" : draft.recipe}`,
+    `Moment: ${draft.moment === "" ? "NONE" : draft.moment}`,
+    `Observations: ${observed.length === 0 ? "NONE" : observed.join(" | ")}`,
+    `Strength: ${draft.strength === "" ? "NONE" : `${draft.strength}: ${draft.strengthFact}`}`,
+    `Cited fact: ${draft.citedFact === "" ? "NONE" : draft.citedFact}`,
+    `Loss card: ${draft.lossCard === "" ? "NONE" : draft.lossCard}`,
+    `Loss argument: ${draft.lossArgument === "" ? "NONE" : draft.lossArgument}`,
     `Ready to offer: ${draft.readyToOffer.length === 0 ? "[]" : draft.readyToOffer.join("; ")}`,
     `Decision log: ${draft.decisionLog}`,
   ].join("\n");
 }
 
-/** The signals a draft used, its primary first. */
+/** The problem signals a draft used, its lead first. */
 export function draftSignals(draft: Draft): string[] {
-  return [draft.primarySignal, draft.supportSignal].map((code) => code.trim()).filter((code) => code !== "");
+  return draft.signals.map((code) => code.trim()).filter((code) => code !== "");
 }
 
 /** The current data for one write run; the schedule's selector is checked again against the CRM. */
@@ -156,6 +224,19 @@ export async function readWrite(client: TwentyClient, selector: WriteSelector): 
   const transport = form ? "FORM" : channel === null ? "EMAIL" : transportOf(channel.channelType);
   const existing = existingTouch(touches, selector, transport);
   const done = rows.filter((row) => row.status === "DONE");
+  const confirmed = confirmedSignals(signals);
+  const problemCodes = [...confirmed.keys()].filter((code) => SIGNAL_RULES[code]?.strength !== true);
+  const kit = kitFor(problemCodes, company.segment);
+  const history = touches.map((touch) => ({
+    life: touch.life,
+    messageNumber: touch.messageNumber,
+    angle: touch.angle,
+    signalUsed: touch.signalUsed,
+    factUsed: touch.factUsed,
+    subject: touch.subject,
+    status: touch.status,
+    sentAt: touch.sentAt,
+  }));
   return {
     company: {
       id: company.id,
@@ -178,23 +259,19 @@ export async function readWrite(client: TwentyClient, selector: WriteSelector): 
     life: selector.life,
     today: today(),
     rulesVersion: RULES_VERSION,
-    signals: rankedSignals(signals),
+    signals: rankedSignals(confirmed, kit),
+    strengths: strengthsOf(confirmed),
+    businessTypes: kit.businessTypes,
+    kit,
+    used: usedBefore(history, selector.life),
     research: done.map((row) => ({
       aspect: row.aspect ?? "",
       summary: row.summary ?? "",
-      resultMd: String(row.resultMd ?? "").slice(0, 4_000),
+      resultMd: excerpt(String(row.resultMd ?? ""), RESEARCH_EXCERPT),
       evidenceFiles: String(row.evidenceFiles ?? "").split(/\n+/).map((name) => name.trim()).filter(Boolean),
     })),
     evidenceNames: evidenceNames(done),
-    history: touches.map((touch) => ({
-      messageNumber: touch.messageNumber,
-      angle: touch.angle,
-      signalUsed: touch.signalUsed,
-      factUsed: touch.factUsed,
-      subject: touch.subject,
-      status: touch.status,
-      sentAt: touch.sentAt,
-    })),
+    history,
     ...(existing === undefined ? {} : { existingId: existing.id }),
     ...(channel === null ? { missingChannel: true } : {}),
     ...(canWrite(company) ? {} : { notReady: true }),
@@ -207,6 +284,8 @@ export type WriteTouchInput = WriteSelector & {
   readonly review: Review | null;
   readonly rounds: number;
   readonly channelId: string | null;
+  /** True when the first-message writer wrote it. */
+  readonly first?: boolean;
 };
 
 /** Writes the one Touch row a write run produced, or returns the one that already exists. */
@@ -249,7 +328,7 @@ export async function writeTouch(client: TwentyClient, input: WriteTouchInput): 
         }),
     ...(status === "DRAFT" ? {} : { blockedReason: detail }),
     model: WRITE_MODEL_NAME,
-    promptVersion: "outreach-write@2",
+    promptVersion: input.first === true ? "outreach-first@1" : "outreach-write@3",
   });
   return { id: String(created["id"] ?? ""), created: true, status };
 }

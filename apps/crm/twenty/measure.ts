@@ -376,18 +376,34 @@ export type TechnicalMeasurement = {
   platform?: JsonObject;
 };
 
-// The mobile score each run measured, so the tool never accepts SLOW_MOBILE from an older run's number.
-// Bounded, and deliberately empty after a host restart.
-const measuredMobile = new Map<number, number>();
+/** Google's own line for a poor mobile page: main content later than this many seconds. */
+export const SLOW_LCP_SECONDS = 4;
+/** Google's "good" band for the mobile PageSpeed score. */
+export const FAST_MOBILE_SCORE = 90;
+
+export type MobileMeasurement = { readonly score: number | null; readonly lcpSeconds: number | null };
+
+/** A Lighthouse display value such as "18.2 s" or "650 ms", in seconds. */
+export function displaySeconds(value: string | null | undefined): number | null {
+  const match = String(value ?? "").replace(/\u00a0/g, " ").match(/([\d.,]+)\s*(ms|s)\b/);
+  if (match === null) return null;
+  const number = Number(match[1]!.replace(/,/g, ""));
+  if (!Number.isFinite(number)) return null;
+  return match[2] === "ms" ? number / 1000 : number;
+}
+
+// The mobile score and load time each run measured, so the tool never accepts SLOW_MOBILE or FAST_MOBILE from an
+// older run's numbers. Bounded, and deliberately empty after a host restart.
+const measuredMobile = new Map<number, MobileMeasurement>();
 const MEASURED_LIMIT = 500;
 
-export function measuredMobileFor(runId: number): number | undefined {
+export function measuredMobileFor(runId: number): MobileMeasurement | undefined {
   return measuredMobile.get(runId);
 }
 
-function rememberMobile(runId: number, score: number): void {
+function rememberMobile(runId: number, measured: MobileMeasurement): void {
   measuredMobile.delete(runId);
-  measuredMobile.set(runId, score);
+  measuredMobile.set(runId, measured);
   while (measuredMobile.size > MEASURED_LIMIT) {
     const oldest = measuredMobile.keys().next().value;
     if (oldest === undefined) break;
@@ -406,10 +422,11 @@ export async function measureTechnical(client: TwentyClient, company: Company, r
   const update: JsonObject = {};
   const mobileScore = mobile.scores["performance"] ?? null;
   const desktopScore = desktop.scores["performance"] ?? null;
-  if (typeof mobileScore === "number") {
-    update["mobilePagespeed"] = mobileScore;
-    rememberMobile(runId, mobileScore);
-  }
+  if (typeof mobileScore === "number") update["mobilePagespeed"] = mobileScore;
+  rememberMobile(runId, {
+    score: typeof mobileScore === "number" ? mobileScore : null,
+    lcpSeconds: displaySeconds(mobile.metrics["Largest Contentful Paint"]),
+  });
   if (typeof desktopScore === "number") update["desktopPagespeed"] = desktopScore;
   if (Object.keys(update).length > 0) await client.update("Company", company.id, update);
   return { available: true, url, home, pagespeed: { mobile, desktop }, platform };

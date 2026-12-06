@@ -2,7 +2,7 @@
 import { mkdir } from "node:fs/promises";
 import { defineApp, dockerEnvironment } from "../../src/index.ts";
 import { webUi } from "../../ui/index.ts";
-import { formFiller, outreachReviewer, outreachWriter, RESEARCH_AGENTS } from "./agents.ts";
+import { firstReviewer, firstWriter, formFiller, outreachReviewer, outreachWriter, RESEARCH_AGENTS } from "./agents.ts";
 import { DATA_DIR, DATABASE, MAX_AGENTS, MODELS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL } from "./config.ts";
 import { lead } from "./intake.ts";
 import { formIntake } from "./outreach/form-schedule.ts";
@@ -17,7 +17,7 @@ await mkdir(DATA_DIR, { recursive: true });
 export default defineApp({
   database: DATABASE,
   workflows: [crmLead, crmResearch, outreachForm, outreachWrite],
-  agents: [...RESEARCH_AGENTS, formFiller, outreachWriter, outreachReviewer],
+  agents: [...RESEARCH_AGENTS, formFiller, outreachWriter, outreachReviewer, firstWriter, firstReviewer],
   environments: {
     docker: dockerEnvironment({
       images: [RESEARCH_IMAGE],
