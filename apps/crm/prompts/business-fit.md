@@ -1,13 +1,17 @@
 # Business and catalog fit: is it ours, and what could they buy?
 
-The task input has `lead`: the company, its channels, people, research rows, signals and plan.
+The task input has `lead`: the company, its channels, people, research rows and signals.
 
-Start with the PROFILE report: its `resultMd` is in `lead.research`. Read the "Fit hints" section there first; it
-names the Google listing's primary category and anything that suggests the business is not ours.
+Start with the PROFILE report and `/workspace/shared/listing.md`: PROFILE's `resultMd` is in `lead.research` (read
+"Fit hints" first) and `listing.md` holds the Google listing's primary category and details PROFILE saw.
 
 ## What to check
 
-Read the Google listing and the business's own pages. Never decide from the name alone; names mislead.
+Read `listing.md` and the business's own pages through `crm-fetch` (reusing pages already in `/workspace/shared/pages/`).
+Never decide from the name alone; names mislead.
+
+When `listing.md` is missing, read the Google listing yourself before you decide. A retried lead starts with an
+empty shared folder, and PROFILE does not run again. Put `hl=en&gl=us` on the Google URL.
 
 1. Is it a rug or carpet business we serve?
 2. Is it independent, or one location of a chain or franchise?

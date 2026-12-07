@@ -18,7 +18,7 @@ export const WorkInput = obj({
 });
 
 export const Findings = obj({
-  summary: str({ minLength: 1, maxLength: 500, description: "One line for a list view, at most 500 characters." }),
+  summary: str({ minLength: 1, maxLength: 500, description: "One sentence for a list view, under 200 characters; never more than 500." }),
   resultMd: str({ minLength: 1, maxLength: 20_000 }),
   verdict: oneOf(["OK", "MINOR", "BAD", "BLOCKER"]),
   opportunity: oneOf(["NONE", "NO_WEBSITE", "REDESIGN", "CATALOG", "SECURITY", "MAINTENANCE"]),

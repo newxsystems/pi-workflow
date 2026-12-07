@@ -82,7 +82,18 @@ asking a person to discard it.
 
 ## Screenshots and the shell
 
-- Put screenshots only in `/workspace/evidence/`. Run `mkdir -p /workspace/evidence` first.
+- Save the screenshots you take yourself in `/workspace/evidence/`; run `mkdir -p /workspace/evidence` first. The
+  helpers save theirs in `/workspace/shared/shots/`: copy one to `/workspace/evidence/` to attach it.
+- Viewport only: never `--full-page`, and never strips scrolled down the page. To learn what is further down, read the
+  page text or measure with `eval`.
+- Most screenshots per session:
+  - TECHNICAL: 0 (1 when the site blocks `curl`);
+  - BUSINESS_FIT: 2;
+  - CONTENT: 3;
+  - CHANNEL_HUNT: 2;
+  - PROFILE: the search check plus 2;
+  - DESIGN_REVIEW: the phone and desktop shots plus 4.
+- Read several images in one step.
 - List their file names in `evidenceFiles` in the result, unless your own type prompt says where else they go.
   Names use letters, digits, dot, dash and underscore only.
   A name must have its file at `/workspace/evidence/<name>` with exactly that name: a name with no file behind it is
@@ -90,17 +101,49 @@ asking a person to discard it.
 - Every shell command needs a time limit: `curl -s -m 30 <url>`, `timeout 120 playwright-cli ...`, never a command
   that can hang. A bash call with no timeout stops after 120 s, and a longer timeout is cut to 600 s: give a big job
   up to 600 s and split the rest. Bound every loop, at most 50 URLs or `xargs -P 8`.
+- Calls that do not depend on each other go in the same step: several `read`s, several `twenty_add_signal`s, then
+  their `twenty_upload_evidence`s. Put several fetches or checks in one bash call.
+
+## The shared folder
+
+The task input gives `sharedDir` (`/workspace/shared`). Every research type for this lead shares it.
+
+- Start with `cat /workspace/shared/index.md /workspace/shared/notes.md 2>/dev/null || true`: earlier research types
+  of this lead left what they fetched there.
+- `crm-fetch <url> [<url> ...]` (up to 10 URLs) writes `pages/<key>.html`, `pages/<key>.txt` (visible text) and
+  `pages/<key>.json` (links, images, forms, emails, phones, socials, footer), or prints the stored summary when the
+  page was fetched before. Use `curl` or `playwright-cli` only for what those files do not show.
+- Files the helpers wrote (`pages/*`, `search.txt`, `design.json`, `shots/*`) are evidence: quote them with the page
+  URL and the date from `index.md`.
+- `notes.md` holds hints from earlier agents: check a hint before you rely on it.
+- At the end, append at most 5 lines to `/workspace/shared/notes.md` that a later type can use: blocked pages and how
+  you got past them, the menu pages, where the contact details are. No findings and no signals.
+- Never run two helpers, or a helper and a `playwright-cli` command, at the same time: both browser configs share one
+  profile (`/tmp/pw-profile`). After a helper finishes, any earlier browser session of yours is closed.
+- When a helper does not do its job, do that part yourself with `curl` and the `playwright-cli` commands under
+  "How to browse". That covers a missing helper (`command not found`: an older container), a helper that fails,
+  times out or prints nothing, and a page or view it marks `not read`, `blocked` or `error`. A blocked page then gets
+  the "Just a moment" rule under "How to browse": one more look by hand, and then say what you saw.
+- View copies: for every screenshot you take yourself (the helpers already make theirs), create a view copy with
+  `convert <name>.png -resize '1400x1400>' -quality 75 <name>.view.jpg` and read only `.view.jpg` with your read
+  tool. The CRM gets the full `.png`: never list or attach a `.view.jpg`. When there is no `.view.jpg` (the
+  `convert` step failed), read the `.png` instead.
 
 ## How to browse
 
-- For page text use `curl -s -m 30 <url>`. It is fast and does not fill your memory.
-- Use `playwright-cli` only for screenshots and layout checks. Prefix every call with `timeout 120`. The session is
-  isolated and runs a real browser whose cookies are kept for the whole company:
-  `timeout 120 playwright-cli open <url>`, `timeout 120 playwright-cli resize <width> <height>` for a desktop
-  window, `timeout 120 playwright-cli screenshot --filename=/workspace/evidence/<name>.png`, then read the PNG with
-  your read tool and look at it, then `timeout 120 playwright-cli eval "<expression>"` when you need a number, then
-  `timeout 120 playwright-cli close`.
-  Never use `show` or `attach`. Phone checks use the phone command in the design review prompt; a desktop window
+- For page text use `crm-fetch` (see "The shared folder"). Use `curl -s -m 30 <url>` for what its files do not show,
+  or when the helper does not do its job.
+- Use `playwright-cli` only for screenshots and layout checks. The session is isolated and runs a real browser whose
+  cookies are kept for the whole company. Prefix every call with `timeout 120`, using these exact commands:
+  - `timeout 120 playwright-cli open <url>`
+  - `timeout 120 playwright-cli open <url> --config=/opt/crm/playwright-cli.mobile.config.json` (phone; the flag comes after the URL)
+  - `timeout 120 playwright-cli goto <url>` (navigates the open browser)
+  - `timeout 120 playwright-cli resize <w> <h>`
+  - `timeout 120 playwright-cli screenshot --filename=<path>`
+  - `timeout 120 playwright-cli eval "<expression>"`
+  - `timeout 120 playwright-cli close`
+
+  These are the commands the research needs; do not run `--help`. Never use `show` or `attach`. A desktop window
   resized to 390 px is not phone evidence.
 - "Just a moment", "Checking your browser" or a captcha is not the site: wait 10 seconds with `sleep 10` and look
   again once before you decide. A `403` from `curl` with that page means the same thing, so open it with
@@ -117,9 +160,10 @@ every Google URL, for example `https://www.google.com/search?q=<query>&hl=en&gl=
 Call the `finish` tool when the work is done.
 
 - `value`: one JSON object holding all the fields below. Never send it as a string.
-- `summary`: one line for a list view, at most 500 characters.
-- `resultMd`: the full markdown report, in plain English and short sentences, with a section per thing you checked
-  and the evidence for it.
+- `summary`: one sentence under 200 characters (for a list view; never more than 500).
+- `resultMd`: the markdown report, about 3,000 characters at most, in plain English and short sentences: what you
+  checked, what you found, and the page for each finding. No log of commands, and no copy of each signal's evidence:
+  name the code and the page.
 - `checkedAt`: the date of the facts, which is `today`.
 - `verdict`: `OK`, `MINOR`, `BAD` or `BLOCKER` for this research type. `OK`: nothing to fix. `MINOR`: small issues.
   `BAD`: a visitor-visible defect worth fixing. `BLOCKER`: the lead cannot be researched or written to.

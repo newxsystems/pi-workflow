@@ -5,11 +5,24 @@ This research type runs only when the lead has no usable written way: an email, 
 `lead.channels` shows what is already recorded; do not record the same thing twice, and do not record a channel
 that is already there.
 
-## Start from PROFILE
+## Target
 
-Start with what PROFILE found: the people in `lead.people`, their names, and the channels already in the input. The
-PROFILE row's `resultMd` is in `lead.research`; read it for handles and profiles named there. Search the owner's
-name and the known handles, not only the business name, before you decide there is nothing.
+The target is one contact form (a page with a form a visitor can send, recorded as `CONTACT_FORM`) and one email
+address, each published for this location.
+
+- As soon as both are recorded: record `CHANNEL_FOUND` and finish.
+- Social accounts and other written ways found on the way are recorded, but they do not end the hunt.
+- When every place in "Where to look" was searched and a target is still missing, finish with what was found:
+  `CHANNEL_FOUND` when any written way was recorded, else `STILL_NO_CHANNEL`. The report names the missing target
+  and where it looked.
+
+## Start from PROFILE and the shared folder
+
+Start with `/workspace/shared/pages/*.json` (emails, `mailto:` links, forms and socials already found on the site)
+and `/workspace/shared/notes.md`, then check what PROFILE found: the people in `lead.people`, their names, and the
+channels already in the input. The PROFILE row's `resultMd` is in `lead.research`; read it for handles and profiles
+named there. Search the owner's name and the known handles, not only the business name, before you decide there is
+nothing.
 
 ## Where to look
 

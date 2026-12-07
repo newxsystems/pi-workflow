@@ -4,10 +4,43 @@ This research type is your judgement, and since 26 Nov 2026 every signal it reco
 evidence must therefore let a writer or verifier check your claim in seconds. `HORIZONTAL_SCROLL` is measured, not
 judged.
 
-## The phone session
+## Capture phone and desktop
 
-Phones need real phone emulation. Close any desktop session first, then use the phone config:
+Run one helper call for both views and their measurements:
 
+1. `crm-design-capture <the site>`
+   It runs the phone session (390×844 mobile config) and the desktop session (1366×900), writes
+   `/workspace/shared/design.json`, `/workspace/shared/shots/phone-390x844.png`,
+   `/workspace/shared/shots/desktop-1366x900.png` and their `.view.jpg` copies, and closes the browser.
+2. Read `/workspace/shared/design.json`, `/workspace/shared/shots/phone-390x844.view.jpg` and
+   `/workspace/shared/shots/desktop-1366x900.view.jpg` in one step. A screenshot name is not evidence until you have
+   looked at the image.
+3. Copy both full PNGs to `/workspace/evidence/` before recording and attaching signals:
+   `mkdir -p /workspace/evidence && cp /workspace/shared/shots/phone-390x844.png /workspace/shared/shots/desktop-1366x900.png /workspace/evidence/`
+
+`design.json` already holds the numbers the codes below ask for, measured in phone emulation and at 1366×900:
+
+- `phone.innerWidth` and `phone.scrollWidth`: `HORIZONTAL_SCROLL`; `phone.overflowElements` names what sticks out.
+- `phone.viewport`, `phone.bodyFontSizePx` and `phone.effectiveBodyFontSizePx`: `TEXT_TOO_SMALL`.
+- `phone.contacts`, each with `screens`: `CONTACT_BELOW_FOLD`.
+- `phone.firstTwoScreensControls`: `VAGUE_BUTTONS`.
+- `desktop.mainContentWidth`: `FIXED_WIDTH_LAYOUT`.
+- `desktop.largestImages`, natural against displayed size: `LOW_RES_IMAGES`.
+
+Use these numbers. Open a session of your own only for something `design.json` does not hold.
+
+### Fallback (missing helper or helper error)
+
+Run a session by hand for each view that `crm-design-capture` did not give you:
+
+- the helper is missing (`command not found`), fails, times out or prints nothing: both views;
+- `design.json` shows `error` or `blocked` for `phone` or `desktop`: that view;
+- a view's screenshot is missing from `/workspace/shared/shots/`: that view.
+
+Redo only those views with the steps below, and keep what `design.json` gives you for the other one. A view that is
+still blocked by hand gets no design signal; say in the report what you saw.
+
+**Phone session** (close any desktop session first):
 1. Run `mkdir -p /workspace/evidence`.
 2. `timeout 120 playwright-cli close` when a session is already open.
 3. `timeout 120 playwright-cli open <the site> --config=/opt/crm/playwright-cli.mobile.config.json`
@@ -20,15 +53,14 @@ Phones need real phone emulation. Close any desktop session first, then use the 
 The config sets a 390×844 viewport, `deviceScaleFactor` 3, `isMobile`, `hasTouch`, an iPhone Safari user agent and
 the locale `en-US`. A desktop window resized to 390 px is not phone evidence: it is a narrow desktop page.
 
-## The desktop session
-
+**Desktop session:**
 1. `timeout 120 playwright-cli open <the site>`
 2. `timeout 120 playwright-cli resize 1366 900`
 3. `timeout 120 playwright-cli screenshot --filename=/workspace/evidence/desktop-1366x900.png`
 4. `timeout 120 playwright-cli close`
 
-Read both PNGs with your read tool and look at them. A screenshot name is not evidence until you have looked at the
-image. Never use `show` or `attach`.
+Make a `.view.jpg` copy of each screenshot you took with `convert`, and read the copies in one step (the `.png` when
+`convert` fails). Never use `show` or `attach`.
 
 ## Attaching them
 
@@ -80,7 +112,8 @@ finish; leave `evidenceFiles` empty when both screenshots belong to signals.
 
   `timeout 120 playwright-cli eval "JSON.stringify([...document.querySelectorAll('a[href^=tel], a[href*=contact], button, a')].filter(e => /call|phone|contact|quote|book|\\(\\d{3}\\)|\\d{3}[-. ]\\d{3}[-. ]\\d{4}/i.test(e.textContent + e.getAttribute('href'))).slice(0, 5).map(e => ({text: e.textContent.trim().slice(0, 40), top: Math.round(e.getBoundingClientRect().top + scrollY)})))"`
 
-  Run it in the phone session. Give that position in screens, as the top ÷ 844 rounded to one decimal, for example
+  `crm-design-capture` already ran it: use `phone.contacts` in `design.json`. Run it yourself only in the fallback
+  phone session. Give that position in screens, as the top ÷ 844 rounded to one decimal, for example
   "the first phone number is 2.6 screens down, in the footer". A number in a menu that opens from the first screen
   counts as visible: do not record it then.
   - It may stand next to `NO_TAP_TO_CALL`: one is where the number is, the other whether it can be tapped.

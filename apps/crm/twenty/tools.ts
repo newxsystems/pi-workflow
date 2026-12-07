@@ -10,7 +10,7 @@ import { defineTool, sessionOf } from "../../../src/index.ts";
 import { EVIDENCE_DIR, TWENTY } from "../config.ts";
 import { allowedSignals, isResearchType, RESEARCH_TYPES, SIGNAL_RULES, signalDefaultStatus, type ResearchType } from "../rules.ts";
 import { evidenceName } from "./evidence.ts";
-import { loadCompany, loadChannels, loadLead, loadPeople, SIGNAL_FIELDS } from "./load.ts";
+import { loadCompany, loadChannels, loadPeople, SIGNAL_FIELDS } from "./load.ts";
 import { FAST_MOBILE_SCORE, measuredMobileFor, SLOW_LCP_SECONDS } from "./measure.ts";
 import { rememberSignal, signalRunOf } from "./signal-run.ts";
 import { uploadEvidence, type UploadTarget } from "./upload.ts";
@@ -25,7 +25,6 @@ const METRO = /^[A-Z][A-Za-z .'-]+, [A-Z]{2}$/;
 /** What one signal's evidence field holds; a second finding is appended inside it, never past it. */
 const EVIDENCE_LIMIT = 2_000;
 
-const Empty = obj({});
 const AddChannel = obj({
   channelType: oneOf(CHANNEL_TYPES),
   value: str({ minLength: 1, maxLength: 500 }),
@@ -96,17 +95,6 @@ function fullName(first: string, last?: string | null): string {
 function companyName(name: string | null): string {
   return name?.trim() || "Unnamed company";
 }
-
-export const twentyGetLead = defineTool({
-  name: "twenty_get_lead",
-  description: "Read this company's record, channels, people, research rows, signals and plan from the CRM.",
-  parameters: Empty,
-  replay: "safe",
-  async execute(_args, api, context) {
-    const { companyId } = await scopeOf(api, context, RESEARCH_TYPES);
-    return text(await loadLead(TWENTY, companyId));
-  },
-});
 
 export const twentyAddChannel = defineTool({
   name: "twenty_add_channel",

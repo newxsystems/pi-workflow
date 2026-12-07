@@ -3,7 +3,7 @@
 FROM node:24-bookworm-slim
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends bash ca-certificates curl python3 ripgrep xvfb \
+  && apt-get install -y --no-install-recommends bash ca-certificates curl imagemagick python3 ripgrep xvfb \
   && rm -rf /var/lib/apt/lists/*
 
 RUN npm_config_cache=/tmp/npm-cache npm install --global @playwright/cli@0.1.25 \
@@ -14,7 +14,12 @@ RUN npm_config_cache=/tmp/npm-cache npm install --global @playwright/cli@0.1.25 
 COPY playwright-cli /usr/local/bin/playwright-cli
 COPY playwright-cli.config.json /opt/crm/playwright-cli.config.json
 COPY playwright-cli.mobile.config.json /opt/crm/playwright-cli.mobile.config.json
-RUN chmod 0755 /usr/local/bin/playwright-cli
+COPY bin/ /opt/crm/bin/
+RUN chmod 0755 /usr/local/bin/playwright-cli \
+  && for name in crm-fetch crm-search-check crm-design-capture; do \
+       printf '#!/bin/sh\nexec node /opt/crm/bin/%s.ts "$@"\n' "$name" > "/usr/local/bin/$name" \
+       && chmod 0755 "/usr/local/bin/$name"; \
+     done
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /workspace

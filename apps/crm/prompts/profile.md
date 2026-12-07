@@ -1,14 +1,19 @@
 # Profile: who they are and how to reach them
 
-The task input has `lead`: the company, its channels, people, research rows, signals and plan. Read it first and
+The task input has `lead`: the company, its channels, people, research rows and signals. Read it first and
 do not repeat what the CRM already has.
 
 ## What to check
 
 Read the Google listing first. When it says "Permanently closed", go straight to "A closed business" below.
 
-1. **The website.** When `lead.company.website` is set, open it and note whether it loads. When it is not set,
-   search Google and Bing for the business name and city, and read the listing.
+After reading the Google listing, write `/workspace/shared/listing.md`. Include the listing URL and `today`, then
+exactly as shown: primary category, rating and review count, newest review date, opening hours (the full week when
+visible), any closed or sold text, phone and website. Write "not visible" for anything missing. Later research types
+read this file.
+
+1. **The website.** When `lead.company.website` is set, fetch it with `crm-fetch` and note whether it loads. When it
+   is not set, search Google and Bing for the business name and city, and read the listing.
 2. **Every way to reach the business that the business itself publishes:** email addresses, phone numbers, a
    contact form, Facebook, Instagram, LinkedIn, WhatsApp.
 3. **Who runs it.** The owner's or manager's name and where it is published, years in business, services, address
@@ -23,16 +28,23 @@ Read the Google listing first. When it says "Permanently closed", go straight to
 Search what a customer would search: the Google listing's primary category, in plain words, plus the city and state.
 For example `rug store Denver CO`, or `carpet cleaning service Plano TX`. Not the business name.
 
-1. Run `mkdir -p /workspace/evidence`.
-2. Open `https://www.google.com/search?q=<query>&hl=en&gl=us` with `playwright-cli`, using the phone config
-   (`--config=/opt/crm/playwright-cli.mobile.config.json`).
-3. Save a screenshot as `/workspace/evidence/search-phone.png` and read it. Scroll and save
-   `search-phone-2.png` when the map results continue below the first screen.
+1. Run `crm-search-check "<query>"`. It opens Google Search on the phone config, waits 10 s and reloads once on a
+   block, and saves `/workspace/shared/search.md`, `/workspace/shared/search.txt`,
+   `/workspace/shared/shots/search-phone.png` and `/workspace/shared/shots/search-phone.view.jpg`.
+2. Read `/workspace/shared/search.txt` and `/workspace/shared/shots/search-phone.view.jpg` in the same step. In
+   `search.txt`, the map results and the regular results appear in page order.
+3. When the search was not blocked, copy the full PNG for upload:
+   `mkdir -p /workspace/evidence && cp /workspace/shared/shots/search-phone.png /workspace/evidence/search-phone.png`.
 4. Note:
    - the businesses in the map results, in order;
    - this business's position in the regular results, or "not in the first 20" when it is not there.
 
    Check the second page for the regular results if needed.
+
+Fallback if `crm-search-check` is missing (`command not found`) or errors:
+1. Run `mkdir -p /workspace/evidence`.
+2. Run `timeout 120 playwright-cli open "https://www.google.com/search?q=<query>&hl=en&gl=us" --config=/opt/crm/playwright-cli.mobile.config.json`.
+3. Save `/workspace/evidence/search-phone.png`, make its `.view.jpg` copy, read the `.view.jpg`, and close the browser.
 
 If Google shows a consent page, a captcha or an "unusual traffic" page that you cannot pass in two tries, stop.
 Record no search signal, and write "search check not possible: <what blocked it>" in the report. A blocked search

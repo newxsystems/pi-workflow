@@ -29,12 +29,17 @@ tag, whether there is a `tel:` link, and how many `http://` sub-resources an htt
 
 ## What to check yourself
 
+Read the page checks (viewport, generator, `tel:` links, images, links) from `/workspace/shared/pages/*.html` and
+`/workspace/shared/pages/*.json` (fetch missing menu pages with `crm-fetch`). Use `curl` only for what those files
+lack, such as the TLS certificate, HTTP-to-HTTPS redirect, or checking whether linked URLs return 404.
+
 - HTTPS and the certificate: does the https address load with a valid certificate?
 - Insecure content: does the https page load `http://` images, scripts or styles?
 - Tap-to-call: is the phone number a `tel:` link on a phone?
-- Broken images and menu links: `curl -s -m 30` plus text search, and your eyes on the pages.
-- The viewport tag: search the HTML for `<meta name="viewport">`. Without it, phones show a desktop layout, which
-  is `NO_VIEWPORT_TAG`. The design review measures how that looks on a phone; do not test a phone width here.
+- Broken images and menu links: check `pages/*.json` first, then `curl -sI -m 30` for suspect URLs.
+- The viewport tag: check `viewport` in `pages/*.json` and `<meta name="viewport">` in `pages/*.html`. Without it,
+  phones show a desktop layout, which is `NO_VIEWPORT_TAG`. The design review measures how that looks on a phone; do
+  not test a phone width here.
 
 `BROKEN_IMAGES`, `BROKEN_LINKS` and `MIXED_CONTENT` are page-level defects: record them only from pages a visitor
 reaches from the menu or the home page, never from a 404 or an error template alone. `MIXED_CONTENT` counts only a

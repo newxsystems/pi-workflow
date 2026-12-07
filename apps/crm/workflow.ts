@@ -1,12 +1,13 @@
 // One research item, run as the lead's child: re-read the lead, measure in code, ask the type's agent, write the result.
 import { defineWorkflow, StepFailed } from "../../src/index.ts";
 import { modelLabel, RESEARCHER } from "./agents.ts";
-import { EVIDENCE_DIR, RESEARCH_ENV, TWENTY } from "./config.ts";
+import { EVIDENCE_DIR, RESEARCH_ENV, SHARED_DIR, TWENTY } from "./config.ts";
 import { clearEvidence, copyEvidence, removeEvidence } from "./twenty/evidence.ts";
 import { loadCompany, loadLead } from "./twenty/load.ts";
 import { measureTechnical, type TechnicalMeasurement } from "./twenty/measure.ts";
 import type { Lead, WorkItem } from "./twenty/types.ts";
 import { writeFailed, writeResearch, writeSkip } from "./twenty/write.ts";
+import type { ResearchType } from "./rules.ts";
 import { Findings as FindingsSchema, WorkInput } from "./schemas.ts";
 
 export const crmResearch = defineWorkflow({
@@ -39,7 +40,7 @@ export const crmResearch = defineWorkflow({
 
       const findings = await ctx.agent("research", {
         agent: RESEARCHER[input.type].name,
-        prompt: promptFor(lead, measured),
+        prompt: promptFor(input.type, lead, measured),
         schema: FindingsSchema,
         tags: { company: input.companyId, type: input.type },
         environment: RESEARCH_ENV,
@@ -77,6 +78,56 @@ export const crmResearch = defineWorkflow({
   },
 });
 
-function promptFor(lead: Lead, measured: TechnicalMeasurement | undefined): string {
-  return JSON.stringify({ lead, measured: measured ?? null, evidenceDir: EVIDENCE_DIR, today: lead.today }, null, 2);
+const EVIDENCE_PREVIEW = 300;
+
+function trimEvidence(evidence: string | null | undefined): string | null {
+  if (typeof evidence !== "string" || evidence.length <= EVIDENCE_PREVIEW) return evidence ?? null;
+  return `${evidence.slice(0, EVIDENCE_PREVIEW - 1)}…`;
+}
+
+function promptFor(type: ResearchType, lead: Lead, measured: TechnicalMeasurement | undefined): string {
+  const keepProfileReport = type === "BUSINESS_FIT" || type === "CHANNEL_HUNT";
+  const trimmedLead = {
+    company: {
+      name: lead.company.name,
+      website: lead.company.website,
+      mainPhone: lead.company.mainPhone,
+      address: lead.company.address,
+      placeId: lead.company.placeId,
+      segment: lead.company.segment,
+      metro: lead.company.metro,
+    },
+    channels: lead.channels.map((channel) => ({
+      channelType: channel.channelType,
+      value: channel.value,
+      source: channel.source,
+      usable: channel.usable,
+      note: channel.note,
+    })),
+    people: lead.people.map((person) => ({
+      id: person.id,
+      firstName: person.firstName,
+      lastName: person.lastName,
+      jobTitle: person.jobTitle,
+      nameSource: person.nameSource,
+    })),
+    research: lead.research.map((row) => ({
+      aspect: row.aspect,
+      status: row.status,
+      summary: row.summary,
+      ...(keepProfileReport && row.aspect === "PROFILE" && row.resultMd !== undefined ? { resultMd: row.resultMd } : {}),
+    })),
+    signals: lead.signals.map((signal) => ({
+      code: signal.code,
+      status: signal.status,
+      evidence: trimEvidence(signal.evidence),
+    })),
+  };
+  return JSON.stringify({
+    lead: trimmedLead,
+    ...(type === "TECHNICAL" ? { measured: measured ?? null } : {}),
+    evidenceDir: EVIDENCE_DIR,
+    sharedDir: SHARED_DIR,
+    today: lead.today,
+  });
 }

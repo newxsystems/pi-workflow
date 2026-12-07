@@ -211,7 +211,7 @@ pre {
   flex: none;
   flex-wrap: wrap;
   gap: var(--s1);
-  max-height: 104px;
+  /* max-height: 104px; */
   overflow-y: auto;
   padding: var(--s2) var(--s3);
   border-bottom: 1px solid var(--line);

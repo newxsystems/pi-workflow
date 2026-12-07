@@ -1,6 +1,7 @@
 # Content and freshness: is anybody looking after the site?
 
-The task input has `lead`. Open the site's pages with `curl -s -m 30` and read them.
+The task input has `lead`. Read the pages already in `/workspace/shared/pages/` (`*.txt`, `*.json`, `*.html`) first,
+and fetch any missing site pages with `crm-fetch`.
 
 ## Visible evidence only
 
@@ -23,10 +24,13 @@ support `STALE_IMAGES`, but the photos themselves must be visible.
 
 ## Listing hours
 
-The Places API is not connected yet, so the task input has no listing hours. Read the Google Maps page with
-`playwright-cli`: `https://www.google.com/maps/search/<business>+<city>?hl=en&gl=us`. The signed-out page often
-shows only today's hours. Try twice to expand the full week; after two failed tries write "full week not visible"
-and move on. Bing Maps or the business's own social page is the fallback.
+Read `/workspace/shared/listing.md` first. `HOURS_MISMATCH` may rest on `listing.md` only when it holds the listing's
+opening hours together with the listing URL and the date.
+
+Otherwise use the fallback: read the Google Maps page with `playwright-cli`:
+`https://www.google.com/maps/search/<business>+<city>?hl=en&gl=us`. The signed-out page often shows only today's hours.
+Try twice to expand the full week; after two failed tries write "full week not visible" and move on. Bing Maps or the
+business's own social page is the fallback.
 
 `HOURS_MISMATCH` needs at least two days that differ between the site and the listing, or the listing's full weekly
 table, and never a listing value that cannot be meant (a showroom at "2:30 am"). A contradiction inside the site

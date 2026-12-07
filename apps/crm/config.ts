@@ -46,6 +46,7 @@ export const SENDER_WEBSITE = (process.env["SENDER_WEBSITE"] ?? "newxsystems.com
 export const SENDER_EMAIL = (process.env["SENDER_EMAIL"] ?? FORM_REPLY_TO).trim();
 export const SENDER_POSTAL_ADDRESS = (process.env["SENDER_POSTAL_ADDRESS"] ?? "").trim();
 export const EVIDENCE_DIR = "/workspace/evidence";
+export const SHARED_DIR = "/workspace/shared";
 export const MAX_ATTEMPTS = 2;
 /** The most lead runs at once. */
 export const MAX_EXECUTIONS = 6;
