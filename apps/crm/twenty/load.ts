@@ -204,6 +204,14 @@ export async function loadTouches(client: TwentyClient, companyId: string): Prom
   return rows.map(touchOf);
 }
 
+/** Touches of many companies in one pass, for a poll that walks the whole list. */
+export async function loadTouchesFor(client: TwentyClient, companyIds: readonly string[]): Promise<Touch[]> {
+  const rows = await inBatches(companyIds, (batch) =>
+    client.listAll("touches", "Touch", TOUCH_FIELDS, { companyId: { in: batch } }),
+  );
+  return rows.map(touchOf);
+}
+
 export async function loadTouch(client: TwentyClient, id: string): Promise<Touch | null> {
   const rows = await client.listAll("touches", "Touch", TOUCH_FIELDS, { id: { eq: id } }, 1);
   return rows[0] === undefined ? null : touchOf(rows[0]);
@@ -222,6 +230,14 @@ export async function loadOutreachCompanies(client: TwentyClient): Promise<Compa
 
 export async function loadPeople(client: TwentyClient, companyId: string): Promise<Person[]> {
   const rows = await client.listAll("people", "Person", PERSON_FIELDS, { companyId: { eq: companyId } });
+  return rows.map(personOf);
+}
+
+/** People of many companies in one pass, for a poll that walks the whole list. */
+export async function loadPeopleFor(client: TwentyClient, companyIds: readonly string[]): Promise<Person[]> {
+  const rows = await inBatches(companyIds, (batch) =>
+    client.listAll("people", "Person", PERSON_FIELDS, { companyId: { in: batch } }),
+  );
   return rows.map(personOf);
 }
 

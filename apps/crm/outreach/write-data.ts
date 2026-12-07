@@ -3,7 +3,7 @@ import { WRITE_ATTEMPTS, WRITE_MODEL_NAME } from "../config.ts";
 import { byOutreachWeight, RULES_VERSION, SIGNAL_RULES } from "../rules.ts";
 import type { TwentyClient } from "../twenty/client.ts";
 import type { JsonObject } from "../twenty/json.ts";
-import { loadChannels, loadCompany, loadOutreachCompanies, loadPeople, loadRows, loadSignals, loadTouches, today } from "../twenty/load.ts";
+import { loadChannels, loadChannelsFor, loadCompany, loadOutreachCompanies, loadPeople, loadPeopleFor, loadRows, loadSignals, loadTouches, loadTouchesFor, today } from "../twenty/load.ts";
 import type { ResearchRow, Signal, Touch } from "../twenty/types.ts";
 import type { Draft, Review } from "../schemas.ts";
 import { KIT, kitFor, momentOf, type BusinessType, type HarmLevel, type LeadKit, type Moment } from "./kit.ts";
@@ -24,6 +24,7 @@ export type WriteTask = {
     readonly id: string;
     readonly name: string;
     readonly website: string | null;
+    readonly city: string | null;
     readonly metro: string | null;
     readonly segment: string | null;
     readonly tier: string | null;
@@ -31,6 +32,8 @@ export type WriteTask = {
     readonly contactLevel: string | null;
   };
   readonly person: { readonly id: string; readonly name: string; readonly jobTitle: string | null };
+  /** First name for the greeting when a real human contact is known (also used on contact forms); null falls back to "Hi there,". */
+  readonly greetingFirstName: string | null;
   readonly form: boolean;
   readonly channel: { readonly id: string; readonly channelType: string; readonly value: string };
   readonly messageNumber: number;
@@ -187,7 +190,13 @@ export function usedBefore(history: WriteTask["history"], life: number): WriteTa
 /** The brief a message was written from, as the Touch's fact-used text: moment, observations, strength, loss argument, offers, log. */
 export function briefText(draft: Draft): string {
   const weight = (code: string): string => `${code} (weight ${SIGNAL_RULES[code]?.outreachWeight ?? "?"})`;
-  const observed = draftSignals(draft).map((code, index) => `${weight(code)}: ${draft.observations[index] ?? ""}`);
+  const codes = draftSignals(draft);
+  const observed =
+    codes.length === draft.observations.length
+      ? codes.map((code, index) => `${weight(code)}: ${draft.observations[index] ?? ""}`)
+      : codes.length === 1 && draft.observations.length > 0
+        ? [`${weight(codes[0]!)}: ${draft.observations.join(" ")}`]
+        : codes.map((code, index) => `${weight(code)}: ${draft.observations[index] ?? ""}`);
   return [
     `Selection: ${draft.selectionStatus}, rules v${RULES_VERSION}, kit v${KIT_VERSION}`,
     `Recipe: ${draft.recipe === "" ? "NONE" : draft.recipe}`,
@@ -205,6 +214,35 @@ export function briefText(draft: Draft): string {
 /** The problem signals a draft used, its lead first. */
 export function draftSignals(draft: Draft): string[] {
   return draft.signals.map((code) => code.trim()).filter((code) => code !== "");
+}
+
+const GENERIC_FIRST_NAMES = new Set([
+  "admin",
+  "contact",
+  "info",
+  "owner",
+  "sales",
+  "staff",
+  "support",
+  "team",
+  "unnamed",
+]);
+
+function validFirstName(raw: string | null | undefined): string | null {
+  const first = (raw ?? "").trim().split(/\s+/)[0] ?? "";
+  if (first.length < 2 || first.length > 24) return null;
+  if (!/^[A-Za-z][A-Za-z'-]*$/.test(first)) return null;
+  if (GENERIC_FIRST_NAMES.has(first.toLowerCase())) return null;
+  return first;
+}
+
+function greetingNameFor(
+  person: { readonly firstName: string | null } | undefined,
+  form: boolean,
+): string | null {
+  // Never address a specific person on a website contact form: it is not guaranteed that person reads it.
+  if (form) return null;
+  return validFirstName(person?.firstName);
 }
 
 /** The current data for one write run; the schedule's selector is checked again against the CRM. */
@@ -242,6 +280,7 @@ export async function readWrite(client: TwentyClient, selector: WriteSelector): 
       id: company.id,
       name: company.name?.trim() || "Unnamed company",
       website: company.website,
+      city: company.address?.addressCity?.trim() || null,
       metro: company.metro,
       segment: company.segment,
       tier: company.tier,
@@ -251,6 +290,7 @@ export async function readWrite(client: TwentyClient, selector: WriteSelector): 
     person: form
       ? { id: "", name: "the business", jobTitle: null }
       : { id: person?.id ?? "", name: [person?.firstName, person?.lastName].filter(Boolean).join(" ") || "Unnamed contact", jobTitle: person?.jobTitle ?? null },
+    greetingFirstName: greetingNameFor(person, form),
     form,
     channel: channel === null
       ? { id: "", channelType: "", value: "" }
@@ -328,7 +368,7 @@ export async function writeTouch(client: TwentyClient, input: WriteTouchInput): 
         }),
     ...(status === "DRAFT" ? {} : { blockedReason: detail }),
     model: WRITE_MODEL_NAME,
-    promptVersion: input.first === true ? "outreach-first@1" : "outreach-write@3",
+    promptVersion: input.first === true ? "outreach-first@2" : "outreach-write@3",
   });
   return { id: String(created["id"] ?? ""), created: true, status };
 }
@@ -336,17 +376,24 @@ export async function writeTouch(client: TwentyClient, input: WriteTouchInput): 
 /** Every write due now, oldest company first; a form and an email on one company are separate items. */
 export async function listOpenWrites(client: TwentyClient, signal?: AbortSignal): Promise<WriteStart[]> {
   signal?.throwIfAborted();
-  const companies = await loadOutreachCompanies(client);
+  const companies = (await loadOutreachCompanies(client)).filter(canWrite);
+  if (companies.length === 0) return [];
+  // One request per collection for every company, not three per company: the client serializes every request of the
+  // process at 80 a minute, so 18 companies already took longer than this poll's own 120 s limit.
+  const ids = companies.map((company) => company.id);
+  const [people, channels, touches] = await Promise.all([
+    loadPeopleFor(client, ids),
+    loadChannelsFor(client, ids),
+    loadTouchesFor(client, ids),
+  ]);
+  signal?.throwIfAborted();
+  const day = today();
   const starts: WriteStart[] = [];
   for (const company of companies) {
-    signal?.throwIfAborted();
-    if (!canWrite(company)) continue;
-    const [people, channels, touches] = await Promise.all([
-      loadPeople(client, company.id),
-      loadChannels(client, company.id),
-      loadTouches(client, company.id),
-    ]);
-    const due = dueMessages({ company, people, channels, touches, today: today() });
+    const companyPeople = people.filter((person) => person.companyId === company.id);
+    const companyChannels = channels.filter((channel) => channel.companyId === company.id);
+    const companyTouches = touches.filter((touch) => touch.companyId === company.id);
+    const due = dueMessages({ company, people: companyPeople, channels: companyChannels, touches: companyTouches, today: day });
     if (due === null) continue;
     const selector: WriteSelector = {
       companyId: company.id,
@@ -355,7 +402,7 @@ export async function listOpenWrites(client: TwentyClient, signal?: AbortSignal)
       messageNumber: due.messageNumber,
       life: due.life,
     };
-    const attempt = touches.filter(
+    const attempt = companyTouches.filter(
       (touch) =>
         (touch.personId ?? null) === due.personId &&
         Number(touch.life ?? 1) === due.life &&

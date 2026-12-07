@@ -1,7 +1,15 @@
 // One outreach message: writer, deterministic checks, independent reviewer, at most a few rounds.
 // The writer builds the loss argument from the lead's fact kit (outreach/kit.ts); the checks hold it to that kit.
 import { defineWorkflow } from "../../../src/index.ts";
-import { FIRST_WRITER, TWENTY, WRITE_MAX_ROUNDS } from "../config.ts";
+import {
+  FIRST_WRITER,
+  SENDER_EMAIL,
+  SENDER_NAME,
+  SENDER_POSTAL_ADDRESS,
+  SENDER_WEBSITE,
+  TWENTY,
+  WRITE_MAX_ROUNDS,
+} from "../config.ts";
 import { DraftSchema, ReviewSchema, WriteInput, type Draft, type Review } from "../schemas.ts";
 import type { JsonObject } from "../twenty/json.ts";
 import { numbersIn, reviewKit } from "./kit.ts";
@@ -9,13 +17,13 @@ import {
   assemble,
   closingFor,
   copiedFromExamples,
-  moreIssues,
   NEEDS_FACT,
   openersOf,
   opensWith,
   readabilityIssues,
   RECIPE_NOTES,
   STAGE_NOTES,
+  storyHasScreenshot,
   storyOf,
   strengthsFor,
   tellingOrder,
@@ -121,12 +129,13 @@ export type StoryFinding = Omit<Opener, "cost" | "leads"> & { readonly step: str
 export type FirstView = {
   readonly business: { readonly name: string; readonly website: string | null; readonly city: string | null; readonly kind: string[] };
   readonly channel: "CONTACT_FORM" | "EMAIL" | string;
+  readonly greeting: string;
   readonly recipient: string;
-  /** The costliest finding: first in `signals`. */
+  /** The strongest verifiable finding: first in `signals`. */
   readonly lead: string;
-  /** The findings to tell, in the order a customer meets them: one, or two at different steps of the same path. */
+  /** The 1-2 findings to tell, in the order a customer meets them. */
   readonly story: StoryFinding[];
-  /** The strengths that fit the story, strongest first: the message opens with one of them when any is given. */
+  /** The single best strength pre-picked by code (0 or 1 item): open with it when present. */
   readonly strengths: UsableStrength[];
   readonly recipes: Partial<Record<Recipe, string>>;
   readonly evidenceNames: string[];
@@ -137,8 +146,9 @@ export function firstView(task: WriteTask): FirstView {
   const openers = openersOf(task.signals, task.used.leads, task.kit, task.strengths.map((strength) => strength.code));
   const story = storyOf(openers);
   return {
-    business: { name: task.company.name, website: task.company.website, city: task.company.metro, kind: task.businessTypes },
+    business: { name: task.company.name, website: task.company.website, city: task.company.city, kind: task.businessTypes },
     channel: task.form ? "CONTACT_FORM" : task.channel.channelType,
+    greeting: task.form ? "Hi," : task.greetingFirstName ? `Hi ${task.greetingFirstName},` : "Hi there,",
     recipient: task.form ? "the business, through the contact form on its website" : task.person.name,
     lead: story[0]?.code ?? "",
     story: tellingOrder(story).map(({ cost: _cost, leads: _leads, ...finding }) => ({ ...finding, step: STAGE_NOTES[finding.stage] })),
@@ -152,15 +162,30 @@ export function firstView(task: WriteTask): FirstView {
 /** The example messages in the first-message prompt: lines quoted with "> ". */
 const PROMPT_EXAMPLES = FIRST_WRITER.split("\n").filter((line) => line.startsWith(">")).map((line) => line.replace(/^>\s?/, "")).join(" ");
 
-/** The fact ids a draft cites: one or two, comma separated. */
+/** The fact ids a draft cites: zero, one, or two, comma separated. */
 export function citedIds(draft: Draft): string[] {
   return draft.citedFact.split(",").map((id) => id.trim()).filter(Boolean);
 }
 
-/** The full first message: greeting, the writer's part, the closing with the count of the other issues, sign-off. */
-export function firstBody(task: WriteTask, draft: Draft): string {
-  const more = moreIssues(task.signals.map((signal) => signal.code), draftSignals(draft));
-  return assemble(draft.body, closingFor(task.company.id, more));
+/** The full first message: personal greeting, the writer's part, give-first closing, and human sign-off. */
+export function firstBody(task: WriteTask, view: FirstView, draft: Draft): string {
+  const hasScreenshot = storyHasScreenshot(view.story, task.evidenceNames);
+  const closing = closingFor({
+    companyId: task.company.id,
+    form: task.form,
+    hasScreenshot,
+    senderEmail: SENDER_EMAIL,
+  });
+  return assemble({
+    firstName: task.greetingFirstName,
+    main: draft.body,
+    closing,
+    form: task.form,
+    senderName: SENDER_NAME,
+    senderWebsite: SENDER_WEBSITE,
+    senderEmail: SENDER_EMAIL,
+    senderPostalAddress: SENDER_POSTAL_ADDRESS,
+  });
 }
 
 /** The code checks of a first message: costly findings from the openers, facts that back them, and readable. */
@@ -183,7 +208,7 @@ export function mechanicalFirst(task: WriteTask, view: FirstView, draft: Draft):
   const used = codes.map((code) => story.get(code)).filter((finding): finding is StoryFinding => finding !== undefined);
   const lead = story.get(view.lead);
   if (lead !== undefined && draft.recipe !== lead.recipe) issues.push(`${lead.code} uses the recipe "${lead.recipe}", not "${draft.recipe}".`);
-  if (draft.observations.length !== codes.length) issues.push("Give exactly one observation per finding, in the same order as `signals`.");
+  if (draft.observations.length === 0) issues.push("Give at least one observation summarizing the finding.");
   if (draft.lossCard !== "" || draft.strengthFact !== "") issues.push("A first message uses no loss card and no strength fact: leave lossCard and strengthFact empty.");
 
   // The strength: one of those offered when any is, stated first, with its number or its own words.
@@ -196,14 +221,14 @@ export function mechanicalFirst(task: WriteTask, view: FirstView, draft: Draft):
     issues.push(`Your first sentence must state the strength ${strength.code} as its evidence gives it: its number, or its own words.`);
   }
 
-  // The facts: only ones given for the findings used, at most two, and the cost must be backed where the kit can back it.
+  // The facts: only ones given for the findings used, at most two. Required only when the LEAD recipe needs a study.
   const offered = new Map(used.flatMap((finding) => finding.facts).map((fact) => [fact.id, fact]));
   const ids = citedIds(draft);
   if (ids.length > 2) issues.push("Cite at most two facts.");
   for (const id of ids) if (!offered.has(id)) issues.push(`Fact ${id} is not among the facts given for the findings you used.`);
-  const backed = used.filter((finding) => NEEDS_FACT.has(finding.recipe) && finding.facts.length > 0);
-  if (backed.length > 0 && ids.length === 0) {
-    issues.push(`Back what ${backed.map((finding) => finding.code).join(" and ")} is likely costing them with a fact: put its id in citedFact and use its approved wording.`);
+  const leadNeedsFact = lead !== undefined && NEEDS_FACT.has(lead.recipe) && lead.facts.length > 0;
+  if (leadNeedsFact && ids.length === 0) {
+    issues.push(`Back what ${lead.code} is likely costing them with one fact from its facts list: put its id in citedFact and use its approved wording.`);
   }
   const facts = ids.map((id) => offered.get(id)).filter((fact): fact is NonNullable<typeof fact> => fact !== undefined);
   for (const fact of facts) {
@@ -234,7 +259,7 @@ export function mechanicalFirst(task: WriteTask, view: FirstView, draft: Draft):
   for (const ref of draft.evidenceRefs) if (!evidence.has(ref)) issues.push(`Evidence ${ref} is not listed in evidenceNames.`);
   const usedAngles = new Set(task.history.map((entry) => normalise(entry.angle)).filter(Boolean));
   if (usedAngles.has(normalise(draft.angle))) issues.push(`Angle "${draft.angle}" was already used on this lead.`);
-  issues.push(...readabilityIssues(main, firstBody(task, draft)));
+  issues.push(...readabilityIssues(main, firstBody(task, view, draft)));
   const allowedText = [...offered.values()].map((fact) => fact.say).join(" ");
   for (const sentence of copiedFromExamples(main, PROMPT_EXAMPLES, allowedText)) {
     issues.push(`This sentence is copied from an example in your instructions: "${sentence}". Write what it likely means for this business yourself.`);
@@ -242,17 +267,21 @@ export function mechanicalFirst(task: WriteTask, view: FirstView, draft: Draft):
   return issues;
 }
 
-function revisionPrompt(issues: readonly string[], round: number, maxRounds: number): string {
+function revisionPrompt(review: Review, round: number, maxRounds: number): string {
+  const fromCode = review.summary.startsWith("Deterministic checks failed");
+  const header = fromCode
+    ? `This draft failed deterministic code checks before review (round ${round} of ${maxRounds}).`
+    : `This draft was rejected by an independent review (round ${round} of ${maxRounds}).`;
   return [
-    `This draft was rejected by an independent review (round ${round} of ${maxRounds}).`,
+    header,
     "Fix every item below and return the corrected draft. Do not drop a requirement to satisfy a reviewer.",
-    ...issues.map((issue, index) => `${index + 1}. ${issue}`),
+    ...review.issues.map((issue, index) => `${index + 1}. ${issue}`),
   ].join("\n");
 }
 
 export const outreachWrite = defineWorkflow({
   name: "outreach-write",
-  version: 12,
+  version: 15,
   input: WriteInput,
   async run(ctx, input): Promise<JsonObject> {
     const selector = {
@@ -290,8 +319,8 @@ export const outreachWrite = defineWorkflow({
       if (view !== undefined && view.story.length === 0) {
         const review: Review = {
           verdict: "BLOCK",
-          summary: "No costly finding to lead a first message",
-          issues: ["None of this lead's confirmed findings is costly enough to lead a first message: slow on a phone, not on Google's first page, rugs that cannot be looked through, broken on a phone, the contact options far down, or a broken ask button. Template text and small issues only follow one of those."],
+          summary: "No verifiable finding strong enough to lead a first message",
+          issues: ["None of this lead's confirmed findings qualifies for a first message (broken menu/page link, broken rug ask button, visible placeholder text, mobile layout/contact issue, hours mismatch, gallery-only catalog, not on page one, or truly slow mobile under 50)."],
         };
         const written = await ctx.step("write-touch", () =>
           writeTouch(TWENTY, { ...selector, status: "BLOCKED", draft: null, review, rounds: 0, channelId: task?.channel.id ?? null, first: true }),
@@ -311,7 +340,7 @@ export const outreachWrite = defineWorkflow({
                   maxRounds: WRITE_MAX_ROUNDS,
                   note: "The task is the one in your first message of this session; it has not changed.",
                   previousReview: review,
-                  revisionRequest: revisionPrompt(review.issues, round, WRITE_MAX_ROUNDS),
+                  revisionRequest: revisionPrompt(review, round, WRITE_MAX_ROUNDS),
                 },
           ),
           schema: DraftSchema,
@@ -328,7 +357,7 @@ export const outreachWrite = defineWorkflow({
           continue;
         }
         // A first message is reviewed as the owner will read it: greeting, the writer's part, closing and sign-off.
-        const shown: Draft = view !== undefined ? { ...draft, body: firstBody(task, draft) } : draft;
+        const shown: Draft = view !== undefined ? { ...draft, body: firstBody(task, view, draft) } : draft;
         review = await ctx.agent(`reviewer-${round}`, {
           agent: first ? "outreach-first-reviewer" : "outreach-reviewer",
           session: "reviewer",
@@ -359,7 +388,7 @@ export const outreachWrite = defineWorkflow({
       if (draft === undefined || review === undefined) throw new Error("The write loop produced no draft");
       const passed = review.verdict === "PASS";
       // The CRM keeps the message as it will be sent.
-      if (first && draft.body.trim() !== "") draft = { ...draft, body: firstBody(task, draft) };
+      if (first && view !== undefined && draft.body.trim() !== "") draft = { ...draft, body: firstBody(task, view, draft) };
       const written = await ctx.step("write-touch", () =>
         writeTouch(TWENTY, {
           ...selector,

@@ -134,26 +134,52 @@ export type LeadKit = {
   readonly facts: LeadFact[];
 };
 
-/** The slice of the kit one lead needs: its signals' guide entries, the cards that fit, and the facts they name. */
+/** Oldest research year allowed in outreach messages: drop pre-2023 studies so messages never cite outdated data (e.g. 2016). */
+export const MIN_FACT_YEAR = 2023;
+
+const YEAR_RE = /\b(19\d{2}|20\d{2})\b/g;
+
+function yearsIn(text: string): number[] {
+  return [...text.matchAll(YEAR_RE)].map((match) => Number(match[1]));
+}
+
+/** True when a fact does not rely on a pre-2023 study or require stating a pre-2023 year. */
+export function isFreshFact(fact: KitFact): boolean {
+  const sayYears = yearsIn(fact.say);
+  if (sayYears.length > 0 && Math.max(...sayYears) < MIN_FACT_YEAR) return false;
+  if (fact.mustStateYear) {
+    const allYears = yearsIn(`${fact.say} ${fact.source}`);
+    if (allYears.length > 0 && Math.max(...allYears) < MIN_FACT_YEAR) return false;
+  }
+  return true;
+}
+
+/** The slice of the kit one lead needs: its signals' guide entries, the cards that fit, and the fresh (2023+) facts they name. */
 export function kitFor(problemCodes: readonly string[], segment: string | null): LeadKit {
   const types = businessTypes(segment);
+  const freshId = (id: string): boolean => {
+    const fact = KIT.facts[id];
+    return fact !== undefined && isFreshFact(fact);
+  };
   const signalGuide: Record<string, KitGuide & { moment: Moment | null; harm: HarmLevel }> = {};
-  const factIds = new Set<string>(KIT.foundation);
+  const factIds = new Set<string>(KIT.foundation.filter(freshId));
   for (const code of problemCodes) {
-    const guide = KIT.guide[code] ?? { lead: [], also: [], strength: "no guide entry: no fact applies; describe the customer's moment" };
-    signalGuide[code] = { ...guide, moment: momentOf(code), harm: harmOf(code, types) };
-    for (const id of [...guide.lead, ...guide.also.slice(0, MAX_BACKUPS)]) factIds.add(id);
+    const raw = KIT.guide[code] ?? { lead: [], also: [], strength: "no guide entry: no fact applies; describe the customer's moment" };
+    const lead = raw.lead.filter(freshId);
+    const also = raw.also.filter(freshId);
+    signalGuide[code] = { ...raw, lead, also, moment: momentOf(code), harm: harmOf(code, types) };
+    for (const id of [...lead, ...also.slice(0, MAX_BACKUPS)]) factIds.add(id);
   }
   const confirmed = new Set(problemCodes);
   const cards = KIT.cards.filter((card) => card.signals.some((code) => confirmed.has(code)));
-  for (const card of cards) for (const id of card.supporting_facts) factIds.add(id);
+  for (const card of cards) for (const id of card.supporting_facts) if (freshId(id)) factIds.add(id);
   return {
     businessTypes: types,
     signalGuide,
     cards,
     facts: [...factIds]
       .map((id) => KIT.facts[id])
-      .filter((fact): fact is KitFact => fact !== undefined)
+      .filter((fact): fact is KitFact => fact !== undefined && isFreshFact(fact))
       .map(({ id, tier, type, claim, say, never, mustStateYear, source }) => ({ id, tier, type, claim, say, never, mustStateYear, source })),
   };
 }

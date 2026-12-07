@@ -5,7 +5,7 @@ import { DATA_DIR, EVIDENCE_DIR, FORM_REPLY_TO } from "../config.ts";
 import { canWrite, formChannel } from "./rules.ts";
 import type { TwentyClient } from "../twenty/client.ts";
 import type { JsonObject } from "../twenty/json.ts";
-import { loadChannels, loadCompany, loadOutreachCompanies, loadTouch, loadTouches, today } from "../twenty/load.ts";
+import { loadChannels, loadChannelsFor, loadCompany, loadOutreachCompanies, loadTouch, loadTouchesFor, today } from "../twenty/load.ts";
 import type { Company } from "../twenty/types.ts";
 import type { FormResult } from "../schemas.ts";
 
@@ -43,22 +43,27 @@ function time(value: string | null): number {
 export async function listOpenForms(client: TwentyClient, signal?: AbortSignal): Promise<OpenForm[]> {
   signal?.throwIfAborted();
   if (FORM_REPLY_TO === "") return [];
-  const companies = await loadOutreachCompanies(client);
+  const companies = (await loadOutreachCompanies(client)).filter(canWrite);
+  if (companies.length === 0) return [];
+  // One request per collection for every company: this poll shares the process's 80-requests-a-minute queue with
+  // the write poll, so a load per company would time both of them out.
+  const ids = companies.map((company) => company.id);
+  const [touches, channels] = await Promise.all([loadTouchesFor(client, ids), loadChannelsFor(client, ids)]);
+  signal?.throwIfAborted();
   const forms: OpenForm[] = [];
   for (const company of companies) {
-    signal?.throwIfAborted();
-    if (!canWrite(company)) continue;
-    const [touches, channels] = await Promise.all([loadTouches(client, company.id), loadChannels(client, company.id)]);
-    if (formChannel(channels) === undefined) continue;
+    const companyChannels = channels.filter((channel) => channel.companyId === company.id);
+    if (formChannel(companyChannels) === undefined) continue;
     const due = touches
       .filter(
         (touch) =>
+          touch.companyId === company.id &&
           touch.direction === "OUTBOUND" &&
           touch.status === "QUEUED" &&
           touch.transport === FORM_TRANSPORT &&
           touch.approvedAt !== null &&
           touch.contactChannelId !== null &&
-          channels.some((channel) => channel.id === touch.contactChannelId && channel.usable === true && channel.channelType === FORM_CHANNEL),
+          companyChannels.some((channel) => channel.id === touch.contactChannelId && channel.usable === true && channel.channelType === FORM_CHANNEL),
       )
       .sort((left, right) => time(left.dueAt) - time(right.dueAt) || left.id.localeCompare(right.id))[0];
     if (due === undefined) continue;

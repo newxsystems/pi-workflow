@@ -41,6 +41,10 @@ export const RESEARCH_IMAGE = image === "" ? "pi-workflows-research:1" : image;
 export const RESEARCH_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "research" };
 export const FORM_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "form" };
 export const FORM_REPLY_TO = (process.env["FORM_REPLY_TO"] ?? "").trim();
+export const SENDER_NAME = (process.env["SENDER_NAME"] ?? "Amir").trim() || "Amir";
+export const SENDER_WEBSITE = (process.env["SENDER_WEBSITE"] ?? "newxsystems.com").trim() || "newxsystems.com";
+export const SENDER_EMAIL = (process.env["SENDER_EMAIL"] ?? FORM_REPLY_TO).trim();
+export const SENDER_POSTAL_ADDRESS = (process.env["SENDER_POSTAL_ADDRESS"] ?? "").trim();
 export const EVIDENCE_DIR = "/workspace/evidence";
 export const MAX_ATTEMPTS = 2;
 /** The most lead runs at once. */
@@ -56,9 +60,20 @@ export const WRITE_ATTEMPTS = 2;
 export const WRITE_MODEL_NAME = `${RESEARCH_MODEL.provider}/${RESEARCH_MODEL.modelId}`;
 export const RESEARCH_STAGES = ["NEW", "CHECKED", "SCORED", "NEEDS_CHANNEL"] as const;
 
+function boolEnv(name: string, fallback: boolean): boolean {
+  const raw = process.env[name];
+  if (raw === undefined) return fallback;
+  const value = raw.trim().toLowerCase();
+  if (value === "" || value === "false" || value === "0") return false;
+  if (value === "true" || value === "1") return true;
+  throw new Error(`${name} must be true or false, not ${JSON.stringify(raw)}`);
+}
+
 const port = Number(process.env["CRM_PORT"] ?? 8792);
 if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error(`CRM_PORT must be a port number, not ${String(process.env["CRM_PORT"])}`);
 export const PORT = port;
+/** When true, scheduled polls start no new workflow runs during DeepSeek's 2x UTC peak windows. */
+export const SKIP_PEAK_HOURS = boolEnv("SKIP_PEAK_HOURS", false);
 
 /** One client for the whole process; its queue serializes every request and keeps the rate. */
 export const TWENTY = new TwentyClient();

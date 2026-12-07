@@ -3,13 +3,14 @@ import { mkdir } from "node:fs/promises";
 import { defineApp, dockerEnvironment } from "../../src/index.ts";
 import { webUi } from "../../ui/index.ts";
 import { firstReviewer, firstWriter, formFiller, outreachReviewer, outreachWriter, RESEARCH_AGENTS } from "./agents.ts";
-import { DATA_DIR, DATABASE, MAX_AGENTS, MODELS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL } from "./config.ts";
+import { DATA_DIR, DATABASE, MAX_AGENTS, MODELS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL, SKIP_PEAK_HOURS } from "./config.ts";
 import { lead } from "./intake.ts";
 import { formIntake } from "./outreach/form-schedule.ts";
 import { writeIntake } from "./outreach/write-schedule.ts";
 import { outreachForm } from "./outreach/form.ts";
 import { outreachWrite } from "./outreach/write.ts";
 import { crmLead } from "./lead.ts";
+import { skipPeakHours } from "./peak-hours.ts";
 import { crmResearch } from "./workflow.ts";
 
 await mkdir(DATA_DIR, { recursive: true });
@@ -30,7 +31,7 @@ export default defineApp({
       keepDays: 7,
     }),
   },
-  schedules: [lead, formIntake, writeIntake],
+  schedules: [lead, formIntake, writeIntake].map((schedule) => skipPeakHours(schedule, SKIP_PEAK_HOURS)),
   models: MODELS,
   defaultModel: RESEARCH_MODEL,
   limits: { agents: MAX_AGENTS },
