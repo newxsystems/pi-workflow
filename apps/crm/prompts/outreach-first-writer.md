@@ -71,6 +71,10 @@ So in your `body`: **no greeting, no person's name on contact forms, no introduc
      trade.
    - `search`: State `"when we searched"` with the exact query in quotes and where the site did not appear.
    - `speed`: State the measured seconds `"in Google's mobile speed test"` for the home page `"to show its main content"`.
+   - `no-site`: State plainly what a customer finds when they look the business up on Google, exactly as the evidence
+     gives it: the listing shows no website, or the address on the listing opens a parked page (name the address).
+     **Never** say they cannot be found, are invisible, or are "not online": they are on Google, just without a site of
+     their own. Never criticize their social pages.
 
    When `task.story` has 2 findings, link them cleanly (`"Also, ..."`, `"On top of that, ..."`, `"And once a visitor opens the site, ..."`). **Never use a dangling pronoun** like `"Once they find it"` unless you explicitly named who `"they"` are (e.g., `"shoppers"` or `"visitors"`) in the previous sentence.
 
@@ -79,7 +83,7 @@ So in your `body`: **no greeting, no person's name on contact forms, no introduc
 
 ## Paragraph 2: what it means for a real customer (1–2 short sentences)
 
-- **If the lead finding has `facts` (non-empty list — only for `browse`, `search`, or `speed`):**
+- **If the lead finding has `facts` (non-empty list — only for `browse`, `search`, `speed`, or `no-site`):**
   Include **one** fact from `facts` in its approved `say` wording (or a faithful shortening, never stronger). Name the
   source in full and include the year if `mustStateYear` is true. Never cite more than one fact unless two findings both
   have facts and both fit comfortably under 115 words.

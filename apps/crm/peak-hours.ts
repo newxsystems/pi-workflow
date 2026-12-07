@@ -1,7 +1,11 @@
 // Peak-hour gate for scheduled starts: skips starting new workflows during DeepSeek's 2x UTC peak windows.
 import type { ScheduleDefinition } from "../../src/index.ts";
 
-/** DeepSeek V4.1 Flash peak windows (UTC, inclusive start, exclusive end), Monday through Friday. */
+/**
+ * DeepSeek V4.1 Flash peak windows (UTC, inclusive start, exclusive end), Monday through Friday, as OpenCode Go's
+ * pricing table and DeepSeek's API pricing page give them (checked 2026-12-07). Peak tokens cost twice as much.
+ * DeepSeek makes Chinese public holidays off-peak; Go's table does not say so, so holidays stay peak here.
+ */
 const PEAK_WINDOWS_UTC: readonly (readonly [startHour: number, endHour: number])[] = [
   [1, 4],
   [6, 10],

@@ -26,7 +26,7 @@ nothing.
 
 ## Where to look
 
-- Google and Bing: search the business name, the city and the services. Use `hl=en&gl=us` on every Google URL.
+- Bing: search the business name, the city and the services. Never Google Search: it refuses this server.
 - Facebook and Instagram: the business's own pages, linked from the site or found in a search.
 - Directories: Yelp, Yellow Pages, the BBB, local trade directories.
 - The owner's public profiles, only when the person is named publicly and clearly runs the business. Record only

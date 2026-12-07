@@ -23,7 +23,7 @@ import {
   readabilityIssues,
   RECIPE_NOTES,
   STAGE_NOTES,
-  storyHasScreenshot,
+  storyScreenshot,
   storyOf,
   strengthsFor,
   tellingOrder,
@@ -31,7 +31,7 @@ import {
   type Recipe,
   type UsableStrength,
 } from "./recipes.ts";
-import { draftSignals, readWrite, writeTouch, type WriteTask } from "./write-data.ts";
+import { draftSignals, markNotAFit, readWrite, writeTouch, type WriteTask } from "./write-data.ts";
 
 function normalise(value: string | null | undefined): string {
   return (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -169,11 +169,11 @@ export function citedIds(draft: Draft): string[] {
 
 /** The full first message: personal greeting, the writer's part, give-first closing, and human sign-off. */
 export function firstBody(task: WriteTask, view: FirstView, draft: Draft): string {
-  const hasScreenshot = storyHasScreenshot(view.story, task.evidenceNames);
   const closing = closingFor({
     companyId: task.company.id,
     form: task.form,
-    hasScreenshot,
+    screenshot: storyScreenshot(view.story, task.evidenceNames),
+    noSite: view.story.some((finding) => finding.recipe === "no-site"),
     senderEmail: SENDER_EMAIL,
   });
   return assemble({
@@ -209,7 +209,6 @@ export function mechanicalFirst(task: WriteTask, view: FirstView, draft: Draft):
   const lead = story.get(view.lead);
   if (lead !== undefined && draft.recipe !== lead.recipe) issues.push(`${lead.code} uses the recipe "${lead.recipe}", not "${draft.recipe}".`);
   if (draft.observations.length === 0) issues.push("Give at least one observation summarizing the finding.");
-  if (draft.lossCard !== "" || draft.strengthFact !== "") issues.push("A first message uses no loss card and no strength fact: leave lossCard and strengthFact empty.");
 
   // The strength: one of those offered when any is, stated first, with its number or its own words.
   const strength = view.strengths.find((candidate) => candidate.code === draft.strength);
@@ -325,7 +324,8 @@ export const outreachWrite = defineWorkflow({
         const written = await ctx.step("write-touch", () =>
           writeTouch(TWENTY, { ...selector, status: "BLOCKED", draft: null, review, rounds: 0, channelId: task?.channel.id ?? null, first: true }),
         );
-        return { touchId: written["id"] ?? null, status: "BLOCKED", rounds: 0, issues: review.issues };
+        const exit = await ctx.step("not-a-fit", () => markNotAFit(TWENTY, selector.companyId));
+        return { touchId: written["id"] ?? null, status: "BLOCKED", rounds: 0, issues: review.issues, exit };
       }
       for (let round = 1; round <= WRITE_MAX_ROUNDS; round++) {
         rounds = round;
@@ -347,6 +347,9 @@ export const outreachWrite = defineWorkflow({
           tags: { company: task.company.id, type: "outreach-write" },
         });
 
+        // A first message uses neither field. The writer fills them anyway now and then; failing the round for it
+        // cost the review a round in half of the runs, so code clears them instead.
+        if (first) draft = { ...draft, lossCard: "", strengthFact: "" };
         if (draft.refuseReason.trim()) {
           review = { verdict: "BLOCK", summary: `Writer declined: ${draft.refuseReason}`.slice(0, 300), issues: [draft.refuseReason] };
           break;

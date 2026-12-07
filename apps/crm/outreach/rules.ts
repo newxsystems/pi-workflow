@@ -92,6 +92,34 @@ function nameOf(person: Person): string {
 }
 
 /**
+ * The next email to the business's own address, when no person is named. Only an email shared by the company counts:
+ * the greeting is "Hi there," and the same two-email limit and gap apply as for a person.
+ */
+function inboxDue(
+  company: Company,
+  channels: readonly Channel[],
+  inbox: readonly Touch[],
+  life: number,
+  today: string,
+  gaps: SendGaps,
+): DueMessage | null {
+  const sent = inbox.filter(isSent);
+  if (sent.length >= MAX_PER_PERSON || inbox.some(isOpen)) return null;
+  if (sent.length > 0 && daysSince(latest(sent), today) < gaps.emailEmailDays) return null;
+  const target = chooseChannel(channels, null);
+  if (target === undefined || target.channelType !== EMAIL) return null;
+  return {
+    kind: "email",
+    transport: "EMAIL",
+    personId: null,
+    personName: company.name ?? "the business",
+    messageNumber: sent.length + 1,
+    life,
+    channel: target,
+  };
+}
+
+/**
  * The next message for one company, in phase order: forms first, then emails, one at a time.
  * Returns null when nothing is due, which is the normal state most ticks.
  */
@@ -140,6 +168,13 @@ export function dueMessages(input: {
   const emailsSent = emails.filter(isSent);
   if (emailsSent.length >= MAX_PER_PERSON * 2) return null;
   if (formsSent > 0 && daysSince(latest(forms), today) < gaps.formEmailDays) return null;
+
+  // No named person: write to the business's own address. Once that thread has started it carries the life, so a
+  // person added later does not get a second first message on top of it.
+  const inbox = emails.filter((touch) => !touch.personId);
+  if (people.length === 0 || inbox.some((touch) => isSent(touch) || isOpen(touch))) {
+    return inboxDue(company, channels, inbox, life, today, gaps);
+  }
 
   const ranked = people
     .filter((person) => (person.outreach ?? "ELIGIBLE") === "ELIGIBLE")

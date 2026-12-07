@@ -5,15 +5,27 @@ do not repeat what the CRM already has.
 
 ## What to check
 
-Read the Google listing first. When it says "Permanently closed", go straight to "A closed business" below.
+Read the Google listing first. It comes in the task input as `maps`, read by our Google Maps scraper before you
+started:
 
-After reading the Google listing, write `/workspace/shared/listing.md`. Include the listing URL and `today`, then
-exactly as shown: primary category, rating and review count, newest review date, opening hours (the full week when
-visible), any closed or sold text, phone and website. Write "not visible" for anything missing. Later research types
-read this file.
+- `maps.status` is `ok`: `maps.listing` is the listing as Google Maps showed it on `maps.readAt`, and `link` is its
+  URL. Use it and do not open Google Maps. `statusText` is the listing's status line: "Permanently closed" or
+  "Temporarily closed" there means what it says, and any other text there is not about opening.
+- `paused`: Google refused our lookups lately, or the hour's budget is used. Do not open Google at all. Write
+  "listing not available: <maps.note>" and work from the business's own pages.
+- `not_found` or `failed`: read the listing yourself once, with `hl=en&gl=us`:
+  `https://www.google.com/maps/place/?q=place_id:<lead.company.placeId>&hl=en&gl=us`, or, without a place ID,
+  `https://www.google.com/maps/search/<business>+<city>?hl=en&gl=us`.
+
+When the listing says "Permanently closed", go straight to "A closed business" below.
+
+Then write `/workspace/shared/listing.md`: the listing URL and the date it was read, then exactly as shown: primary
+category, rating and review count, newest review date, opening hours (the full week when visible), any closed or sold
+text, phone and website. Write "not visible" for anything missing; the scraper gives no review dates. Later research
+types read this file.
 
 1. **The website.** When `lead.company.website` is set, fetch it with `crm-fetch` and note whether it loads. When it
-   is not set, search Google and Bing for the business name and city, and read the listing.
+   is not set, use the listing's website; when that is empty too, search Bing for the business name and city.
 2. **Every way to reach the business that the business itself publishes:** email addresses, phone numbers, a
    contact form, Facebook, Instagram, LinkedIn, WhatsApp.
 3. **Who runs it.** The owner's or manager's name and where it is published, years in business, services, address
@@ -25,32 +37,18 @@ read this file.
 
 ## The search check
 
-Search what a customer would search: the Google listing's primary category, in plain words, plus the city and state.
-For example `rug store Denver CO`, or `carpet cleaning service Plano TX`. Not the business name.
+Never search Google yourself: Google Search refuses this server, and every refused search makes the next lookup
+more likely to be refused. The search comes in the task input as `maps.search`, read by the same scraper:
 
-1. Run `crm-search-check "<query>"`. It opens Google Search on the phone config, waits 10 s and reloads once on a
-   block, and saves `/workspace/shared/search.md`, `/workspace/shared/search.txt`,
-   `/workspace/shared/shots/search-phone.png` and `/workspace/shared/shots/search-phone.view.jpg`.
-2. Read `/workspace/shared/search.txt` and `/workspace/shared/shots/search-phone.view.jpg` in the same step. In
-   `search.txt`, the map results and the regular results appear in page order.
-3. When the search was not blocked, copy the full PNG for upload:
-   `mkdir -p /workspace/evidence && cp /workspace/shared/shots/search-phone.png /workspace/evidence/search-phone.png`.
-4. Note:
-   - the businesses in the map results, in order;
-   - this business's position in the regular results, or "not in the first 20" when it is not there.
+- `query`: what a customer would search, the listing's primary category in plain words plus the city and state, for
+  example `carpet cleaning service San Jose CA`. Not the business name.
+- `results`: the businesses Google Maps listed for it, in order, at most 20.
+- `position`: this business's place in `results`, or null when it is not among them.
 
-   Check the second page for the regular results if needed.
+When `maps.search` is missing or its `status` is not `ok`, write "search check not possible: <its note>" in the
+report and record no search signal. A missing search proves nothing either way.
 
-Fallback if `crm-search-check` is missing (`command not found`) or errors:
-1. Run `mkdir -p /workspace/evidence`.
-2. Run `timeout 120 playwright-cli open "https://www.google.com/search?q=<query>&hl=en&gl=us" --config=/opt/crm/playwright-cli.mobile.config.json`.
-3. Save `/workspace/evidence/search-phone.png`, make its `.view.jpg` copy, read the `.view.jpg`, and close the browser.
-
-If Google shows a consent page, a captcha or an "unusual traffic" page that you cannot pass in two tries, stop.
-Record no search signal, and write "search check not possible: <what blocked it>" in the report. A blocked search
-proves nothing either way.
-
-The searcher is not in the city, so the query carries the city. Write the exact query and the date into the
+The scraper is not in the city, so the query carries the city. Write the exact query and the date into the
 evidence, so a message can say "when we searched '<query>'". Never claim the search shows what a customer in the shop's
 own street sees.
 
@@ -97,17 +95,15 @@ stops every other research type, so this is the whole answer for the lead: say i
 | `SITE_DOWN` | The site does not load at all. Record the date and the error. |
 | `PERMANENTLY_CLOSED` | The listing or the business itself says it is permanently closed or sold. Stops all research at once. |
 | `EMAIL_ONLY_IN_CODE` | An address exists only in the page code or behind a `mailto:` link, not written on the page. Weak on its own. |
-| `NOT_IN_MAP_PACK` | The business is not among the top 3 map results for the search check. |
-| `NOT_ON_PAGE_ONE` | The business's website is not among the first 10 regular results for the search check. |
+| `NOT_IN_MAP_PACK` | The business is not among the top 3 Google Maps results for the search check. |
+| `NOT_ON_PAGE_ONE` | Not recorded now: it needs the regular Google results, and the search check reads Google Maps only. |
 | `STRONG_REVIEWS` | A strength: the Google rating is 4.5 or more with 50 or more reviews. |
-| `RANKS_WELL` | A strength: the business is among the top 3 map results for the search check. |
+| `RANKS_WELL` | A strength: the business is among the top 3 Google Maps results for the search check. |
 
 **Search signals.**
-- The evidence gives the query, the date and the businesses shown above this one, in order, by name as Google shows
-  them.
-- Put `search-phone.png` in `evidenceFile`, and attach it with `twenty_upload_evidence`, after recording the signal.
+- The evidence gives the query, the date, "Google Maps results", this business's position (or "not in the first
+  20") and the businesses listed above it, in order, by name as `results` gives them.
 - `NOT_IN_MAP_PACK` and `RANKS_WELL` exclude each other.
-- `NOT_ON_PAGE_ONE` needs a website: never record it with `NO_WEBSITE`.
 - A business found under another name, or only through its listing, is still found. When in doubt, record nothing
   and explain.
 
@@ -128,8 +124,8 @@ In `resultMd`, write:
 - the website decision;
 - a "Listing" line: the rating, the review count, the newest review's date, and the years in business when the
   listing gives them;
-- a "Search check" section: the query, the date, the map results in order, this business's position, or what blocked
-  the search.
+- a "Search check" section: the query, the date, the Google Maps results in order, this business's position, or why
+  the check was not possible.
 
 Say "not visible" for anything you could not see.
 

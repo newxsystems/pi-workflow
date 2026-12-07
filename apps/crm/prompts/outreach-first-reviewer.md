@@ -23,7 +23,9 @@ Judge three things: **is it true**, **does it sound human and land**, and **is i
    customer-facing one (home page, top menu, product/rug page, quote/inquiry form, shipping page) rather than a minor
    footer copyright line or unlinked page.
 4. **Accurate scope:** never `"your whole site"` when one page was measured, never `"every rug"` when one rug page was
-   checked, never `"not on Google"` when one search was checked.
+   checked, never `"not on Google"` when one search was checked. For a business with no website (`no-site`), the
+   message says only what the evidence shows a customer finds (no website on the listing, or a parked page at the
+   listed address) and never that the business cannot be found.
 5. **Approved facts only when used:** if `citedFact` is non-empty, the wording matches the fact's `say` (or a faithful
    shortening, never stronger), respects `never`, names the source in full, and never turns a study percentage into
    their own visitors or money. If `facts` is empty for a concrete bug, citing no study is expected and preferred.

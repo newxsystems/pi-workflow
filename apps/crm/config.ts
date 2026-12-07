@@ -45,6 +45,15 @@ export const SENDER_NAME = (process.env["SENDER_NAME"] ?? "Amir").trim() || "Ami
 export const SENDER_WEBSITE = (process.env["SENDER_WEBSITE"] ?? "newxsystems.com").trim() || "newxsystems.com";
 export const SENDER_EMAIL = (process.env["SENDER_EMAIL"] ?? FORM_REPLY_TO).trim();
 export const SENDER_POSTAL_ADDRESS = (process.env["SENDER_POSTAL_ADDRESS"] ?? "").trim();
+/**
+ * The Google Maps scraper's Docker image, pinned to the version gmap-crawler runs (its CSV columns are the ones read).
+ * The host never pulls it. `GMAPS_IMAGE=` (empty) turns the lookups off, and the research types then read the Google
+ * listing by hand as before.
+ */
+export const GMAPS_IMAGE = (process.env["GMAPS_IMAGE"] ?? "gosom/google-maps-scraper:v1.30.1").trim();
+/** Survives a restart, so a restarted host does not go straight back to a Google that refused it. */
+export const GMAPS_STATE_FILE = join(DATA_DIR, "gmaps-state.json");
+
 export const EVIDENCE_DIR = "/workspace/evidence";
 export const SHARED_DIR = "/workspace/shared";
 export const MAX_ATTEMPTS = 2;

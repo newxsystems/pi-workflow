@@ -10,8 +10,10 @@ Start with the PROFILE report and `/workspace/shared/listing.md`: PROFILE's `res
 Read `listing.md` and the business's own pages through `crm-fetch` (reusing pages already in `/workspace/shared/pages/`).
 Never decide from the name alone; names mislead.
 
-When `listing.md` is missing, read the Google listing yourself before you decide. A retried lead starts with an
-empty shared folder, and PROFILE does not run again. Put `hl=en&gl=us` on the Google URL.
+When `listing.md` is missing (a retried lead starts with an empty shared folder, and PROFILE does not run again), use
+`maps.listing` from the task input when `maps.status` is `ok`. When it is `not_found` or `failed`, read the Google
+listing yourself once before you decide, with `hl=en&gl=us` on the URL. When it is `paused`, do not open Google: decide
+from the business's own pages and say in the report that the listing was not available.
 
 1. Is it a rug or carpet business we serve?
 2. Is it independent, or one location of a chain or franchise?

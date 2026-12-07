@@ -256,9 +256,13 @@ export async function readWrite(client: TwentyClient, selector: WriteSelector): 
     loadSignals(client, [company.id]),
   ]);
   const form = selector.kind === "form";
-  const person = form ? undefined : people.find((candidate) => candidate.id === selector.personId);
-  if (!form && person === undefined) throw new Error(`Person ${String(selector.personId)} was not found on ${company.id}`);
-  const channel = form ? formChannel(channels) ?? null : chooseChannel(channels, person?.id ?? null) ?? null;
+  // An email with no person goes to the business's own address and is addressed to the business.
+  const inbox = !form && selector.personId === null;
+  const person = form || inbox ? undefined : people.find((candidate) => candidate.id === selector.personId);
+  if (!form && !inbox && person === undefined) throw new Error(`Person ${String(selector.personId)} was not found on ${company.id}`);
+  const chosen = form ? formChannel(channels) ?? null : chooseChannel(channels, person?.id ?? null) ?? null;
+  // The business's own address is an email only; anything else is recorded as a missing channel.
+  const channel = inbox && chosen?.channelType !== "EMAIL" ? null : chosen;
   const transport = form ? "FORM" : channel === null ? "EMAIL" : transportOf(channel.channelType);
   const existing = existingTouch(touches, selector, transport);
   const done = rows.filter((row) => row.status === "DONE");
@@ -287,7 +291,7 @@ export async function readWrite(client: TwentyClient, selector: WriteSelector): 
       scoreTotal: company.scoreTotal,
       contactLevel: company.contactLevel,
     },
-    person: form
+    person: form || inbox
       ? { id: "", name: "the business", jobTitle: null }
       : { id: person?.id ?? "", name: [person?.firstName, person?.lastName].filter(Boolean).join(" ") || "Unnamed contact", jobTitle: person?.jobTitle ?? null },
     greetingFirstName: greetingNameFor(person, form),
@@ -373,6 +377,22 @@ export async function writeTouch(client: TwentyClient, input: WriteTouchInput): 
   return { id: String(created["id"] ?? ""), created: true, status };
 }
 
+/**
+ * Moves a scored lead to not a fit (site already good) when none of its confirmed findings can lead a first message.
+ * The CRM's stage guard confirms the move as it would a person's, and its rule X1 then cancels the blocked message and
+ * turns outreach off. A lead with no website is left blocked for a person: having no site is not a good site.
+ */
+export async function markNotAFit(client: TwentyClient, companyId: string): Promise<JsonObject> {
+  const company = await loadCompany(client, companyId);
+  if (company.stage !== "SCORED" || company.doNotContact === true) return { moved: false, stage: company.stage };
+  const signals = await loadSignals(client, [companyId]);
+  if (signals.some((signal) => signal.status === "CONFIRMED" && signal.code === "NO_WEBSITE")) {
+    return { moved: false, reason: "no website" };
+  }
+  await client.update("Company", companyId, { stage: "NOT_A_FIT", exitReason: "SITE_ALREADY_GOOD" });
+  return { moved: true };
+}
+
 /** Every write due now, oldest company first; a form and an email on one company are separate items. */
 export async function listOpenWrites(client: TwentyClient, signal?: AbortSignal): Promise<WriteStart[]> {
   signal?.throwIfAborted();
@@ -405,6 +425,8 @@ export async function listOpenWrites(client: TwentyClient, signal?: AbortSignal)
     const attempt = companyTouches.filter(
       (touch) =>
         (touch.personId ?? null) === due.personId &&
+        // A form and an email to the business both have no person: the transport tells them apart.
+        (String(touch.transport ?? "EMAIL") === "FORM") === (due.kind === "form") &&
         Number(touch.life ?? 1) === due.life &&
         Number(touch.messageNumber ?? 1) === due.messageNumber &&
         String(touch.status ?? "") === "CANCELLED",

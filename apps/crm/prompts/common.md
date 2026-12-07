@@ -91,7 +91,7 @@ asking a person to discard it.
   - BUSINESS_FIT: 2;
   - CONTENT: 3;
   - CHANNEL_HUNT: 2;
-  - PROFILE: the search check plus 2;
+  - PROFILE: 2;
   - DESIGN_REVIEW: the phone and desktop shots plus 4.
 - Read several images in one step.
 - List their file names in `evidenceFiles` in the result, unless your own type prompt says where else they go.
@@ -113,7 +113,7 @@ The task input gives `sharedDir` (`/workspace/shared`). Every research type for 
 - `crm-fetch <url> [<url> ...]` (up to 10 URLs) writes `pages/<key>.html`, `pages/<key>.txt` (visible text) and
   `pages/<key>.json` (links, images, forms, emails, phones, socials, footer), or prints the stored summary when the
   page was fetched before. Use `curl` or `playwright-cli` only for what those files do not show.
-- Files the helpers wrote (`pages/*`, `search.txt`, `design.json`, `shots/*`) are evidence: quote them with the page
+- Files the helpers wrote (`pages/*`, `design.json`, `shots/*`) are evidence: quote them with the page
   URL and the date from `index.md`.
 - `notes.md` holds hints from earlier agents: check a hint before you rely on it.
 - At the end, append at most 5 lines to `/workspace/shared/notes.md` that a later type can use: blocked pages and how
@@ -152,8 +152,11 @@ The task input gives `sharedDir` (`/workspace/shared`). Every research type for 
 ## Search
 
 Searching Google, Bing or DuckDuckGo with `curl` from this box returns a bot challenge or a Finnish page. Do not
-spend turns on it. Search with `playwright-cli` on Google Search or Google Maps instead, and put `hl=en&gl=us` on
-every Google URL, for example `https://www.google.com/search?q=<query>&hl=en&gl=us`.
+spend turns on it. Search with `playwright-cli` on Bing instead.
+
+Never open Google Search (`google.com/search`): it refuses this server, and every refused search makes our next
+Google Maps lookup more likely to be refused. The Google listing comes in the task input as `maps` when your type
+uses it. Open Google Maps yourself only when your type prompt says so, with `hl=en&gl=us` on the URL.
 
 ## Finish
 

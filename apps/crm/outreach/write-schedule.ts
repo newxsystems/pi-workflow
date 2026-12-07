@@ -14,7 +14,7 @@ export const writeIntake = defineSchedule({
     const writes = await listOpenWrites(TWENTY, signal);
     return writes.map((write) => ({
       workflow: outreachWrite,
-      key: `write:${write.companyId}:${write.kind}:${write.personId ?? "form"}:${write.life}:${write.messageNumber}:${write.attempt}`,
+      key: `write:${write.companyId}:${write.kind}:${write.personId ?? (write.kind === "form" ? "form" : "inbox")}:${write.life}:${write.messageNumber}:${write.attempt}`,
       input: {
         companyId: write.companyId,
         kind: write.kind,

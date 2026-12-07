@@ -27,7 +27,11 @@ support `STALE_IMAGES`, but the photos themselves must be visible.
 Read `/workspace/shared/listing.md` first. `HOURS_MISMATCH` may rest on `listing.md` only when it holds the listing's
 opening hours together with the listing URL and the date.
 
-Otherwise use the fallback: read the Google Maps page with `playwright-cli`:
+Otherwise, when `maps.status` in the task input is `ok`, use `maps.listing.openHours` with `maps.listing.link` and
+`maps.readAt`: those are the listing's full weekly hours as Google Maps showed them, and null means the listing shows
+none. When `maps.status` is `paused`, do not open Google: use Bing Maps or the business's own social page.
+
+Only when it is `not_found` or `failed`, use the fallback: read the Google Maps page with `playwright-cli`:
 `https://www.google.com/maps/search/<business>+<city>?hl=en&gl=us`. The signed-out page often shows only today's hours.
 Try twice to expand the full week; after two failed tries write "full week not visible" and move on. Bing Maps or the
 business's own social page is the fallback.

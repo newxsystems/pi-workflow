@@ -2,6 +2,7 @@
 import { defineWorkflow, StepFailed } from "../../src/index.ts";
 import { modelLabel, RESEARCHER } from "./agents.ts";
 import { EVIDENCE_DIR, RESEARCH_ENV, SHARED_DIR, TWENTY } from "./config.ts";
+import { lookupMaps, type MapsLookup } from "./maps/lookup.ts";
 import { clearEvidence, copyEvidence, removeEvidence } from "./twenty/evidence.ts";
 import { loadCompany, loadLead } from "./twenty/load.ts";
 import { measureTechnical, type TechnicalMeasurement } from "./twenty/measure.ts";
@@ -35,12 +36,18 @@ export const crmResearch = defineWorkflow({
         ? await ctx.step("measure", async () => measureTechnical(TWENTY, await loadCompany(TWENTY, input.companyId), ctx.runId))
         : undefined;
 
+      // The listing and the customer's search come from one paced scraper in code, so the agents never open Google
+      // themselves while it works. Only PROFILE needs the search.
+      const maps = MAPS_TYPES.has(input.type)
+        ? await ctx.step("maps", () => lookupMaps(lead.company, lead.today, input.type === "PROFILE"))
+        : undefined;
+
       // Children of one lead share the lead's container and its files, so this type starts with an empty evidence folder.
       await ctx.step("clear-evidence", async (info) => clearEvidence(await info.workspace(RESEARCH_ENV)));
 
       const findings = await ctx.agent("research", {
         agent: RESEARCHER[input.type].name,
-        prompt: promptFor(input.type, lead, measured),
+        prompt: promptFor(input.type, lead, measured, maps),
         schema: FindingsSchema,
         tags: { company: input.companyId, type: input.type },
         environment: RESEARCH_ENV,
@@ -78,6 +85,9 @@ export const crmResearch = defineWorkflow({
   },
 });
 
+/** The types that read the Google listing. */
+const MAPS_TYPES: ReadonlySet<ResearchType> = new Set(["PROFILE", "BUSINESS_FIT", "CONTENT"]);
+
 const EVIDENCE_PREVIEW = 300;
 
 function trimEvidence(evidence: string | null | undefined): string | null {
@@ -85,7 +95,7 @@ function trimEvidence(evidence: string | null | undefined): string | null {
   return `${evidence.slice(0, EVIDENCE_PREVIEW - 1)}…`;
 }
 
-function promptFor(type: ResearchType, lead: Lead, measured: TechnicalMeasurement | undefined): string {
+function promptFor(type: ResearchType, lead: Lead, measured: TechnicalMeasurement | undefined, maps: MapsLookup | undefined): string {
   const keepProfileReport = type === "BUSINESS_FIT" || type === "CHANNEL_HUNT";
   const trimmedLead = {
     company: {
@@ -126,6 +136,7 @@ function promptFor(type: ResearchType, lead: Lead, measured: TechnicalMeasuremen
   return JSON.stringify({
     lead: trimmedLead,
     ...(type === "TECHNICAL" ? { measured: measured ?? null } : {}),
+    ...(maps !== undefined ? { maps } : {}),
     evidenceDir: EVIDENCE_DIR,
     sharedDir: SHARED_DIR,
     today: lead.today,

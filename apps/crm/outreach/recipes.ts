@@ -16,6 +16,7 @@ export const RECIPES = [
   "browse",
   "search",
   "speed",
+  "no-site",
 ] as const;
 export type Recipe = (typeof RECIPES)[number];
 
@@ -30,6 +31,7 @@ export const RECIPE_NOTES: Readonly<Record<Recipe, string>> = {
   browse: "Shoppers cannot look through the rugs on the site: photos with only codes and no names or sizes, or no rugs shown at all. Never criticize missing prices (hiding prices is normal in this trade). Back with the 2026 shopping-research fact.",
   search: "When we searched Google for their kind of business in their city, their website did not appear on the first page (or first two pages). State the exact query and back with BrightLocal's 2025 local-search survey.",
   speed: "In Google's mobile speed test, the home page scores under 50 and takes many seconds to show its main content. State the measured seconds and Google's 4-second 'poor' threshold plainly; never cite outdated 2016 studies.",
+  "no-site": "The business has no website of its own: its Google listing shows no website, or the listed address opens a parked or dead domain page. Say exactly what the evidence shows a customer finds when they look the business up. Never say they cannot be found or are invisible: they are on Google, just without a site of their own. Back with the 2025 DreamHost fact.",
 };
 
 /** The steps of one customer's path, in the order a message tells them. */
@@ -145,6 +147,8 @@ type OpenerRule = {
  */
 export const OPENER_RULES: Readonly<Record<string, OpenerRule>> = {
   SITE_DOWN: { recipe: "broken", stage: "open", cost: 100 },
+  // A business with no site has no other website finding: research skips the site checks for it.
+  NO_WEBSITE: { recipe: "no-site", stage: "find", cost: 90 },
   BROKEN_LINKS: { recipe: "broken-link", stage: "see", cost: 95, usable: brokenLinkIsCustomerFacing },
   CATALOG_NO_CHECKOUT: { recipe: "cant-ask", stage: "ask", cost: 92, usable: askIsBroken },
   PLACEHOLDER_TEXT: { recipe: "placeholder", stage: "see", cost: placeholderCost, usable: placeholderIsCustomerFacing },
@@ -163,10 +167,10 @@ export const OPENER_RULES: Readonly<Record<string, OpenerRule>> = {
  * Concrete bugs (broken links, broken ask buttons, live shortcodes, hours mismatches, cut-off forms) speak for
  * themselves and should NOT be padded with academic surveys.
  */
-export const NEEDS_FACT: ReadonlySet<Recipe> = new Set(["browse", "search", "speed"]);
+export const NEEDS_FACT: ReadonlySet<Recipe> = new Set(["browse", "search", "speed", "no-site"]);
 
-/** Outdated or academic facts we never cite in first messages (e.g., Google's 2016 3G-era mobile study). */
-const EXCLUDED_FIRST_FACTS: ReadonlySet<string> = new Set(["02-speed-01", "07-broken-11", "07-broken-07"]);
+/** Outdated or academic facts we never cite in first messages (e.g., Google's 2016 3G-era mobile study, Verisign 2015 and 2020). */
+const EXCLUDED_FIRST_FACTS: ReadonlySet<string> = new Set(["02-speed-01", "07-broken-11", "07-broken-07", "01-reach-01", "01-reach-02"]);
 
 const CODE_ORDER = Object.keys(OPENER_RULES);
 
@@ -299,17 +303,24 @@ export function strengthsFor(strengths: readonly { readonly code: string; readon
   return [{ code: best.code, evidence: best.evidence ?? "", use: STRENGTH_RULES[best.code]!.use }];
 }
 
-/** Whether any finding in the story has an actual screenshot we can genuinely offer to email. */
-export function storyHasScreenshot(
-  used: readonly { readonly evidence: string | null; readonly evidenceFile: string | null }[],
+/** What the screenshot a message may offer shows: their own site, the Google results, or none exists. */
+export type Screenshot = "site" | "search" | "none";
+
+/**
+ * The screenshot the story can genuinely offer: an image the research saved, named by a finding's evidence file or
+ * evidence text. The word "screenshot" alone proves nothing ("No screenshot: the failure is not a visible page").
+ * A search finding's image shows the Google results, not their site.
+ */
+export function storyScreenshot(
+  used: readonly { readonly recipe: Recipe; readonly evidence: string | null; readonly evidenceFile: string | null }[],
   evidenceNames: readonly string[],
-): boolean {
-  if (evidenceNames.length === 0) return false;
-  return used.some(
-    (finding) =>
-      (finding.evidenceFile ?? "").trim() !== "" ||
-      /\.(?:png|jpe?g|webp)\b|screenshot/i.test(finding.evidence ?? ""),
+): Screenshot {
+  const images = evidenceNames.filter((name) => /\.(?:png|jpe?g|webp)$/i.test(name));
+  const shown = used.filter((finding) =>
+    images.some((name) => (finding.evidenceFile ?? "").includes(name) || (finding.evidence ?? "").includes(name)),
   );
+  if (shown.some((finding) => finding.recipe !== "search")) return "site";
+  return shown.length > 0 ? "search" : "none";
 }
 
 /** Findings that do not count as an issue to show them: a question to ask, or a check we cannot stand behind yet. */
@@ -367,7 +378,9 @@ export function opensWith(main: string, evidence: string): boolean {
 export type ClosingOptions = {
   readonly companyId: string;
   readonly form: boolean;
-  readonly hasScreenshot: boolean;
+  readonly screenshot: Screenshot;
+  /** The business has no website: nothing on "your site" to point at. */
+  readonly noSite: boolean;
   readonly senderEmail?: string;
 };
 
@@ -384,10 +397,24 @@ function pickVariant<T>(companyId: string, variants: readonly T[]): T {
  */
 export function closingFor(options: ClosingOptions): string {
   const email = (options.senderEmail ?? "").trim();
+  const emailCue = email ? `email me at ${email}` : "email me back";
+  const replyCue = email ? `email me at ${email}` : "reply by email";
+  if (options.noSite) {
+    // Nothing on a site to screenshot or fix: offer the notes on what a customer finds instead.
+    const cue = options.form ? `just ${replyCue}` : `just reply "yes"`;
+    return pickVariant(options.companyId, [
+      `I noted what a customer finds when they look your business up on Google. If you'd like me to send the notes over, ${cue}, no strings attached.`,
+      `I wrote down exactly what shows up when someone searches for your business. If you'd like the notes, ${cue}, no strings attached.`,
+    ]);
+  }
   if (options.form) {
-    const emailCue = email ? `email me at ${email}` : "email me back";
-    const replyCue = email ? `email me at ${email}` : "reply by email";
-    if (options.hasScreenshot) {
+    if (options.screenshot === "search") {
+      return pickVariant(options.companyId, [
+        `I saved a screenshot of those Google results with the exact search. If you'd like me to send it over, just ${replyCue}, no strings attached.`,
+        `I kept a screenshot of that Google search and the exact query. Just ${emailCue} if you'd like me to send them over, no strings attached.`,
+      ]);
+    }
+    if (options.screenshot === "site") {
       return pickVariant(options.companyId, [
         `I took a quick screenshot of this while looking at your site. If you'd like me to send it over with the exact page details so whoever handles your site can fix it, just ${replyCue}, no strings attached.`,
         `I saved a screenshot and the exact details while checking your site. Just ${emailCue} if you'd like me to send them over, no strings attached.`,
@@ -399,7 +426,13 @@ export function closingFor(options: ClosingOptions): string {
       `I noted the exact pages and links while checking your site. Just ${emailCue} if you'd like me to send the notes over, no strings attached.`,
     ]);
   }
-  if (options.hasScreenshot) {
+  if (options.screenshot === "search") {
+    return pickVariant(options.companyId, [
+      `I saved a screenshot of those Google results with the exact search. Reply "yes" if you'd like me to send it over, no strings attached.`,
+      `I kept a screenshot of that Google search and the exact query. Want me to send them over? Just reply "yes", no strings attached.`,
+    ]);
+  }
+  if (options.screenshot === "site") {
     return pickVariant(options.companyId, [
       `I took a quick screenshot of this while looking at your site. Reply "yes" if you'd like me to send it over with the exact page details, no strings attached.`,
       `I saved a screenshot and the exact details so whoever manages your site can fix this quickly. Want me to send them over? Just reply "yes", no strings attached.`,
