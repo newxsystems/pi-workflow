@@ -36,6 +36,6 @@ export default defineApp({
   models: MODELS,
   defaultModel: RESEARCH_MODEL,
   limits: { agents: MAX_AGENTS },
-  http: { port: PORT, hostname: "127.0.0.1" },
+  http: { port: PORT, hostname: "0.0.0.0" },
   ui: webUi(),
 });

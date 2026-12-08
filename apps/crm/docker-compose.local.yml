@@ -1,0 +1,15 @@
+# Local override for running apps/crm/docker-compose.yml without Dokploy:
+#   CRM_AUTH_HOST_PATH=./.auth.json docker compose -f apps/crm/docker-compose.yml -f apps/crm/docker-compose.local.yml up -d
+services:
+  crm:
+    ports:
+      - "127.0.0.1:8792:8792"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      TWENTY_API_URL: http://host.docker.internal:3020
+      TWENTY_APP_URL: http://localhost:3020
+
+networks:
+  dokploy-network:
+    external: false

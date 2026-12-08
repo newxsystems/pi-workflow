@@ -1,0 +1,69 @@
+# Docker Compose stack for deploying apps/crm (e.g. via Dokploy with Compose Path `./apps/crm/docker-compose.yml`).
+services:
+  # Builds and tags the agent workspace image on the host Docker daemon, then exits 0.
+  research-image:
+    build:
+      context: ./image
+      dockerfile: Dockerfile
+    image: pi-workflows-research:1
+    entrypoint: ["/bin/true"]
+    restart: "no"
+
+  # Ensures the pinned Google Maps scraper image is present on the host Docker daemon, then exits 0.
+  # Remove this service (and its depends_on entry below) if you set GMAPS_IMAGE="" to disable Maps scraping.
+  gmaps-image:
+    image: gosom/google-maps-scraper:v1.30.1
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    restart: "no"
+
+  crm:
+    build:
+      context: ../..
+      dockerfile: apps/crm/Dockerfile
+    depends_on:
+      research-image:
+        condition: service_completed_successfully
+      gmaps-image:
+        condition: service_completed_successfully
+    init: true
+    stop_grace_period: 20s
+    restart: unless-stopped
+    expose:
+      - "8792"
+    volumes:
+      # Talk to the host Docker daemon to spawn sibling workspace and scraper containers.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Persistent SQLite DB, search index, snapshots, and gmaps-state.json.
+      - crm_data:/app/data
+      # Shared temp path at the exact same host & container path for apps/crm/maps/scraper.ts.
+      - /tmp/crm-gmaps-tmp:/tmp/crm-gmaps-tmp
+      # Provider API keys JSON (place on host or replace with a Dokploy File Mount to /run/secrets/auth.json).
+      - ${CRM_AUTH_HOST_PATH:-/srv/pi-workflows/auth.json}:/run/secrets/auth.json:ro
+    environment:
+      TMPDIR: /tmp/crm-gmaps-tmp
+      CRM_AUTH_FILE: /run/secrets/auth.json
+      CRM_PORT: ${CRM_PORT:-8792}
+      PI_WORKFLOWS_TOKEN: ${PI_WORKFLOWS_TOKEN:?PI_WORKFLOWS_TOKEN is required}
+      TWENTY_API_URL: ${TWENTY_API_URL:?TWENTY_API_URL is required}
+      TWENTY_API_KEY: ${TWENTY_API_KEY:?TWENTY_API_KEY is required}
+      TWENTY_APP_URL: ${TWENTY_APP_URL:-${TWENTY_API_URL}}
+      TWENTY_RATE_PER_MINUTE: ${TWENTY_RATE_PER_MINUTE:-80}
+      RESEARCH_MODEL: ${RESEARCH_MODEL:-opencode-go/deepseek-v4.1-flash}
+      RESEARCH_IMAGE: ${RESEARCH_IMAGE:-pi-workflows-research:1}
+      GMAPS_IMAGE: ${GMAPS_IMAGE-gosom/google-maps-scraper:v1.30.1}
+      SKIP_PEAK_HOURS: ${SKIP_PEAK_HOURS:-false}
+      FORM_REPLY_TO: ${FORM_REPLY_TO:-}
+      SENDER_NAME: ${SENDER_NAME:-Amir}
+      SENDER_WEBSITE: ${SENDER_WEBSITE:-newxsystems.com}
+      SENDER_EMAIL: ${SENDER_EMAIL:-${FORM_REPLY_TO:-}}
+      SENDER_POSTAL_ADDRESS: ${SENDER_POSTAL_ADDRESS:-}
+      PSI_API_KEY: ${PSI_API_KEY:-}
+    networks:
+      - dokploy-network
+
+volumes:
+  crm_data:
+
+networks:
+  dokploy-network:
+    external: true

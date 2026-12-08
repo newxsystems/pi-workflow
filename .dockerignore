@@ -1,0 +1,9 @@
+.git
+.vscode
+.playwright-mcp
+node_modules
+data
+docs
+examples
+apps/crm/.env
+apps/crm/.auth.json
