@@ -3,14 +3,26 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-/** Half of gmap-crawler's 80–120 page loads an hour, which ran without a block, because the research shares that budget. */
-const LOADS_PER_HOUR = 60;
+/**
+ * Inside gmap-crawler's 80–120 page loads an hour, which ran without a block. It was 60 to leave room for the research,
+ * which uses the same address; owner decision 2026-12-07: 100, since 60 ran with no block and held every lead's
+ * lookup for up to 20 minutes.
+ */
+const LOADS_PER_HOUR = 100;
 const HOUR_MS = 60 * 60_000;
 /** A random gap between jobs, so requests do not arrive on a beat. */
 const GAP_MIN_MS = 20_000;
 const GAP_MAX_MS = 60_000;
-/** A lookup that would wait longer gives up: its research type runs without Google instead of holding the lead. */
+/**
+ * A lookup that would wait longer in all, its time in the queue included, gives up: its research type runs without
+ * Google instead of holding the lead.
+ */
 const MAX_WAIT_MS = 20 * 60_000;
+/**
+ * The longest a lookup waits for the hourly budget. It waits at the head of the queue, so every lookup behind it waits
+ * too; owner decision 2026-12-08: one minute, since waiting up to the 20 minutes above held every lead at once.
+ */
+const MAX_BUDGET_WAIT_MS = 60_000;
 /** gmap-crawler's backoff after a block: 6 hours, then 24, then 72, and no retry in between. */
 const BACKOFF_HOURS = [6, 24, 72] as const;
 
@@ -48,8 +60,9 @@ export class MapsGate {
     const state = await this.#readState();
     if (state.until > Date.now()) return { kind: "paused", reason: pausedReason(state) };
     const now = Date.now();
-    const wait = Math.max(this.#lastEnd + this.#gapMs - now, this.#budgetWait(now, expectedLoads), 0);
-    if (now - queuedAt + wait > MAX_WAIT_MS) {
+    const budgetWait = this.#budgetWait(now, expectedLoads);
+    const wait = Math.max(this.#lastEnd + this.#gapMs - now, budgetWait, 0);
+    if (budgetWait > MAX_BUDGET_WAIT_MS || now - queuedAt + wait > MAX_WAIT_MS) {
       return { kind: "paused", reason: "the hourly Google Maps budget is used up; this lookup was skipped" };
     }
     if (wait > 0) await sleep(wait);

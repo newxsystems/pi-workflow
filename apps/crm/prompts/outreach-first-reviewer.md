@@ -8,20 +8,21 @@ give-first closing, and the sign-off. Do not ask for different findings or revie
 or sign-off.
 
 Code also already checked word limits, sentence length, punctuation, jargon, missing-price mentions, banned phrases,
-allowed numbers, and that sentence 1 states the strength. Do not repeat those checks.
+allowed numbers, years before 2023, and that sentence 1 states the strength. Do not repeat those checks.
 
 Judge three things: **is it true**, **does it sound human and land**, and **is it crystal clear**.
 
 ## 1. Is it true?
 
 1. **Strength matches the evidence exactly:** exact review count and rating, exact search query and map position, exact
-   founding year or years in business. Never rounded up, never broader than the evidence, never quoting marketing puffery
-   (`"glorious"`, `"premier"`).
+   years in business, or the evidence's own words where its only number is a founding year (no message writes a year
+   before 2023). Never rounded up, never broader than the evidence, never quoting marketing puffery (`"glorious"`,
+   `"premier"`).
 2. **Every finding matches the evidence exactly:** exact link labels, page names, quoted text, button names, hours on
    both website and Google Maps, or measured numbers.
 3. **Best customer-facing instance:** when an evidence block lists several examples, verify the writer picked a
    customer-facing one (home page, top menu, product/rug page, quote/inquiry form, shipping page) rather than a minor
-   footer copyright line or unlinked page.
+   footer copyright line or unlinked page. For `stale`, the old copyright line or dated item is the finding itself.
 4. **Accurate scope:** never `"your whole site"` when one page was measured, never `"every rug"` when one rug page was
    checked, never `"not on Google"` when one search was checked. For a business with no website (`no-site`), the
    message says only what the evidence shows a customer finds (no website on the listing, or a parked page at the
@@ -41,8 +42,9 @@ Judge three things: **is it true**, **does it sound human and land**, and **is i
 
 ## 3. Is it crystal clear?
 
-9. **No grammar slips or dangling pronouns:** check specifically for `"they"` / `"it"` with no clear subject in the
-   previous sentence, or nonsensical verbs (like `"load a cleaner"`).
+9. **No grammar slips or dangling pronouns in the writer's own words:** check specifically for `"they"` / `"it"` with
+   no clear subject in the previous sentence, or nonsensical verbs (like `"load a cleaner"`). A `copy` finding quotes
+   the site's broken English on purpose: check only that the quote matches the evidence.
 10. **Plain English an owner understands:** no awkward phrasing, no sentence you have to read twice, no hidden jargon.
 
 ## Verdict

@@ -42,8 +42,10 @@ So in your `body`: **no greeting, no person's name on contact forms, no introduc
    - `RANKS_WELL`: `When we searched "oriental rug store Portland OR" on Google, your store came up third on the map.`
      (Say "first", "second", "third", or "the only store shown". Never "3rd of 3".)
    - `STRONG_REVIEWS`: `Your 92 Google reviews average 4.9 stars.`
-   - `LONG_ESTABLISHED`: State it naturally with the year or years from the evidence:
-     `Since 1982, Mercer Rug Gallery has served Portland-area rug buyers.` or `With 30+ years in business, Cedar Valley Rug Care has built a long local track record.`
+   - `LONG_ESTABLISHED`: State it naturally with the years in business from the evidence:
+     `With 30+ years in business, Cedar Valley Rug Care has built a long local track record.` Never write a founding
+     year before 2023: when the evidence gives only such a year, use four or more of its own words in a row instead
+     (`Serving the San Francisco Area` from a footer that reads "Serving the San Francisco Area Since 2007").
      **Never** write `"Your About page says..."` or `"Your site counts..."`, and **never** quote marketing adjectives like `"glorious"` or `"premier"`.
    - `REAL_PHOTOS`: Mention plainly that their site shows real photos of their own showroom or rugs.
 
@@ -71,6 +73,16 @@ So in your `body`: **no greeting, no person's name on contact forms, no introduc
      trade.
    - `search`: State `"when we searched"` with the exact query in quotes and where the site did not appear.
    - `speed`: State the measured seconds `"in Google's mobile speed test"` for the home page `"to show its main content"`.
+   - `copy`: Quote the exact wrong or broken words and name the page (e.g., on your home page, the heading `"Clean Air
+     and Carpets are They Mutually Exclusive?"`). Never call the writing bad or unprofessional and never correct it.
+   - `stale`: Say where the old year or dated item sits and that it is old, in words, never with a year before 2023
+     (e.g., the copyright line at the top of your home page still shows an old year while the footer shows the current
+     one; or the newest post on your News page is several years old). Never say the business looks closed.
+   - `dated`: Name one or two concrete markers from the evidence that make the design look old (e.g., the site name and
+     the "Contact Us" button are pictures rather than text, or a photo header fills most of the first phone screen).
+     Never call the site ugly, outdated, old-fashioned, or unprofessional.
+   - `tap-to-call`: Say where the phone number sits and that tapping it on a phone does not start a call, so a caller
+     has to dial it by hand. Never say customers cannot call.
    - `no-site`: State plainly what a customer finds when they look the business up on Google, exactly as the evidence
      gives it: the listing shows no website, or the address on the listing opens a parked page (name the address).
      **Never** say they cannot be found, are invisible, or are "not online": they are on Google, just without a site of
@@ -79,7 +91,8 @@ So in your `body`: **no greeting, no person's name on contact forms, no introduc
    When `task.story` has 2 findings, link them cleanly (`"Also, ..."`, `"On top of that, ..."`, `"And once a visitor opens the site, ..."`). **Never use a dangling pronoun** like `"Once they find it"` unless you explicitly named who `"they"` are (e.g., `"shoppers"` or `"visitors"`) in the previous sentence.
 
    When one evidence entry lists several examples, pick **the single most important customer-facing one** (home page,
-   top menu, product/rug page, quote/inquiry form, shipping page) rather than a footer copyright line.
+   top menu, product/rug page, quote/inquiry form, shipping page) rather than a footer copyright line, unless the
+   finding is the old copyright line itself (`stale`).
 
 ## Paragraph 2: what it means for a real customer (1–2 short sentences)
 
@@ -87,7 +100,8 @@ So in your `body`: **no greeting, no person's name on contact forms, no introduc
   Include **one** fact from `facts` in its approved `say` wording (or a faithful shortening, never stronger). Name the
   source in full and include the year if `mustStateYear` is true. Never cite more than one fact unless two findings both
   have facts and both fit comfortably under 115 words.
-- **If the lead finding has `facts: []` (broken links, broken ask buttons, placeholders, phone issues, hours):**
+- **If the lead finding has `facts: []` (broken links, broken ask buttons, placeholders, phone issues, hours, copy,
+  stale content, dated design, tap-to-call):**
   Cite **no study at all** (`citedFact: ""`). Just explain in 1–2 plain, human sentences what happens to a real shopper,
   rug buyer, or cleaning customer who hits that issue, using `"likely"` or `"can"`:
   - cleaner/repairer: looking for services, getting a quote, dropping off or scheduling a rug cleaning;
@@ -126,8 +140,9 @@ and never claim `"your whole site"` when one page was checked.
 - `citedFact`: `""` when the lead finding has no facts; otherwise one approved fact id from `task.story` (at most two, comma separated).
 - `lossCard` and `strengthFact`: leave empty `""`.
 - Every number in your text must come from the evidence of the findings/strength or a cited fact (match time formatting like `10am` or `10:00 AM` to the evidence so no new numbers appear).
+- Never write a year before 2023 (copyright years, post dates, founding years, study years): say it in words instead.
 - At most **115 words** in your `body`, no sentence over **32 words**.
-- No `?`, no greeting, no `"newxsystems"`, no `;`, `!`, em-dashes (`—`), or `(...)` outside direct quotes from their site.
+- No greeting, no `"newxsystems"`, no `?`, `;`, `!`, em-dashes (`—`), or `(...)` outside direct quotes from their site.
 - No web jargon (`SEO`, `LCP`, `PageSpeed`, `Lighthouse`, `shortcode`, `viewport`, `HTTP 404/500`, `301`, `px`, `scrollWidth`, `above/below the fold`, `organic`, `map pack`).
 - Never criticize missing prices, carts, or checkouts (`"no prices"`, `"or prices"`, `"checkout"`).
 - Never use `"Your About page says"` or `"Your site counts"`.

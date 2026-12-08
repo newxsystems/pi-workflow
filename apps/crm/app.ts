@@ -10,6 +10,7 @@ import { writeIntake } from "./outreach/write-schedule.ts";
 import { outreachForm } from "./outreach/form.ts";
 import { outreachWrite } from "./outreach/write.ts";
 import { crmLead } from "./lead.ts";
+import { skipWhenLimited } from "./model-limit.ts";
 import { skipPeakHours } from "./peak-hours.ts";
 import { crmResearch } from "./workflow.ts";
 
@@ -31,7 +32,7 @@ export default defineApp({
       keepDays: 7,
     }),
   },
-  schedules: [lead, formIntake, writeIntake].map((schedule) => skipPeakHours(schedule, SKIP_PEAK_HOURS)),
+  schedules: [lead, formIntake, writeIntake].map((schedule) => skipWhenLimited(skipPeakHours(schedule, SKIP_PEAK_HOURS))),
   models: MODELS,
   defaultModel: RESEARCH_MODEL,
   limits: { agents: MAX_AGENTS },

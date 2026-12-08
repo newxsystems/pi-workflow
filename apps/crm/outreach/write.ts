@@ -44,6 +44,21 @@ function wordCount(text: string): number {
   return text.trim() === "" ? 0 : text.trim().split(/\s+/).length;
 }
 
+/**
+ * Owner decision 2026-12-08: no message states a year before this one, whether an old copyright line, a post date, a
+ * founding year or a study year. The finding is told in words instead ("an old year", "several years old").
+ */
+const OLDEST_YEAR_TOLD = 2023;
+
+/** The issue for a subject and body that state a year before OLDEST_YEAR_TOLD, or none. */
+function oldYearIssues(subject: string, body: string): string[] {
+  const old = [...new Set(`${subject}\n${body}`.match(/\b(?:19|20)\d{2}\b/g) ?? [])].filter((year) => Number(year) < OLDEST_YEAR_TOLD);
+  if (old.length === 0) return [];
+  return [
+    `Never write a year before ${String(OLDEST_YEAR_TOLD)} (${old.join(", ")}): say it in words, such as "an old year" or "several years old", or use the business's own words without the year.`,
+  ];
+}
+
 /** Every text a number in the message may come from: the lead's evidence and research, and the one fact it cites. */
 function allowedNumbers(task: WriteTask, draft: Draft): Set<string> {
   const texts: string[] = [task.company.name, task.company.website ?? "", task.company.metro ?? "", task.person.name];
@@ -108,6 +123,7 @@ export function mechanical(task: WriteTask, draft: Draft): string[] {
   if (stray.length > 0) {
     issues.push(`These numbers are not in the lead's evidence or the cited fact's approved wording: ${stray.join(", ")}.`);
   }
+  issues.push(...oldYearIssues(draft.subject, draft.body));
 
   if (!draft.evidenceRefs.length) issues.push("The message cites no evidence.");
   const evidence = new Set(task.evidenceNames);
@@ -254,6 +270,7 @@ export function mechanicalFirst(task: WriteTask, view: FirstView, draft: Draft):
   );
   const stray = [...numbersIn(`${draft.subject}\n${main}`)].filter((number) => !allowed.has(number));
   if (stray.length > 0) issues.push(`These numbers are not in the evidence of the findings and the strength you used, or in the cited facts: ${stray.join(", ")}.`);
+  issues.push(...oldYearIssues(draft.subject, main));
   const evidence = new Set(task.evidenceNames);
   for (const ref of draft.evidenceRefs) if (!evidence.has(ref)) issues.push(`Evidence ${ref} is not listed in evidenceNames.`);
   const usedAngles = new Set(task.history.map((entry) => normalise(entry.angle)).filter(Boolean));
@@ -319,7 +336,7 @@ export const outreachWrite = defineWorkflow({
         const review: Review = {
           verdict: "BLOCK",
           summary: "No verifiable finding strong enough to lead a first message",
-          issues: ["None of this lead's confirmed findings qualifies for a first message (broken menu/page link, broken rug ask button, visible placeholder text, mobile layout/contact issue, hours mismatch, gallery-only catalog, not on page one, or truly slow mobile under 50)."],
+          issues: ["None of this lead's confirmed findings qualifies for a first message (broken menu/page link, broken rug ask button, visible placeholder text, mobile layout/contact issue, hours mismatch, gallery-only catalog, not on page one, a phone number that cannot be tapped, wrong or broken wording, an old copyright year or years-old content, a dated design, or a slow mobile site)."],
         };
         const written = await ctx.step("write-touch", () =>
           writeTouch(TWENTY, { ...selector, status: "BLOCKED", draft: null, review, rounds: 0, channelId: task?.channel.id ?? null, first: true }),

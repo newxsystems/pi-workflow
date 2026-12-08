@@ -5,6 +5,8 @@ import { loadEnvFile } from "node:process";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import { openModels, type EnvironmentReference } from "../../src/index.ts";
 import type { ResearchType } from "./rules.ts";
+import { withExtraGoModels } from "./go-models.ts";
+import { guardModelLimits } from "./model-limit.ts";
 import { TwentyClient } from "./twenty/client.ts";
 
 const PROMPT_DIR = new URL("./prompts/", import.meta.url);
@@ -35,7 +37,10 @@ export const RESEARCH_MODEL = modelRef((process.env["RESEARCH_MODEL"] ?? "openco
  * `OPENCODE_API_KEY` in the environment.
  */
 const AUTH_FILE = (process.env["CRM_AUTH_FILE"] ?? "").trim();
-export const MODELS = AUTH_FILE === "" ? openModels() : openModels({ authFile: AUTH_FILE });
+export const MODELS = guardModelLimits(
+  withExtraGoModels(AUTH_FILE === "" ? openModels() : openModels({ authFile: AUTH_FILE })),
+  RESEARCH_MODEL,
+);
 const image = (process.env["RESEARCH_IMAGE"] ?? "").trim();
 export const RESEARCH_IMAGE = image === "" ? "pi-workflows-research:1" : image;
 export const RESEARCH_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "research" };

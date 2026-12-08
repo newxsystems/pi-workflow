@@ -17,6 +17,10 @@ export const RECIPES = [
   "search",
   "speed",
   "no-site",
+  "copy",
+  "stale",
+  "dated",
+  "tap-to-call",
 ] as const;
 export type Recipe = (typeof RECIPES)[number];
 
@@ -30,8 +34,12 @@ export const RECIPE_NOTES: Readonly<Record<Recipe, string>> = {
   hours: "The opening hours on the website disagree with the hours on the Google listing. Quote both sets of hours clearly so the owner can see the exact conflict; customers who check before visiting risk arriving when the shop is closed or assuming it is closed.",
   browse: "Shoppers cannot look through the rugs on the site: photos with only codes and no names or sizes, or no rugs shown at all. Never criticize missing prices (hiding prices is normal in this trade). Back with the 2026 shopping-research fact.",
   search: "When we searched Google for their kind of business in their city, their website did not appear on the first page (or first two pages). State the exact query and back with BrightLocal's 2025 local-search survey.",
-  speed: "In Google's mobile speed test, the home page scores under 50 and takes many seconds to show its main content. State the measured seconds and Google's 4-second 'poor' threshold plainly; never cite outdated 2016 studies.",
+  speed: "In Google's mobile speed test, the home page takes longer than Google's 4-second 'poor' line to show its main content. State the measured seconds and the 4-second line plainly; never cite outdated 2016 studies.",
   "no-site": "The business has no website of its own: its Google listing shows no website, or the listed address opens a parked or dead domain page. Say exactly what the evidence shows a customer finds when they look the business up. Never say they cannot be found or are invisible: they are on Google, just without a site of their own. Back with the 2025 DreamHost fact.",
+  copy: "Text that customers read on the site has wrong or broken English. Quote the exact words and name the page they are on. Never call the writing bad, sloppy, or unprofessional, and never rewrite it for them: the quote speaks for itself.",
+  stale: "The site shows its age in plain sight: an old copyright year (sometimes beside a current one), or news, posts, or dates that are years old. Say where it sits and that it is old, in words: never write a year before 2023 (\"the copyright line at the top of your home page still shows an old year\", \"the newest post on your News page is several years old\"). Never say the business looks closed or abandoned.",
+  dated: "The design looks old in ways the evidence names, such as text set as images, a photo header that fills the first screen, or old fonts and layout. Name one or two of those markers plainly. Never call the site ugly, outdated, old-fashioned, or unprofessional: describe it and let the owner judge.",
+  "tap-to-call": "On a phone, the phone number on the site is plain text: tapping it does not start a call, so a visitor has to dial it by hand. Say where the number sits. Never say customers cannot call: they can, it just takes more effort.",
 };
 
 /** The steps of one customer's path, in the order a message tells them. */
@@ -50,25 +58,6 @@ export const STAGE_NOTES: Readonly<Record<Stage, string>> = {
 export function lcpSeconds(evidence: string): number | null {
   const match = evidence.replace(/\u00a0/g, " ").match(/(?:Largest Contentful Paint|\bLCP)[^0-9]{0,24}?(\d+(?:\.\d+)?)\s*(?:s|sec|seconds)\b/i);
   return match === null ? null : Number(match[1]);
-}
-
-/** The mobile PageSpeed performance score from a SLOW_MOBILE evidence text, or null. */
-export function mobileScore(evidence: string): number | null {
-  const match = evidence
-    .replace(/\u00a0/g, " ")
-    .match(/(?:performance score|mobile score|mobile pagespeed(?: for [^=]+)?\s*(?:=|is)?|score is)\s*(\d{1,3})\b/i);
-  return match === null ? null : Number(match[1]);
-}
-
-/**
- * Only treat a site as truly slow for cold outreach when BOTH its mobile PageSpeed score is under 50
- * AND its LCP is at least 6 seconds. Sites scoring 54-76 often paint in 1-2s on an owner's iPhone,
- * so telling the owner their site takes 11 seconds fails the owner check.
- */
-export function isTrulySlowMobile(evidence: string): boolean {
-  const score = mobileScore(evidence);
-  const seconds = lcpSeconds(evidence);
-  return score !== null && score < 50 && seconds !== null && seconds >= 6;
 }
 
 function speedCost(evidence: string): number {
@@ -140,10 +129,13 @@ type OpenerRule = {
 /**
  * The codes that may be told in a first message, prioritized by how concrete and immediately verifiable they are
  * when a shop owner opens their own phone or browser.
+ * Owner decision 2026-12-08: bad copy, an old copyright year, years-old content, a dated design, a number that cannot
+ * be tapped and a slow mobile site are real problems that may open a message. They rank below every concrete bug, so
+ * a lead that has one still leads with it.
  * Left out on purpose:
  * - NOT_IN_MAP_PACK: map results depend on searcher location, and checks ran outside their city.
- * - NO_TAP_TO_CALL: modern phones auto-link plain numbers, so owners can easily disprove it.
- * - Weight-1 subjective/technical nitpicks (DATED_DESIGN, STALE_COPYRIGHT, STALE_IMAGES, BAD_COPY, etc.).
+ * - SERVICES_ONLY: it says what the business is (it sells services, no rugs), not a fault of its site.
+ * - Other weight-1 technical nitpicks (STALE_IMAGES, HAND_BUILT, NO_CREDENTIALS, etc.).
  */
 export const OPENER_RULES: Readonly<Record<string, OpenerRule>> = {
   SITE_DOWN: { recipe: "broken", stage: "open", cost: 100 },
@@ -158,8 +150,15 @@ export const OPENER_RULES: Readonly<Record<string, OpenerRule>> = {
   HOURS_MISMATCH: { recipe: "hours", stage: "visit", cost: hoursCost },
   GALLERY_ONLY: { recipe: "browse", stage: "see", cost: 75 },
   NO_STOCK_ONLINE: { recipe: "browse", stage: "see", cost: 75 },
+  NO_TAP_TO_CALL: { recipe: "tap-to-call", stage: "ask", cost: 70 },
+  BAD_COPY: { recipe: "copy", stage: "see", cost: 68 },
   NOT_ON_PAGE_ONE: { recipe: "search", stage: "find", cost: 65 },
-  SLOW_MOBILE: { recipe: "speed", stage: "open", cost: speedCost, usable: isTrulySlowMobile },
+  OLD_DATED_CONTENT: { recipe: "stale", stage: "see", cost: 64 },
+  STALE_COPYRIGHT: { recipe: "stale", stage: "see", cost: 60 },
+  // A different step from the copy and stale findings, so a story can pair it with one of them.
+  DATED_DESIGN: { recipe: "dated", stage: "open", cost: 58 },
+  // Confirmed only over Google's 4-second "poor" line (SIGNAL_RULES), which is enough to tell it.
+  SLOW_MOBILE: { recipe: "speed", stage: "open", cost: speedCost },
 };
 
 /**
@@ -523,7 +522,8 @@ export function readabilityIssues(main: string, full: string): string[] {
       issues.push(`This sentence has ${words(sentence)} words; split or shorten it to ${FIRST_LIMITS.sentenceWords} or fewer: "${sentence}"`);
     }
   }
-  if (main.includes("?")) issues.push("Your part asks no question: the closing that code adds asks the only one.");
+  // A quote from their site may end in a question mark: a `copy` finding quotes a heading as the site prints it.
+  if (main.replace(/"[^"]*"/g, "").includes("?")) issues.push("Your part asks no question: the closing that code adds asks the only one.");
   if (/newxsystems/i.test(main)) issues.push("Do not introduce us or sign off: code adds the closing and sign-off at the end.");
   if (/^\s*(hi|hello|dear|hey)\b/i.test(main)) issues.push("Do not write a greeting: code adds the greeting.");
   if (/[;!—]|\(|\)/.test(main.replace(/\[[^\]]*\]/g, "").replace(/"[^"]*"/g, ""))) {

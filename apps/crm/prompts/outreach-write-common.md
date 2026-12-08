@@ -28,7 +28,7 @@ back.
 
 A small business owner or manager. They are busy, they have read a hundred bad pitches, and they can tell in one line
 whether a stranger actually looked at their site. Your advantage is that something real was found: a tap target too
-small, a menu that does not open on a phone, a copyright line from 2016. Say that, plainly. Then say what it is likely costing them, with proof they can check, and stop.
+small, a menu that does not open on a phone, a copyright line years out of date. Say that, plainly. Then say what it is likely costing them, with proof they can check, and stop.
 
 ## Deterministic checks you cannot argue with
 
@@ -36,6 +36,7 @@ Before the reviewer sees your draft, code checks it:
 - only confirmed signal codes, all from one moment, with a lead not used before;
 - only fact ids and card ids given for this lead, and only a confirmed strength;
 - every number found in the evidence, the research or the cited fact;
+- no year before 2023 (copyright years, post dates, founding years, study years): say it in words instead;
 - only evidence files that exist;
 - an angle not used before on this lead;
 - the word limit.

@@ -7,7 +7,7 @@ import type {
   Credential,
   CredentialInfo,
   CredentialStore,
-  Models,
+  MutableModels,
 } from "@earendil-works/pi-ai";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
 import { errorText } from "../engine/bounds.ts";
@@ -74,8 +74,11 @@ class AuthFileStore implements CredentialStore {
   }
 }
 
-/** `openModels()`: every built-in provider, reading credentials from pi's auth.json at each use. */
-export function openModels(options?: { authFile?: string }): Models {
+/**
+ * `openModels()`: every built-in provider, reading credentials from pi's auth.json at each use. The collection stays
+ * mutable so an app can add a provider's models the catalog does not list yet.
+ */
+export function openModels(options?: { authFile?: string }): MutableModels {
   return builtinModels({ credentials: new AuthFileStore(options?.authFile ?? defaultAuthFile()) });
 }
 
