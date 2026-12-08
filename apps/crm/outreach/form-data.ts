@@ -1,7 +1,7 @@
 // One approved contact form: the gate, the task the agent sees, and the write-back to Twenty.
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { DATA_DIR, EVIDENCE_DIR, FORM_REPLY_TO } from "../config.ts";
+import { DATA_DIR, EVIDENCE_DIR, FORM_MESSAGE_FILE, FORM_REPLY_TO, FORM_SUBJECT, SENDER_NAME } from "../config.ts";
 import { canWrite, formChannel } from "./rules.ts";
 import type { TwentyClient } from "../twenty/client.ts";
 import type { JsonObject } from "../twenty/json.ts";
@@ -22,9 +22,20 @@ export type FormTask =
       readonly company: string;
       readonly url: string;
       readonly body: string;
+      readonly messageFile: string;
+      readonly fullName: string;
+      readonly firstName: string;
+      readonly lastName: string;
       readonly replyTo: string;
+      readonly subject: string;
       readonly today: string;
     };
+
+/** The sender's name as split name fields want it: the first word, then the rest (empty for a single name). */
+function senderNames(name: string): { firstName: string; lastName: string } {
+  const [firstName = "", ...rest] = name.split(/\s+/).filter((part) => part !== "");
+  return { firstName, lastName: rest.join(" ") };
+}
 
 export type OpenForm = {
   readonly touchId: string;
@@ -97,14 +108,20 @@ export async function readForm(client: TwentyClient, touchId: string): Promise<F
   if (channel === undefined || channel.value === null || channel.value === "") {
     return { kind: "skip", reason: "the form channel is not usable" };
   }
+  const body = touch.body ?? "";
+  if (body.trim() === "") return { kind: "skip", reason: "the touch has no message" };
   return {
     kind: "ready",
     touchId: touch.id,
     companyId: company.id,
     company: company.name?.trim() || "the business",
     url: channel.value,
-    body: touch.body ?? "",
+    body,
+    messageFile: FORM_MESSAGE_FILE,
+    fullName: SENDER_NAME,
+    ...senderNames(SENDER_NAME),
     replyTo: FORM_REPLY_TO,
+    subject: FORM_SUBJECT,
     today: today(),
   };
 }

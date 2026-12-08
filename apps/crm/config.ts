@@ -46,6 +46,13 @@ export const RESEARCH_IMAGE = image === "" ? "pi-workflows-research:1" : image;
 export const RESEARCH_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "research" };
 export const FORM_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "form" };
 export const FORM_REPLY_TO = (process.env["FORM_REPLY_TO"] ?? "").trim();
+/** A form's required subject field; the approved message has none, so this one fixed line stands in. */
+export const FORM_SUBJECT = "Your website";
+/** The message in the form's workspace: filled from a file, its quotes and line breaks reach the form unchanged. */
+export const FORM_MESSAGE_FILE = "/workspace/message.txt";
+/** The field scan the form agent runs in the page, so it fills only fields a person can see (never a honeypot). */
+export const FORM_FIELDS_FILE = "/workspace/form-fields.js";
+export const FORM_FIELDS_SCRIPT = await readFile(new URL("./outreach/form-fields.js", import.meta.url), "utf8");
 export const SENDER_NAME = (process.env["SENDER_NAME"] ?? "Amir").trim() || "Amir";
 export const SENDER_WEBSITE = (process.env["SENDER_WEBSITE"] ?? "newxsystems.com").trim() || "newxsystems.com";
 export const SENDER_EMAIL = (process.env["SENDER_EMAIL"] ?? FORM_REPLY_TO).trim();

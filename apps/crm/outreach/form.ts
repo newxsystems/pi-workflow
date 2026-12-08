@@ -1,31 +1,55 @@
 // One contact form: read the approved Touch, let one agent fill it, then record exactly what it saw.
-import { defineWorkflow } from "../../../src/index.ts";
-import { FORM_ENV, TWENTY } from "../config.ts";
+import { defineWorkflow, StepFailed } from "../../../src/index.ts";
+import { FORM_ENV, FORM_FIELDS_FILE, FORM_FIELDS_SCRIPT, TWENTY } from "../config.ts";
 import { FormInput, FormResultSchema, type FormResult } from "../schemas.ts";
 import { copyFormScreenshot, readForm, writeForm, type FormTask } from "./form-data.ts";
+
+type ReadyForm = Extract<FormTask, { kind: "ready" }>;
+
+/** Twenty may refuse a request for a while; a run with this key never starts again, so its Touch would stay queued. */
+const TWENTY_RETRY = { attempts: 5, backoffMs: 5_000 } as const;
 
 export const outreachForm = defineWorkflow({
   name: "outreach-form",
   version: 1,
   input: FormInput,
   async run(ctx, input) {
-    const task = await ctx.step("read-form", () => readForm(TWENTY, input.touchId));
+    const task = await ctx.step("read-form", () => readForm(TWENTY, input.touchId), TWENTY_RETRY);
     if (task.kind === "skip") return { skipped: true, reason: task.reason };
 
-    const result = await ctx.agent("form", {
-      agent: "form-filler",
-      prompt: promptFor(task),
-      schema: FormResultSchema,
-      tags: { company: task.companyId, touch: task.touchId },
-      environment: FORM_ENV,
-      timeoutMs: 30 * 60_000,
+    await ctx.step("put-files", async (info) => {
+      const workspace = await info.workspace(FORM_ENV);
+      await workspace.writeFile(task.messageFile, task.body);
+      await workspace.writeFile(FORM_FIELDS_FILE, FORM_FIELDS_SCRIPT);
+      return { written: true };
     });
-    // A confirmation page is not evidence of a submission: the form itself has to have been filled.
-    const outcome: FormResult = result.outcome === "submitted" && !result.formFound
-      ? { ...result, outcome: "not_submitted", reason: result.reason || "no contact form was found on the page" }
-      : result;
 
-    return await ctx.step("write-form", async (info) => {
+    let outcome: FormResult;
+    let failure: StepFailed | undefined;
+    try {
+      const result = await ctx.agent("form", {
+        agent: "form-filler",
+        prompt: promptFor(task),
+        schema: FormResultSchema,
+        tags: { company: task.companyId, touch: task.touchId },
+        environment: FORM_ENV,
+        timeoutMs: 30 * 60_000,
+      });
+      outcome = checked(result);
+    } catch (error) {
+      if (!(error instanceof StepFailed)) throw error;
+      failure = error;
+      // The agent may have pressed send before it stopped, so a person looks at the site before anything else goes out.
+      outcome = {
+        formFound: false,
+        outcome: "unknown",
+        confirmation: "",
+        screenshot: "",
+        reason: `the form agent did not finish: ${error.message}`.slice(0, 600),
+      };
+    }
+
+    const written = await ctx.step("write-form", async (info) => {
       let evidence: string[] = [];
       if (outcome.screenshot !== "") {
         try {
@@ -35,13 +59,33 @@ export const outreachForm = defineWorkflow({
         }
       }
       return writeForm(TWENTY, task, outcome, evidence);
-    });
+    }, TWENTY_RETRY);
+    // The Touch is recorded; the run still fails, so the agent's failure shows in the run list.
+    if (failure !== undefined) throw failure;
+    return written;
   },
 });
 
-function promptFor(task: Extract<FormTask, { kind: "ready" }>): string {
+/** A confirmation page is not evidence of a submission: the form itself has to have been filled. */
+function checked(result: FormResult): FormResult {
+  if (result.outcome !== "submitted" || result.formFound) return result;
+  return { ...result, outcome: "not_submitted", reason: result.reason || "no contact form was found on the page" };
+}
+
+function promptFor(task: ReadyForm): string {
   return JSON.stringify(
-    { url: task.url, body: task.body, company: task.company, replyTo: task.replyTo, today: task.today },
+    {
+      url: task.url,
+      company: task.company,
+      fullName: task.fullName,
+      firstName: task.firstName,
+      lastName: task.lastName,
+      replyTo: task.replyTo,
+      subject: task.subject,
+      messageFile: task.messageFile,
+      body: task.body,
+      today: task.today,
+    },
     null,
     2,
   );

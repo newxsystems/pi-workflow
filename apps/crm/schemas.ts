@@ -37,7 +37,10 @@ export const FormResultSchema = obj({
   outcome: oneOf(["submitted", "not_submitted", "unknown"]),
   confirmation: str({ maxLength: 300 }),
   screenshot: str({ maxLength: 120 }),
-  reason: str({ maxLength: 300 }),
+  reason: str({
+    maxLength: 600,
+    description: "When not submitted or unknown: what stopped you and the recoveries you tried; otherwise empty.",
+  }),
 });
 
 export type FormResult = Static<typeof FormResultSchema>;
