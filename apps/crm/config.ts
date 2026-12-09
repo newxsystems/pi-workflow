@@ -5,7 +5,7 @@ import { loadEnvFile } from "node:process";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import { openModels, type EnvironmentReference } from "../../src/index.ts";
 import type { ResearchType } from "./rules.ts";
-import { withExtraGoModels } from "./go-models.ts";
+import { withExtraModels } from "./extra-models.ts";
 import { guardModelLimits } from "./model-limit.ts";
 import { TwentyClient } from "./twenty/client.ts";
 
@@ -38,7 +38,7 @@ export const RESEARCH_MODEL = modelRef((process.env["RESEARCH_MODEL"] ?? "openco
  */
 const AUTH_FILE = (process.env["CRM_AUTH_FILE"] ?? "").trim();
 export const MODELS = guardModelLimits(
-  withExtraGoModels(AUTH_FILE === "" ? openModels() : openModels({ authFile: AUTH_FILE })),
+  withExtraModels(AUTH_FILE === "" ? openModels() : openModels({ authFile: AUTH_FILE })),
   RESEARCH_MODEL,
 );
 const image = (process.env["RESEARCH_IMAGE"] ?? "").trim();

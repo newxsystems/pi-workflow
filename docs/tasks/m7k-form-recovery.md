@@ -65,6 +65,15 @@ into them, so the decision is made by code, not by the model:
   cut off, added late by script, named as a trap, covered). The scan caught all 8 and they reached the page empty;
   name, email, subject, dropdown, consent and the message arrived as meant, and the Touch was written SENT.
 
+### Filled fields in the answer (owner, 2026-12-09)
+
+- The agent's answer gains `fields`: an object of strings, field label to value, for every field it filled, ticked
+  or chose, so it is known exactly what the business received.
+- The values come from the page, not from the agent's memory: the scan gives each visible field its `value` (the
+  text, the chosen option, or `ticked` / `not ticked`), and the agent copies them from the last scan before sending.
+  Two fields with one label are told apart by their name in brackets; hidden fields and empty ones are not listed.
+- The run result keeps `fields` for every outcome. It is not written to Twenty: the Touch has no field for it.
+
 ## Not changed
 
 - Statuses: `not_submitted` is still FAILED (the "Contact form: failed" view), `unknown` still BLOCKED, `submitted`

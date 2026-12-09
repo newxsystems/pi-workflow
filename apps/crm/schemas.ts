@@ -1,5 +1,5 @@
 // The workflow inputs and the schema one research agent must answer with.
-import { arr, bool, int, obj, oneOf, opt, str, type Static } from "@earendil-works/pi-schema";
+import { arr, bool, int, map, obj, oneOf, opt, str, type Static } from "@earendil-works/pi-schema";
 import { RECIPES } from "./outreach/recipes.ts";
 import { RESEARCH_TYPES } from "./rules.ts";
 
@@ -40,6 +40,12 @@ export const FormResultSchema = obj({
   reason: str({
     maxLength: 600,
     description: "When not submitted or unknown: what stopped you and the recoveries you tried; otherwise empty.",
+  }),
+  // The page's own values, so a person can see exactly what the business received.
+  fields: map(str({ maxLength: 4_000 }), {
+    description:
+      "Every field you filled, ticked or chose, keyed by its label (its name when it has no label), with the value " +
+      "the last field scan before sending showed; empty when you filled nothing.",
   }),
 });
 

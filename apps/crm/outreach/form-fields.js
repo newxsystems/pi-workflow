@@ -1,4 +1,4 @@
-/* The form agent's field scan, run in the page: marks the fields a person can see and names every hidden one (honeypot). */
+/* The form agent's field scan, run in the page: marks the fields a person can see, with what each holds, and names every hidden one (honeypot). */
 () => {
   const SKIP_TYPES = new Set(["hidden", "submit", "button", "image", "reset"]);
   // Names and labels of trap fields that plugins hide with CSS: a field that says it is one is never filled.
@@ -82,6 +82,12 @@
   }
 
   const valueOf = (el) => (el.type === "checkbox" || el.type === "radio" ? (el.checked ? "checked" : "") : el.value);
+  // What a person sees in the field now: the agent reports these in its answer, not what it meant to type.
+  function shownValue(el) {
+    if (el.type === "checkbox" || el.type === "radio") return el.checked ? "ticked" : "not ticked";
+    if (el.tagName === "SELECT") return clean(el.selectedOptions[0]?.text);
+    return el.value;
+  }
   const fields = [...document.querySelectorAll("input, textarea, select")].filter((el) => !SKIP_TYPES.has(el.type));
 
   return fields.map((el) => {
@@ -103,13 +109,13 @@
     const why = hiddenWhy(el);
     if (why === "") {
       const use = kind === "select" ? "select" : kind === "checkbox" || kind === "radio" ? "check" : "fill";
-      return { ...entry, visible: true, use, selector: `[data-crm-field=${mark}]` };
+      return { ...entry, visible: true, use, selector: `[data-crm-field=${mark}]`, value: shownValue(el) };
     }
     // A styled checkbox hides its box and shows its label instead: a person clicks the label.
     const label = [...(el.labels ?? [])].find((candidate) => hiddenWhy(candidate) === "");
     if ((kind === "checkbox" || kind === "radio") && label !== undefined) {
       label.dataset.crmLabel = mark;
-      return { ...entry, visible: true, use: "click the label", selector: `[data-crm-label=${mark}]` };
+      return { ...entry, visible: true, use: "click the label", selector: `[data-crm-label=${mark}]`, value: shownValue(el) };
     }
     if (kind === "select") {
       return { ...entry, visible: false, why, use: "only through a dropdown you can see that asks the same question" };

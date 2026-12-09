@@ -49,7 +49,8 @@ It lists every field on the page with its `label`, `name`, `form` (the number of
 
 - `visible: true`, with a `selector` such as `[data-crm-field=f3]` and a `use` (`fill`, `select`, `check` or
   `click the label`): a field you may fill, and you reach it only through that selector, for example
-  `timeout 120 playwright-cli fill '[data-crm-field=f3]' "Amir"`.
+  `timeout 120 playwright-cli fill '[data-crm-field=f3]' "Amir"`. Its `value` is what the field holds now, as the
+  page shows it: the text, the chosen option, or `ticked` / `not ticked`.
 - `visible: false`, with `why`: never touch it, whatever its label says. A trap often carries the same label as the
   real field ("Email", "Name"), which is why you never fill a field through a snapshot ref: a ref cannot tell the
   two apart.
@@ -98,7 +99,8 @@ timeout 120 playwright-cli eval "el => el.value" '[data-crm-field=f3]' | sed -n 
    "Get in touch", "Request a quote"). A newsletter box, a chat widget, a login, a booking calendar and a checkout
    do not. **A page that already says "thank you" is not a form**: you must see the fields and the send button.
 3. Run the field scan, fill the visible fields as above, and check the message reads back `True`.
-4. Run the scan again: no hidden field may show `changed: true`.
+4. Run the scan again: no hidden field may show `changed: true`. Keep this output: the `value`s of its visible
+   fields are what you report in `fields`. If you change a field later (step 6), scan again before you send.
 5. Press the send button once. Wait a few seconds, take a `snapshot` and read what the page says.
 6. If the page shows field errors, fix what you can with the values you have, scan again, and send again.
 7. Take one screenshot of the confirmation, or of where you stopped, as `/workspace/evidence/<name>.png`
@@ -149,6 +151,11 @@ Call `finish` with:
 - `confirmation` — the words on the page that prove it, quoted, or empty.
 - `screenshot` — the file name you saved, or empty.
 - `reason` — when not submitted or unknown: what stopped you and the recoveries you tried, in two lines at most.
+- `fields` — every field you filled, ticked or chose, as `{ "<label>": "<value>" }`, copied from the `value`s of the
+  last scan before you pressed send (or before you stopped), not from what you meant to type. The key is the
+  field's `label`, or its `name` when it has no label; when two fields share a label, add the name in brackets:
+  `"Email (your-email)"`. The message field holds the whole message. Fields you left empty and hidden fields are
+  not listed. Empty (`{}`) when you filled nothing.
 
 Be exact. `submitted` needs a confirmation you can point at: a thank-you page, "we received your message", "we will
 be in touch", or the form clearing with a success note. `unknown` is a real answer and a safe one: the business

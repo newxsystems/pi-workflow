@@ -151,6 +151,7 @@ export async function copyFormScreenshot(
   }
 }
 
+/** Records the outcome on the Touch. The result also keeps the filled fields: the Touch has no field for them. */
 export async function writeForm(
   client: TwentyClient,
   task: Extract<FormTask, { kind: "ready" }>,
@@ -170,19 +171,19 @@ export async function writeForm(
       blockedReason: "",
     });
     await recordFirstSend(client, company, now);
-    return { touchId: touch.id, status: "SENT", evidence: [...evidence] };
+    return { touchId: touch.id, status: "SENT", evidence: [...evidence], fields: { ...result.fields } };
   }
   if (result.outcome === "not_submitted") {
     await client.update("Touch", touch.id, {
       status: "FAILED",
       blockedReason: `not submitted: ${detail || "no reason given"}`,
     });
-    return { touchId: touch.id, status: "FAILED", reason: detail };
+    return { touchId: touch.id, status: "FAILED", reason: detail, fields: { ...result.fields } };
   }
   await client.update("Touch", touch.id, {
     status: "BLOCKED",
     blockedReason: `unknown — verify: ${detail || "the agent could not confirm the submission"}`,
   });
-  return { touchId: touch.id, status: "BLOCKED" };
+  return { touchId: touch.id, status: "BLOCKED", fields: { ...result.fields } };
 }
 

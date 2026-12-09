@@ -46,6 +46,7 @@ export const outreachForm = defineWorkflow({
         confirmation: "",
         screenshot: "",
         reason: `the form agent did not finish: ${error.message}`.slice(0, 600),
+        fields: {},
       };
     }
 
