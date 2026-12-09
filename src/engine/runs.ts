@@ -162,6 +162,8 @@ export type ExecutionRun = {
   endedAt: number | null;
   status: RunStatus;
   error: string | null;
+  /** The execution that retried this top-level run, or null; children always carry null. */
+  retriedBy: RunId | null;
   /** The run's reminders, in due order; a branch starts with none. */
   reminders: ReminderRecord[];
   /** Snapshot retention of this run: its pin, and when and why its data was removed; children carry a blank one. */
@@ -673,7 +675,19 @@ export function createRuns(options: RunsOptions): Runs {
         if (doc === undefined) continue;
         const reminders = await harness.snapshot(RunReminders, conversationId, String(record.id), BACKGROUND_CONTEXT);
         const snapshots = doc.parentRunId === null ? retention : emptySnapshotRecord();
-        nodes.set(record.id, executionRun(record, doc, opTasks, reminders?.reminders ?? {}, snapshots));
+        let retriedBy: RunId | null = null;
+        if (doc.parentRunId === null) {
+          const retryIndex = await harness.snapshot(
+            StartIndex,
+            `${doc.workflow}@${doc.version}:retry:${record.id}`,
+            BACKGROUND_CONTEXT,
+          );
+          if (retryIndex !== undefined && retryIndex.runId !== 0) {
+            // A start index document stores the numeric task ID.
+            retriedBy = retryIndex.runId as RunId;
+          }
+        }
+        nodes.set(record.id, executionRun(record, doc, opTasks, reminders?.reminders ?? {}, snapshots, retriedBy));
       }
       const roots: ExecutionRun[] = [];
       for (const node of nodes.values()) {
@@ -979,6 +993,7 @@ function executionRun(
   tasks: Map<number, AnyTaskRecord>,
   reminders: Readonly<Record<string, ReminderRecord>>,
   snapshots: SnapshotRecordState,
+  retriedBy: RunId | null,
 ): ExecutionRun {
   return {
     id: record.id,
@@ -994,6 +1009,7 @@ function executionRun(
     endedAt: record.endedAt ?? doc.endedAt,
     status: statusOf(record),
     error: runError(record) ?? doc.error,
+    retriedBy,
     reminders: Object.values(reminders)
       .map((reminder) => ({ ...reminder }))
       .sort((left, right) => left.dueAt - right.dueAt || left.id.localeCompare(right.id)),

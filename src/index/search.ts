@@ -119,6 +119,8 @@ export type SessionGroupRow = {
   startKey: string;
   /** The lead name carried as the `lead` tag, or null for executions without one. */
   lead: string | null;
+  /** The execution that retried this one, or null. */
+  retriedBy: number | null;
   created: number;
   /** What every session of this execution spent. */
   tokens: number;

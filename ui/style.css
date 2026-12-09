@@ -320,6 +320,40 @@ pre {
 .sidebar-meta .status {
   flex: none;
 }
+.sidebar-retry {
+  flex: none;
+  margin-left: auto;
+  padding: 1px var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+  cursor: pointer;
+}
+.sidebar-retry:hover:not(:disabled) {
+  background: var(--hover);
+}
+.sidebar-retry:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sidebar-retried {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  text-decoration: none;
+}
+.sidebar-retried:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+.sidebar-retry-error {
+  color: var(--bad);
+  font-size: var(--fs-xs);
+}
 .sidebar-sessions {
   margin: 0;
   padding: 0 0 var(--s2);
@@ -395,6 +429,30 @@ pre {
 .screen-head h1 {
   font-size: 22px;
   font-weight: var(--fw-strong);
+}
+.screen-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  font-size: var(--fs-sm);
+}
+.retry-button {
+  min-height: var(--control-sm);
+  padding: 0 var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+.retry-button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.retry-button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .crumbs {
   display: flex;

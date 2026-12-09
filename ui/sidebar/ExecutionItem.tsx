@@ -1,7 +1,9 @@
 // One workflow execution in the sidebar: its name, then its total cost, start time, status and running count.
-import type { SessionGroupRow } from "../data.ts";
+import { useState } from "react";
+import { problemText, retryRun, type SessionGroupRow } from "../data.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { money } from "../money.ts";
+import { navigate } from "../router.ts";
 import { Time } from "../Time.tsx";
 import { SessionLine } from "./SessionLine.tsx";
 
@@ -27,6 +29,28 @@ export function ExecutionItem({
   /** Choosing the name closes the drawer below 900 px, like a session line. */
   onName: () => void;
 }) {
+  const [retrying, setRetrying] = useState(false);
+  const [retriedId, setRetriedId] = useState<number | null>(null);
+  const [retryError, setRetryError] = useState<string | undefined>();
+  const retriedBy = group.retriedBy ?? retriedId;
+  const canRetry = (group.status === "failed" || group.status === "cancelled") && retriedBy === null;
+
+  const onRetry = async (): Promise<void> => {
+    if (retrying) return;
+    setRetrying(true);
+    setRetryError(undefined);
+    try {
+      const answer = await retryRun(group.id);
+      setRetriedId(answer.id);
+      onName();
+      navigate(`/ui/e/${answer.id}`);
+    } catch (caught) {
+      setRetryError(problemText(caught));
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   return (
     <li className="sidebar-group" data-current={marked ? "true" : undefined}>
       <div className="sidebar-item">
@@ -67,7 +91,30 @@ export function ExecutionItem({
             <span className="sidebar-cost">{money(group.cost)}</span>
             <Time at={group.created} />
             <span className={`status status-${group.status}`}>{group.status}</span>
+            {retriedBy !== null ? (
+              <a
+                className="sidebar-retried"
+                href={`/ui/e/${retriedBy}`}
+                onClick={onName}
+                title={`Retried as execution ${retriedBy}`}
+              >
+                retried
+              </a>
+            ) : (
+              canRetry && (
+                <button
+                  type="button"
+                  className="sidebar-retry"
+                  disabled={retrying}
+                  onClick={() => void onRetry()}
+                  title={`Retry execution ${group.id}`}
+                >
+                  {retrying ? "…" : "Retry"}
+                </button>
+              )
+            )}
           </div>
+          {retryError !== undefined && <div className="sidebar-retry-error">{retryError}</div>}
         </div>
       </div>
       {expanded && group.sessions > 0 && (

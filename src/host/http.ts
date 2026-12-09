@@ -1,5 +1,5 @@
 // The HTTP API and the webhook door: node:http, a bearer token, and a raw body that a webhook can verify. It also
-// serves the read-only web UI, its one-time login and the open session's event stream.
+// serves the web UI, its one-time login, same-origin manual retry, and the open session's event stream.
 import { createHmac, randomBytes } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
@@ -318,12 +318,40 @@ async function handle(
     sendError(response, bearer || cookie ? 400 : 401, bearer || cookie ? "The path is not valid" : "Unauthorized");
     return;
   }
-  // The cookie opens GET on the API's read routes and nothing else; every other method keeps the bearer rule.
-  if (!bearer && !(request.method === "GET" && isReadPath(segments) && cookie)) {
+  // The cookie opens GET on read routes and same-origin POST on retry; every other mutation keeps the bearer rule.
+  const cookieAllowed =
+    cookie &&
+    ((request.method === "GET" && isReadPath(segments)) ||
+      (request.method === "POST" && isUiRetryPath(segments) && isSameOriginUiPost(request.headers)));
+  if (!bearer && !cookieAllowed) {
     sendError(response, 401, "Unauthorized");
     return;
   }
   await serveApi(host, request, response, url, segments, ui);
+}
+
+/** The one write route the web UI may invoke with its session cookie. */
+function isUiRetryPath(segments: readonly string[]): boolean {
+  return segments.length === 3 && segments[0] === "runs" && segments[2] === "retry";
+}
+
+/** Requires a custom header and same-origin browser headers so cross-site forms or pages cannot trigger a retry. */
+function isSameOriginUiPost(headers: IncomingHttpHeaders): boolean {
+  if (headers["x-pi-workflows-ui"] !== "1") return false;
+  const site = headers["sec-fetch-site"];
+  if (site !== undefined && site !== "same-origin") return false;
+  const origin = headers.origin;
+  if (origin !== undefined) {
+    const host = headers.host;
+    if (host === undefined || /[\s/@\\]/.test(host)) return false;
+    try {
+      const parsed = new URL(origin);
+      if (new URL(`${parsed.protocol}//${host}`).host !== parsed.host) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** The API routes the UI cookie may read: GET only, and every route renders data and changes nothing. */

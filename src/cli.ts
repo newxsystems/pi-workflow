@@ -51,6 +51,8 @@ const USAGE = `Usage:
   pi-workflows log <session-id> [--limit N] [--full] [--url URL] [--json]
   pi-workflows summary [--since TIME] [--until TIME] [--url URL] [--json]
   pi-workflows retry <run-id> [--by NAME] [--url URL] [--json]
+  pi-workflows retry --failed [--workflow NAME] [--version N] [--tag KEY=VALUE]...
+                     [--since TIME] [--until TIME] [--limit N] [--by NAME] [--dry-run] [--url URL] [--json]
   pi-workflows branch <run-id> --from <key> [--by NAME] [--url URL] [--json]
   pi-workflows snapshots list [--url URL] [--json]
   pi-workflows snapshots prune [--dry-run] [--url URL] [--json]
@@ -71,6 +73,7 @@ type CommandValues = {
   readonly json: boolean;
   readonly full: boolean;
   readonly dryRun: boolean;
+  readonly failed: boolean;
   readonly url?: string;
   readonly workflow?: string;
   readonly version?: string;
@@ -177,6 +180,7 @@ function parseCommandLine(argv: string[]): CommandLine {
       json: { type: "boolean", default: false },
       full: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
+      failed: { type: "boolean", default: false },
       url: { type: "string" },
       workflow: { type: "string" },
       version: { type: "string" },
@@ -199,6 +203,7 @@ function parseCommandLine(argv: string[]): CommandLine {
       json: parsed.values.json,
       full: parsed.values.full,
       dryRun: parsed.values["dry-run"],
+      failed: parsed.values.failed,
       tags: parsed.values.tag ?? [],
       ...(parsed.values.url === undefined ? {} : { url: parsed.values.url }),
       ...(parsed.values.workflow === undefined ? {} : { workflow: parsed.values.workflow }),
@@ -467,7 +472,12 @@ async function commandSummary(args: string[], values: CommandValues): Promise<vo
 }
 
 async function commandRetry(args: string[], values: CommandValues): Promise<void> {
-  if (args.length !== 1) throw new Error("retry needs one run ID");
+  if (values.failed) {
+    if (args.length !== 0) throw new Error("retry --failed takes no run ID");
+    await commandRetryFailed(values);
+    return;
+  }
+  if (args.length !== 1) throw new Error("retry needs one run ID (or --failed)");
   const client = clientConfig(values);
   const body = values.by === undefined ? {} : { by: values.by };
   const text = await request(
@@ -477,6 +487,85 @@ async function commandRetry(args: string[], values: CommandValues): Promise<void
     body,
   );
   writeAnswer(client, text, (answer) => retryText(asRetry(answer)));
+}
+
+/** Retries every un-retried failed execution matching the filter flags; `--dry-run` only lists them. */
+async function commandRetryFailed(values: CommandValues): Promise<void> {
+  const client = clientConfig(values);
+  const max = parseOptionalLimit(values.limit);
+  const candidates: ExecutionPage["executions"] = [];
+  let cursor: string | undefined;
+  do {
+    const query = searchQuery(
+      [
+        ["workflow", values.workflow],
+        ["version", values.version],
+        ["status", "failed"],
+        ["since", values.since],
+        ["until", values.until],
+        ["limit", "100"],
+        ["cursor", cursor],
+      ],
+      values.tags,
+    );
+    const page = asExecutionPage(parseServerJson(await request(client, "GET", `executions${query}`)));
+    for (const row of page.executions) {
+      if (row.retriedBy !== null) continue;
+      candidates.push(row);
+      if (max !== undefined && candidates.length >= max) break;
+    }
+    if (max !== undefined && candidates.length >= max) break;
+    cursor = page.cursor;
+  } while (cursor !== undefined);
+
+  if (values.dryRun) {
+    const list = candidates.map((row) => ({
+      id: row.id,
+      workflow: row.workflow,
+      version: row.version,
+      startKey: row.startKey,
+    }));
+    if (client.json) {
+      writeJson(JSON.stringify({ dryRun: true, runs: list }));
+      return;
+    }
+    const lines = [`dry run: would retry ${list.length} failed execution(s)`];
+    for (const row of list) lines.push(`  run ${safe(row.id)} ${safe(row.workflow)}@${safe(row.version)} key=${safe(row.startKey)}`);
+    process.stdout.write(`${lines.join("\n")}\n`);
+    return;
+  }
+
+  const body = values.by === undefined ? {} : { by: values.by };
+  const retried: { source: number; id: number; started: boolean }[] = [];
+  const failed: { source: number; error: string }[] = [];
+  for (const row of candidates) {
+    try {
+      const answer = asRetry(parseServerJson(await request(client, "POST", `runs/${String(row.id)}/retry`, body)));
+      retried.push({ source: row.id, id: answer.id, started: answer.started });
+    } catch (error) {
+      failed.push({ source: row.id, error: errorText(error) });
+    }
+  }
+  if (client.json) {
+    writeJson(JSON.stringify({ retried, failed }));
+  } else {
+    const lines = [`retried ${retried.length} failed execution(s)`];
+    for (const entry of retried) {
+      lines.push(`  ${safe(entry.source)} -> run ${safe(entry.id)} ${entry.started ? "started" : "already started"}`);
+    }
+    for (const entry of failed) {
+      lines.push(`  ${safe(entry.source)} failed: ${safe(entry.error)}`);
+    }
+    process.stdout.write(`${lines.join("\n")}\n`);
+  }
+  if (failed.length > 0) throw new Error(`${failed.length} retry request(s) failed`);
+}
+
+function parseOptionalLimit(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1) throw new Error(`Invalid limit "${raw}"`);
+  return parsed;
 }
 
 async function commandBranch(args: string[], values: CommandValues): Promise<void> {

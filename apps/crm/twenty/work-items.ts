@@ -48,18 +48,29 @@ export function failedCount(rows: readonly ResearchRow[], type: ResearchType): n
   return rows.filter((row) => row.aspect === type && row.status === "FAILED").length;
 }
 
+/** The attempt cap for one type: a per-run retry override when above `maxAttempts`, otherwise `maxAttempts`. */
+export function attemptLimit(
+  type: ResearchType,
+  maxAttempts: number,
+  overrides?: Readonly<Record<string, number>>,
+): number {
+  const extra = overrides?.[type];
+  return extra !== undefined && extra > maxAttempts ? extra : maxAttempts;
+}
+
 /** The open work of one company, in the order of RESEARCH_TYPES. The poll and the lead read open items through this. */
 export function openItems(
   rows: readonly ResearchRow[],
   plan: Record<ResearchType, PlanEntry>,
   maxAttempts: number,
+  overrides?: Readonly<Record<string, number>>,
 ): OpenItem[] {
   const open: OpenItem[] = [];
   for (const type of RESEARCH_TYPES) {
     const entry = plan[type];
     if (entry.state !== "RUN" && entry.state !== "SKIP") continue;
     const attempt = failedCount(rows, type);
-    if (attempt >= maxAttempts) continue;
+    if (attempt >= attemptLimit(type, maxAttempts, overrides)) continue;
     open.push({ type, kind: entry.state === "SKIP" ? "skip" : "run", attempt });
   }
   return open;

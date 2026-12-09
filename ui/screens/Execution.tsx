@@ -1,18 +1,42 @@
 // One execution: the run tree first, then its sessions grouped by run; refreshed every two seconds.
+import { useState } from "react";
 import { agentLabel } from "../agent-label.ts";
 import type { Execution, ExecutionOperation, ExecutionRun, SessionsResult, SessionInfo } from "../data.ts";
-import { getJson, usePoll } from "../data.ts";
+import { getJson, problemText, retryRun, usePoll } from "../data.ts";
 import { money } from "../money.ts";
+import { navigate } from "../router.ts";
 import { tokens } from "../tokens.ts";
 import { Time } from "../Time.tsx";
 
 export function Execution({ id }: { id: number }) {
   const execution = usePoll(`execution:${id}`, (signal) => getJson<Execution>(`/runs/${id}`, signal));
   const sessions = usePoll(`execution-sessions:${id}`, (signal) => getJson<SessionsResult>(`/runs/${id}/sessions`, signal));
-  const error = execution.error ?? sessions.error;
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | undefined>();
+  const error = retryError ?? execution.error ?? sessions.error;
   const total = sessionTotal(sessions.data);
   const workflows = new Map<number, string>();
   for (const run of execution.data?.runs ?? []) collectWorkflows(run, workflows);
+  const root = execution.data?.runs[0];
+  const canRetry =
+    root !== undefined &&
+    (root.status === "failed" || root.status === "cancelled") &&
+    root.retriedBy === null;
+
+  const onRetry = async (): Promise<void> => {
+    if (root === undefined || retrying) return;
+    setRetrying(true);
+    setRetryError(undefined);
+    try {
+      const answer = await retryRun(root.id);
+      navigate(`/ui/e/${answer.id}`);
+    } catch (caught) {
+      setRetryError(problemText(caught));
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   return (
     <section className="screen">
       <nav className="crumbs">
@@ -21,7 +45,25 @@ export function Execution({ id }: { id: number }) {
         <span>Execution {id}</span>
       </nav>
       <header className="screen-head">
-        <h1>{execution.data?.runs[0]?.workflow ?? "Execution"}</h1>
+        <h1>{root?.workflow ?? "Execution"}</h1>
+        <div className="screen-actions">
+          {root?.trigger?.kind === "retry" && root.trigger.ref !== undefined && (
+            <a className="quiet" href={`/ui/e/${root.trigger.ref}`}>
+              retry of #{root.trigger.ref}
+            </a>
+          )}
+          {root !== undefined && root.retriedBy !== null ? (
+            <a className="quiet" href={`/ui/e/${root.retriedBy}`}>
+              retried as #{root.retriedBy}
+            </a>
+          ) : (
+            canRetry && (
+              <button type="button" className="retry-button" disabled={retrying} onClick={() => void onRetry()}>
+                {retrying ? "Retrying…" : "Retry"}
+              </button>
+            )
+          )}
+        </div>
       </header>
       {error !== undefined && <p className="notice error">{error}</p>}
       {execution.data === undefined ? (

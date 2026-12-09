@@ -659,7 +659,8 @@ export class IndexDb {
     const found = this.#db
       .prepare(
         "SELECT e.id, e.workflow, e.version, e.status, e.start_key, e.created, e.tokens, e.cost, " +
-          "(SELECT value FROM tags WHERE execution_id = e.id AND key = 'lead') AS lead " +
+          "(SELECT value FROM tags WHERE execution_id = e.id AND key = 'lead') AS lead, " +
+          "(SELECT MAX(n.id) FROM executions n WHERE n.retry_of = e.id) AS retried_by " +
           `FROM executions e${where} ORDER BY e.created DESC, e.id DESC LIMIT ?`,
       )
       .all(...params, limit + 1);
@@ -689,6 +690,7 @@ export class IndexDb {
         status: statusAt(textAt(row, "status")) ?? "running",
         startKey: textAt(row, "start_key"),
         lead: optionalTextAt(row, "lead"),
+        retriedBy: optionalNumberAt(row, "retried_by"),
         created: numberAt(row, "created"),
         tokens: numberAt(row, "tokens"),
         cost: numberAt(row, "cost"),

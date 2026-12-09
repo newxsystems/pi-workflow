@@ -3,6 +3,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import type { Task, TaskId, TaskOutcome } from "@earendil-works/pi-durable";
 import type { Schema, Static } from "@earendil-works/pi-schema";
 import type { EnvironmentReference, WorkspaceHandle } from "./environments.ts";
+import type { Trigger } from "./run-doc.ts";
 import type { RunTaskInput, WorkflowState } from "./state.ts";
 
 /** What an inline step is told about its current attempt, including a handle on a session's environment. */
@@ -83,6 +84,8 @@ export type ChildOperation = <I, R extends JsonValue>(
 /** What a running workflow sees. Every operation is durable and found again by its key. */
 export type WorkflowContext = {
   readonly runId: TaskId;
+  /** How this top-level run was started, or null for a child run. Stored at start, so replays see the same value. */
+  readonly trigger: Readonly<Trigger> | null;
   /** Aborted when this invocation ends, including a close or a cancel. */
   readonly signal: AbortSignal;
   readonly step: StepOperation;

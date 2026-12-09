@@ -257,6 +257,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
   };
   const stored = await runtime.snapshot(RunDoc, runtime.conversationId, String(task.id), context);
   if (stored === undefined) throw new Error(`Run document ${String(task.id)} is missing`);
+  const trigger = stored.trigger === null ? null : Object.freeze({ ...stored.trigger });
   const seed: RunDocState = { ...stored };
   const ops: Record<string, OpRecord> = { ...stored.ops };
   const order: string[] = [...stored.order];
@@ -1096,6 +1097,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
 
   const contextOperations: WorkflowContext = {
     runId: task.id,
+    trigger,
     signal: runtime.signal,
     step: <T extends JsonValue>(key: string, fn: (info: StepInfo) => Promise<T> | T, options?: StepOptions) => {
       claim(key, "step");

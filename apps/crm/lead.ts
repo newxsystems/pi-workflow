@@ -5,6 +5,7 @@ import { RESEARCH_TYPES, researchPlan, type ResearchType } from "./rules.ts";
 import { LeadInput } from "./schemas.ts";
 import { loadChannels, loadCompany, loadRows, loadSignals } from "./twenty/load.ts";
 import {
+  attemptLimit,
   failedCount,
   isEligible,
   openItems,
@@ -25,8 +26,10 @@ type Round =
       readonly reasons: Reason[];
       /** A stop signal waits for a person; the plan holds every type it can on WAIT. */
       readonly held: boolean;
-      /** Types whose FAILED rows reached MAX_ATTEMPTS, so no open item is left for them. */
+      /** Types whose FAILED rows reached this run's attempt limit, so no open item is left for them. */
       readonly exhausted: ResearchType[];
+      /** Per-type attempt limits snapshotted in round 0 on a manual retry (+1 for each already-exhausted type). */
+      readonly limits: Record<string, number>;
     };
 
 /** What a lead run ends with: the outcome, and the reasons of the types the plan left. */
@@ -43,17 +46,20 @@ export const crmLead = defineWorkflow({
     ctx.tag({ lead: input.name });
     // Rebuilt from stored step results on every execution, so a replay tries exactly the same children.
     const tried = new Set<string>();
+    let limits: Readonly<Record<string, number>> | undefined;
     // Every round tries one untried item, and its child's row marks the type done or raises its attempt, so the
     // number of rounds is bounded by the plan's items.
     for (let round = 0; ; round++) {
       const plan = await ctx.step(
         `plan-${round}`,
-        () => readRound(input.companyId),
+        () => readRound(input.companyId, round === 0 && ctx.trigger?.kind === "retry", limits),
         // A CRM outage of some minutes must not fail every active lead, so the plan gets 10 tries with the engine's doubling backoff.
         { attempts: 10, backoffMs: 5_000 },
       );
       // A company that left the poll's three conditions ends here instead of writing more research.
       if (!plan.eligible) return { outcome: "stopped" };
+      // Persisted inside plan-0 so later rounds and crash replays keep the exact same +1 retry budget.
+      if (round === 0) limits = plan.limits;
       const next = firstUntried(plan.open, tried);
       if (next === undefined) {
         const left = plan.open.map(itemKey);
@@ -71,7 +77,7 @@ export const crmLead = defineWorkflow({
           `No work can run: ` +
             plan.reasons
               .map((entry) => (plan.exhausted.includes(entry.type)
-                ? `${entry.type} used all ${String(MAX_ATTEMPTS)} attempts`
+                ? `${entry.type} used all ${String(attemptLimit(entry.type, MAX_ATTEMPTS, limits))} attempts`
                 : `${entry.type} ${entry.reason}`))
               .join(", "),
         );
@@ -106,7 +112,11 @@ function firstUntried(open: readonly OpenItem[], tried: ReadonlySet<string>): Op
 }
 
 /** Reads the company and what the plan says, and returns only the part a round decides from. */
-async function readRound(companyId: string): Promise<Round> {
+async function readRound(
+  companyId: string,
+  grantOneMore: boolean,
+  overrides: Readonly<Record<string, number>> | undefined,
+): Promise<Round> {
   const company = await loadCompany(TWENTY, companyId);
   if (!isEligible(company, RESEARCH_STAGES)) return { eligible: false };
   const [rows, signals, channels] = await Promise.all([
@@ -115,14 +125,22 @@ async function readRound(companyId: string): Promise<Round> {
     loadChannels(TWENTY, companyId),
   ]);
   const plan = researchPlan({ research: rows, signals, channels, contactLevel: company.contactLevel });
-  const open = openItems(rows, plan, MAX_ATTEMPTS);
+  const limits: Record<string, number> = overrides === undefined ? {} : { ...overrides };
+  if (grantOneMore) {
+    for (const type of RESEARCH_TYPES) {
+      if (plan[type].state === "DONE") continue;
+      const failed = failedCount(rows, type);
+      if (failed >= MAX_ATTEMPTS) limits[type] = failed + 1;
+    }
+  }
+  const open = openItems(rows, plan, MAX_ATTEMPTS, limits);
   const openTypes = new Set(open.map((item) => item.type));
   const reasons: Reason[] = [];
   const exhausted: ResearchType[] = [];
   for (const type of RESEARCH_TYPES) {
     if (plan[type].state === "DONE" || openTypes.has(type)) continue;
     reasons.push({ type, reason: plan[type].reason });
-    if (failedCount(rows, type) >= MAX_ATTEMPTS) exhausted.push(type);
+    if (failedCount(rows, type) >= attemptLimit(type, MAX_ATTEMPTS, limits)) exhausted.push(type);
   }
-  return { eligible: true, open, reasons, held: stopWaits(signals), exhausted };
+  return { eligible: true, open, reasons, held: stopWaits(signals), exhausted, limits };
 }

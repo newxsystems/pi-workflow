@@ -152,6 +152,8 @@ function ExecutionResults({ workflow, status }: { workflow: string; status: stri
                     {execution.duration !== null && ` · ${formatDuration(execution.duration)}`}
                     {execution.sessions > 0 &&
                       ` · ${execution.sessions} session${execution.sessions === 1 ? "" : "s"} · ${tokens(execution.tokens)} tokens · ${money(execution.cost)}`}
+                    {execution.retryOf !== null && ` · retry of #${execution.retryOf}`}
+                    {execution.retriedBy !== null && ` · retried as #${execution.retriedBy}`}
                   </span>
                   {Object.keys(execution.tags).length > 0 && (
                     <span className="tags">

@@ -1,4 +1,4 @@
-// The viewer's data: the API's read routes, the open session's event stream, and the entry loader for older pages.
+// The viewer's data: API reads, manual retry, the open session's event stream, and the entry loader for older pages.
 import type { Context } from "@earendil-works/chord/context";
 import {
   ConversationTranscript,
@@ -61,6 +61,8 @@ export type SessionGroupRow = {
   startKey: string;
   /** The lead name carried as the `lead` tag, or null for executions without one. */
   lead: string | null;
+  /** The execution that retried this one, or null. */
+  retriedBy: number | null;
   created: number;
   tokens: number;
   cost: number;
@@ -147,12 +149,13 @@ export type ExecutionRun = {
   workflow: string;
   version: number;
   startKey: string;
-  trigger: { kind: TriggerKind; name?: string } | null;
+  trigger: { kind: TriggerKind; name?: string; ref?: string } | null;
   tags: Record<string, string>;
   createdAt: number;
   endedAt: number | null;
   status: RunStatus;
   error: string | null;
+  retriedBy: number | null;
   reminders: ReminderRow[];
   operations: ExecutionOperation[];
   children: ExecutionRun[];
@@ -201,6 +204,33 @@ export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T>
     throw new ApiError(response.status, message);
   }
   return (await response.json()) as T; // the API writes the shape its route documents
+}
+
+export type RetryAnswer = { id: number; started: boolean };
+
+/** Starts (or finds) the manual retry of one failed or cancelled top-level run. */
+export async function retryRun(id: number): Promise<RetryAnswer> {
+  const response = await fetch(`/runs/${id}/retry`, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      "x-pi-workflows-ui": "1",
+    },
+    credentials: "same-origin",
+    body: JSON.stringify({ by: "ui" }),
+  });
+  if (!response.ok) {
+    let message = `The server answered HTTP ${response.status}`;
+    try {
+      const body = (await response.json()) as { error?: unknown }; // the API's error body is JSON
+      if (typeof body.error === "string" && body.error !== "") message = body.error;
+    } catch {
+      // Keep the status line when the body is not JSON.
+    }
+    throw new ApiError(response.status, message);
+  }
+  return (await response.json()) as RetryAnswer; // POST /runs/:id/retry returns { id, started }
 }
 
 /** What the UI shows for a failed read: the login hint for a 401, else the server's text. */
