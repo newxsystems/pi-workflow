@@ -1,0 +1,22 @@
+{
+  "memory": "4G",
+  "ports": [
+    8787,
+    8792
+  ],
+  "allowedHosts": [
+    "*"
+  ],
+  "denyPaths": [
+    "/apps/*/.env",
+    "/apps/*/.env.*",
+    "/apps/*/.auth.json",
+    "/data/crm.sqlite",
+    "/data/crm.sqlite-*",
+    "/data/crm.sqlite.*",
+    "/data/gmaps-state.json"
+  ],
+  "env": {
+    "NODE_ENV": "development"
+  }
+}
