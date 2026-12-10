@@ -4,7 +4,7 @@ import { byOutreachWeight, RULES_VERSION, SIGNAL_RULES } from "../rules.ts";
 import type { TwentyClient } from "../twenty/client.ts";
 import type { JsonObject } from "../twenty/json.ts";
 import { loadChannels, loadChannelsFor, loadCompany, loadOutreachCompanies, loadPeople, loadPeopleFor, loadRows, loadSignals, loadTouches, loadTouchesFor, today } from "../twenty/load.ts";
-import type { ResearchRow, Signal, Touch } from "../twenty/types.ts";
+import type { Company, ResearchRow, Signal, Touch } from "../twenty/types.ts";
 import type { Draft, Review } from "../schemas.ts";
 import { KIT, kitFor, momentOf, type BusinessType, type HarmLevel, type LeadKit, type Moment } from "./kit.ts";
 import { canWrite, chooseChannel, dueMessages, formChannel, transportOf } from "./rules.ts";
@@ -24,6 +24,8 @@ export type WriteTask = {
     readonly id: string;
     readonly name: string;
     readonly website: string | null;
+    readonly mainPhone: string | null;
+    readonly address: string | null;
     readonly city: string | null;
     readonly metro: string | null;
     readonly segment: string | null;
@@ -36,6 +38,13 @@ export type WriteTask = {
   readonly greetingFirstName: string | null;
   readonly form: boolean;
   readonly channel: { readonly id: string; readonly channelType: string; readonly value: string };
+  /** All usable published channels on the lead, so the writer can spot phone/contact mismatches. */
+  readonly channels: {
+    readonly channelType: string;
+    readonly value: string;
+    readonly source: string | null;
+    readonly note: string | null;
+  }[];
   readonly messageNumber: number;
   readonly life: number;
   readonly today: string;
@@ -245,6 +254,18 @@ function greetingNameFor(
   return validFirstName(person?.firstName);
 }
 
+function addressLine(address: Company["address"]): string | null {
+  if (address === null) return null;
+  const parts = [
+    address.addressStreet1,
+    address.addressCity,
+    [address.addressState, address.addressPostcode].filter(Boolean).join(" "),
+  ]
+    .map((part) => (part ?? "").trim())
+    .filter((part) => part !== "");
+  return parts.length === 0 ? null : parts.join(", ");
+}
+
 /** The current data for one write run; the schedule's selector is checked again against the CRM. */
 export async function readWrite(client: TwentyClient, selector: WriteSelector): Promise<WriteTask> {
   const company = await loadCompany(client, selector.companyId);
@@ -284,6 +305,8 @@ export async function readWrite(client: TwentyClient, selector: WriteSelector): 
       id: company.id,
       name: company.name?.trim() || "Unnamed company",
       website: company.website,
+      mainPhone: company.mainPhone,
+      address: addressLine(company.address),
       city: company.address?.addressCity?.trim() || null,
       metro: company.metro,
       segment: company.segment,
@@ -299,6 +322,14 @@ export async function readWrite(client: TwentyClient, selector: WriteSelector): 
     channel: channel === null
       ? { id: "", channelType: "", value: "" }
       : { id: channel.id, channelType: channel.channelType ?? "", value: channel.value ?? "" },
+    channels: channels
+      .filter((item) => item.usable === true)
+      .map((item) => ({
+        channelType: item.channelType ?? "",
+        value: item.value ?? "",
+        source: item.source,
+        note: item.note,
+      })),
     messageNumber: selector.messageNumber,
     life: selector.life,
     today: today(),
@@ -372,7 +403,7 @@ export async function writeTouch(client: TwentyClient, input: WriteTouchInput): 
         }),
     ...(status === "DRAFT" ? {} : { blockedReason: detail }),
     model: WRITE_MODEL_NAME,
-    promptVersion: input.first === true ? "outreach-first@2" : "outreach-write@3",
+    promptVersion: input.first === true ? "outreach-first@3" : "outreach-write@3",
   });
   return { id: String(created["id"] ?? ""), created: true, status };
 }

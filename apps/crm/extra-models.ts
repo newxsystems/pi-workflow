@@ -62,9 +62,30 @@ const OPENROUTER_MUSE_EMBER_FREE: Model<"openai-completions"> = {
   inputLimits: { images: { resize: { maxWidth: 2000, maxHeight: 2000, maxBytes: 4_718_592, jpegQuality: 80 } } },
 };
 
+/**
+ * Muse Ember 1.1 on Vercel AI Gateway, from `/v1/models` (2026-12-09). Served over the gateway's Anthropic Messages
+ * API with the same compat and image settings as `meta/muse-ember` in pi-ai's catalog.
+ */
+const VERCEL_MUSE_EMBER_FREE: Model<"anthropic-messages"> = {
+  id: "meta/muse-ember-1.1",
+  name: "Muse Ember 1.1",
+  type: "chat",
+  api: "anthropic-messages",
+  provider: "vercel-ai-gateway",
+  baseUrl: "https://ai-gateway.vercel.sh",
+  reasoning: true,
+  input: ["text", "image"],
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  contextWindow: 1_048_576,
+  maxTokens: 1_048_576,
+  compat: { allowEmptySignature: true },
+  inputLimits: { images: { resize: { maxWidth: 2000, maxHeight: 2000, maxBytes: 4_718_592, jpegQuality: 80 } } },
+};
+
 const EXTRA_BY_PROVIDER: readonly (readonly [provider: string, models: readonly Model<Api>[]])[] = [
   ["opencode-go", [SUBQ_SAVANT_FREE, GO_MUSE_EMBER_FREE]],
   ["openrouter", [OPENROUTER_MUSE_EMBER_FREE]],
+  ["vercel-ai-gateway", [VERCEL_MUSE_EMBER_FREE]],
 ];
 
 /** Adds extra models to a built-in provider; a chat model the catalog already lists keeps the catalog's entry. */
@@ -87,7 +108,7 @@ function extendProvider(models: MutableModels, providerId: string, extra: readon
   models.setProvider(extended);
 }
 
-/** Adds the extra OpenCode Go and OpenRouter models to their providers. */
+/** Adds the extra OpenCode Go, OpenRouter and Vercel AI Gateway models to their providers. */
 export function withExtraModels(models: MutableModels): MutableModels {
   for (const [providerId, extra] of EXTRA_BY_PROVIDER) extendProvider(models, providerId, extra);
   return models;
