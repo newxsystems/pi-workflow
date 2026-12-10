@@ -1,30 +1,35 @@
 # Docker Compose stack for deploying apps/crm (e.g. via Dokploy with Compose Path `./apps/crm/docker-compose.yml`).
 services:
-  # Builds and tags the agent workspace image on the host Docker daemon, then exits 0.
+  # Builds and tags the agent workspace image on the host Docker daemon, then idles.
+  # It keeps running so the image stays in use: Dokploy's daily Docker cleanup deletes stopped containers and then
+  # every image no container uses, which left the CRM without its research image.
   research-image:
     build:
       context: ./image
       dockerfile: Dockerfile
     image: pi-workflows-research:1
-    entrypoint: ["/bin/true"]
-    restart: "no"
+    entrypoint: ["sleep", "infinity"]
+    init: true
+    restart: unless-stopped
 
-  # Ensures the pinned Google Maps scraper image is present on the host Docker daemon, then exits 0.
+  # Pulls the pinned Google Maps scraper image to the host Docker daemon, then idles for the same reason.
   # Remove this service (and its depends_on entry below) if you set GMAPS_IMAGE="" to disable Maps scraping.
   gmaps-image:
     image: gosom/google-maps-scraper:v1.30.1
-    entrypoint: ["/bin/sh", "-c", "exit 0"]
-    restart: "no"
+    entrypoint: ["sleep", "infinity"]
+    init: true
+    restart: unless-stopped
 
   crm:
     build:
       context: ../..
       dockerfile: apps/crm/Dockerfile
+    # Started means the image exists: the container was created from it.
     depends_on:
       research-image:
-        condition: service_completed_successfully
+        condition: service_started
       gmaps-image:
-        condition: service_completed_successfully
+        condition: service_started
     init: true
     stop_grace_period: 20s
     restart: unless-stopped
