@@ -252,6 +252,13 @@ stored; the next poll offers it again. What is active is kept in a durable docum
 `crm-lead` researches one company in one execution, one child `crm-research` at a time, and ends when nothing more can run.
 `groupLimit` on a schedule keeps it to one active run per company. Built and reviewed, not yet run against a CRM.
 
+### M7l Google Maps harvest — `docs/tasks/m7l-maps-harvest.md`
+
+Requested by the owner on 2026-12-10. A `harvester` agent works through California's cities (`apps/crm/harvest/cities-ca.json`)
+square by square with the scraper's fast mode and writes at least 34 new leads per run to Twenty, stopping at the goal;
+it finds leads and never judges them (research does). Six runs a day. It has reminders and its own small database
+`data/harvest.sqlite`; its tools check Twenty for duplicates. Code mode is on for the whole CRM host. The local CRM and Twenty are the test environment (owner, 2026-12-10).
+
 ### MB Checkpoints, branching and snapshots — done (2026-11-30)
 
 Approved by the owner on 2026-11-30; design in `docs/future/branching.md`. All parts are implemented and passed review

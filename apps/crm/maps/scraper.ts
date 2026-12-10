@@ -31,12 +31,32 @@ const OUTPUT_LIMIT = 200_000;
 const REASON_LIMIT = 400;
 
 export async function scrape(image: string, query: string, timeoutMs: number): Promise<ScrapeResult> {
+  return runScraper(image, query, ["-depth", "1"], timeoutMs);
+}
+
+/**
+ * Fast mode: one keyword around one point, `depth` pages of about 20 places, with no place details. The measured way
+ * to move Google's results is the point (`-geo`), not the zoom; `-radius` only stops the tool sorting places out.
+ */
+export async function scrapeFast(
+  image: string,
+  keyword: string,
+  geo: { readonly lat: number; readonly lng: number },
+  depth: number,
+  timeoutMs: number,
+): Promise<ScrapeResult> {
+  const flags = ["-fast-mode", "-geo", `${geo.lat},${geo.lng}`, "-zoom", "16", "-radius", "50000", "-depth", String(depth)];
+  return runScraper(image, keyword, flags, timeoutMs);
+}
+
+/** The container run every mode shares: one browser, one results file, the same block signs and timeout. */
+async function runScraper(image: string, query: string, flags: readonly string[], timeoutMs: number): Promise<ScrapeResult> {
   const dir = await mkdtemp(join(tmpdir(), "crm-gmaps-"));
   try {
     // The container's user may not be the host's user, and it must write the results file here.
     await chmod(dir, 0o777);
     await writeFile(join(dir, "queries.txt"), `${query}\n`);
-    const run = await runContainer(image, dir, timeoutMs);
+    const run = await runContainer(image, dir, timeoutMs, flags);
     if (run.kind === "spawn-error") return { kind: "failed", reason: `docker could not start: ${run.message}` };
     const sign = BLOCK_SIGNS.exec(run.output);
     if (sign !== null) return { kind: "blocked", reason: `the scraper's log shows "${sign[0]}"` };
@@ -49,13 +69,14 @@ export async function scrape(image: string, query: string, timeoutMs: number): P
   }
 }
 
-/** One browser (`-c 1`) and one page of results (`-depth 1`), as gmap-crawler runs it. */
-function runContainer(image: string, dir: string, timeoutMs: number): Promise<ContainerRun> {
+/** One browser (`-c 1`) and the given mode's page flags, as gmap-crawler runs it. */
+function runContainer(image: string, dir: string, timeoutMs: number, flags: readonly string[]): Promise<ContainerRun> {
   const name = `crm-gmaps-${randomUUID()}`;
   const args = [
     "run", "--rm", "--pull", "never", "--name", name, "--shm-size", "1g", "-v", `${dir}:/work`, image,
     "-input", "/work/queries.txt", "-results", "/work/results.csv",
-    "-c", "1", "-depth", "1", "-lang", "en", "-exit-on-inactivity", INACTIVITY,
+    "-c", "1", "-lang", "en", "-exit-on-inactivity", INACTIVITY,
+    ...flags,
   ];
   return new Promise((resolve) => {
     let output = "";

@@ -1,8 +1,8 @@
 // What research learns from Google Maps for one lead, through the scraper: its listing and its place in a customer's search.
-import { GMAPS_IMAGE, GMAPS_STATE_FILE } from "../config.ts";
+import { GMAPS_IMAGE } from "../config.ts";
 import type { Company } from "../twenty/types.ts";
 import type { CsvRow } from "./csv.ts";
-import { MapsGate, type GateResult, type JobOutcome } from "./gate.ts";
+import { mapsGate, type GateResult, type JobOutcome } from "./gate.ts";
 import { scrape } from "./scraper.ts";
 
 export type MapsListing = {
@@ -52,7 +52,6 @@ const SHOWN_RESULTS = 20;
 const PLACE_LIMIT = 2_000;
 const SEARCH_LIMIT = 200;
 
-const gate = new MapsGate(GMAPS_STATE_FILE);
 // Keyed by day, so a listing or search is read at most once a day per host; bounded, and empty after a restart.
 const places = new Map<string, MapsListing>();
 const searches = new Map<string, Ranked[]>();
@@ -85,6 +84,7 @@ async function findListing(company: Company, today: string): Promise<ListingResu
     .join(" ");
   const result = await scrapeOnce(`place|${today}|${query}`, query, LISTING_LOADS, LISTING_TIMEOUT_MS, false);
   if (result.kind === "paused") return { status: "paused", note: result.reason };
+  if (result.kind === "limited") return { status: "paused", note: result.reason };
   if (result.value.kind === "failed") return { status: "failed", note: result.value.reason };
   const listings = remember(result.value.rows, today);
   // Without a place ID only a search that opened one place is certain to be this business.
@@ -112,6 +112,7 @@ async function searchFor(listing: MapsListing, company: Company, today: string):
     // A category search in a city that finds nothing is a refusal in disguise, so an empty result pauses like a block.
     const result = await scrapeOnce(`search|${key}`, query, SEARCH_LOADS, SEARCH_TIMEOUT_MS, true);
     if (result.kind === "paused") return { status: "paused", note: result.reason };
+    if (result.kind === "limited") return { status: "paused", note: result.reason };
     if (result.value.kind === "failed") return { status: "failed", note: result.value.reason };
     // The tool writes places in the order Maps listed them, since it opens them one at a time (`-c 1`).
     ranked = remember(result.value.rows, today).map((entry) => ({ placeId: entry.placeId, name: entry.name }));
@@ -130,7 +131,7 @@ async function searchFor(listing: MapsListing, company: Company, today: string):
 function scrapeOnce(key: string, query: string, expectedLoads: number, timeoutMs: number, emptyIsBlock: boolean): Promise<GateResult<Rows>> {
   const running = pending.get(key);
   if (running !== undefined) return running;
-  const started = gate
+  const started = mapsGate
     .run(expectedLoads, async (): Promise<JobOutcome<Rows>> => {
       const result = await scrape(GMAPS_IMAGE, query, timeoutMs);
       if (result.kind === "failed") return { value: { kind: "failed", reason: result.reason }, loads: 0, blocked: null };

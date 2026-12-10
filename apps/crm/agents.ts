@@ -1,7 +1,8 @@
 // The six research agents. Each has its own prompt, tools and model so one type can change without the others.
 import { defineAgent, type AgentDefinition } from "../../src/index.ts";
-import { COMMON_PROMPT, FIRST_REVIEWER, FIRST_WRITER, FORM_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
+import { COMMON_PROMPT, FIRST_REVIEWER, FIRST_WRITER, FORM_PROMPT, HARVEST_MODEL, HARVEST_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
 import { kitInstructions } from "./outreach/kit.ts";
+import { closeCity, closeSquare, crawlSquare, harvestCity, harvestStatus, splitSquare, submitLeads } from "./harvest/tools.ts";
 import type { ResearchType } from "./rules.ts";
 import {
   twentyAddChannel,
@@ -149,4 +150,23 @@ export const outreachReviewer = defineAgent({
   tools: [],
   environmentTools: [],
   maxTurns: 20,
+});
+
+/** The harvester drives the Google Maps crawl; its tools hold the rules, so it needs no environment. */
+export const harvester = defineAgent({
+  name: "harvester",
+  model: HARVEST_MODEL,
+  thinking: "high",
+  instructions: HARVEST_PROMPT,
+  tools: [
+    harvestStatus,
+    harvestCity,
+    closeCity,
+    crawlSquare,
+    splitSquare,
+    closeSquare,
+    submitLeads,
+  ],
+  reminders: true,
+  maxTurns: 300,
 });

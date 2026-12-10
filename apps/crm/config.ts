@@ -28,7 +28,11 @@ function modelRef(value: string): ModelRef {
 
 export const DATA_DIR = join(import.meta.dirname, "..", "..", "data");
 export const DATABASE = join(DATA_DIR, "crm.sqlite");
+/** The harvest's own small database; its tools read and write it, not the engine's. */
+export const HARVEST_DATABASE = join(DATA_DIR, "harvest.sqlite");
 export const RESEARCH_MODEL = modelRef((process.env["RESEARCH_MODEL"] ?? "opencode-go/deepseek-v4.1-flash").trim());
+/** The harvester's fixed model (owner, 2026-12-10): the app's environment may set RESEARCH_MODEL to another one. */
+export const HARVEST_MODEL: ModelRef = { provider: "opencode-go", modelId: "deepseek-v4.1-flash" };
 
 /**
  * The credentials this app uses. `CRM_AUTH_FILE` names a JSON file of literal API keys, like pi's own auth.json
@@ -75,8 +79,30 @@ export const MAX_EXECUTIONS = 6;
 export const MAX_WRITES = 5;
 /** The most contact-form runs at once. */
 export const MAX_FORMS_ACTIVE = 1;
+/** The most harvest runs at once. */
+export const MAX_HARVESTS = 1;
+/** The six harvest runs' goal: 200 leads a day, rounded up per 4-hour slot. It is a minimum. */
+export const HARVEST_GOAL = 34;
+/** The two probes that start a square no earlier run searched, in order. */
+export const HARVEST_PROBES: readonly string[] = ["rug", "carpet"];
+/** gmap-crawler's keywords, first group: the core trades, searched on every worked square. */
+export const HARVEST_KEYWORDS_FIRST: readonly string[] = [
+  "carpet store",
+  "carpet shop",
+  "rug store",
+  "carpet cleaning",
+  "rug cleaning",
+];
+/** gmap-crawler's keywords, second group: searched only when one of the first five showed results. */
+export const HARVEST_KEYWORDS_MORE: readonly string[] = [
+  "oriental rug store",
+  "area rug store",
+  "carpet installation",
+  "carpet remnants",
+  "carpet wholesale",
+];
 /** The app's agent limit: one slot for every run the schedules may start, so no run waits for a slot with old data. */
-export const MAX_AGENTS = MAX_EXECUTIONS + MAX_WRITES + MAX_FORMS_ACTIVE;
+export const MAX_AGENTS = MAX_EXECUTIONS + MAX_WRITES + MAX_FORMS_ACTIVE + MAX_HARVESTS;
 export const WRITE_MAX_ROUNDS = 3;
 export const WRITE_ATTEMPTS = 2;
 export const WRITE_MODEL_NAME = `${RESEARCH_MODEL.provider}/${RESEARCH_MODEL.modelId}`;
@@ -101,6 +127,7 @@ export const SKIP_PEAK_HOURS = boolEnv("SKIP_PEAK_HOURS", false);
 export const TWENTY = new TwentyClient();
 
 export const COMMON_PROMPT = await readFile(new URL("common.md", PROMPT_DIR), "utf8");
+export const HARVEST_PROMPT = await readFile(new URL("harvest.md", PROMPT_DIR), "utf8");
 export const FORM_PROMPT = await readFile(new URL("outreach-form.md", PROMPT_DIR), "utf8");
 export const WRITE_COMMON = await readFile(new URL("outreach-write-common.md", PROMPT_DIR), "utf8");
 export const WRITE_WRITER = await readFile(new URL("outreach-write-writer.md", PROMPT_DIR), "utf8");
