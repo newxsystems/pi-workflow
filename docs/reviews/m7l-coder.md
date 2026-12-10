@@ -62,15 +62,9 @@ commit. `pnpm check` is clean.
 3. `close_square` belongs to the agent again: `done`/`empty` with a note, only a split square refused, the keyword rule gone (`tools.ts:393-406`); `harvest_city` gives each square's searches (keyword, depth, inside) and no next keyword (`tools.ts:213`); the seven tools stay (`agents.ts:161`).
 4. `submit_leads` checks each accepted place by placeId (a gmaps-harvest match becomes `submitted`) and then by website key (a match becomes `duplicate`, off the count) before its create (`create.ts:37-51`).
 5. The procedure is now a–h: probes, first five, the other five only when a first-five search had `inside` > 0, `close_square` done/empty, dense split, `inside`-only "showed results", the goal/duplicate loop and code mode a–e (`prompts/harvest.md:20-50`).
-
-## Round 9
-Prompt only: a first step calls `harvest_status` then `harvest_city`, works `nextSquare` and reads its `searches` (keywords, depths, `inside`); step b/d use those searches (probes, this or an earlier run); step i closes a city with no `nextSquare` via `close_city` and continues; step f tells the size from the id; step h compares accepted plus submitted after `submit_leads` (`prompts/harvest.md`).
 ## Round 10
-1. `GateOptions.unlimited`: an unlimited job queues and waits only the random 15–20 s gap; it ignores the pause, the hourly budget, `MAX_BUDGET_WAIT_MS` and `MAX_WAIT_MS`; its loads are recorded, a clean run resets a pause, and a block writes the research pause but returns `limited`; `busy`, `#busyAt`, the ceiling and the gate `status`/`GateStatus` are gone (`gate.ts`).
-2. `lookup.ts` drops the busy note and its two branches; a `limited` result is handled as `paused` for the impossible research case (`lookup.ts`).
-3. `search.ts` passes `{ unlimited: true }`; `SquareSearch` is rows/limited/failed, and a scraper block or the five-empty rule is `limited` with its reason; `HARVEST_LOADS_PER_HOUR` is removed (`search.ts`, `config.ts`).
-4. `crawl_square` throws `Google limited this search:` with the square and keyword; `harvest_status` shows only goal, counts, now, next run, `stopBy` and the city (`tools.ts`).
-5. The Time section is the retry rule (15 minutes, at most 3, note `retry <n> of 3: <square> <keyword>`, reset on a clean search, `give_up` after); the Finish says `abandoned` is time only and no busy/budget/pause mention remains elsewhere (`prompts/harvest.md`).
+1. `GateOptions.unlimited` queues and waits only the 15–20 s gap, ignoring pause/budget/waits; loads are recorded, a clean run resets a pause, a block writes the research pause but returns `limited`; `busy`/`#busyAt`/ceiling/gate `status` are gone; lookup drops busy, search passes unlimited and maps blocks to `limited`; `HARVEST_LOADS_PER_HOUR` is gone.
+2. `crawl_square` says `Google limited this search:` with the square and keyword; `harvest_status` drops the Google section; the Time section is the retry rule and the Finish says `abandoned` is time only.
 
 ## Round 12
 1. Only a job with `outcome.loads > 0` and no block resets a pause; a load-free failure no longer does (`gate.ts:109`).
@@ -78,3 +72,9 @@ Prompt only: a first step calls `harvest_status` then `harvest_city`, works `nex
 
 ## Round 13
 Prompt only: step e, step h and Time step 6 keep a partly searched square open when the goal is reached mid-square, so the next run continues it in step b; `close_square` is only for a square whose a–d are complete, or one a skipped (`prompts/harvest.md`).
+
+## Round 14
+Prompt only: step a says a square with neither probe result gets no first-five or other-five search; step d decides the other five from the first five's `inside` alone; Code mode is one square, calls `harvest_status`/`harvest_city` after the script, `JSON.parse`s every answer, stops at a refusal/`dense`/goal and reads `accepted` as the run total (`prompts/harvest.md`).
+
+## Round 15
+One `isDense` rule now feeds `crawl_square`'s answer, the depth check and `harvest_city`'s per-search `dense` flag (`tools.ts`); prompt steps b/f split a square whose searches include a dense one before any other search — or deepen on a 500 m square — including a square an earlier run left open (`prompts/harvest.md`).

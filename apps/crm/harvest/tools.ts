@@ -97,6 +97,11 @@ function text(value: JsonObject) {
   return { output: [{ type: "text" as const, text: JSON.stringify(value) }] };
 }
 
+/** The harvest's dense rule, in one place for the crawl answer, the city's searches and the depth rule. */
+function isDense(rows: number, inside: number, depth: number): boolean {
+  return rows >= 15 * depth && inside * 2 >= rows;
+}
+
 /** The deepest square of a city that holds its centre and has already been used. */
 function centreSquare(city: City, squares: readonly SquareRow[]): string | undefined {
   const start = baseSquareId(city, city.centre);
@@ -179,8 +184,8 @@ export const harvestCity = defineTool({
   name: "harvest_city",
   description:
     "The current city: its bbox and centre, its 4 km grid's rows and columns, the square that holds the centre, " +
-    "every square already used with its status and searches (keyword, depth, inside), and nextSquare, the square " +
-    "to work now.",
+    "every square already used with its status and searches (keyword, depth, inside, dense), and nextSquare, the " +
+    "square to work now.",
   parameters: NoInput,
   replay: "safe",
   executionMode: "sequential",
@@ -198,7 +203,12 @@ export const harvestCity = defineTool({
         id: square.id,
         status: square.status,
         note: square.note,
-        searches: square.searches.map((search) => ({ keyword: search.keyword, depth: search.depth, inside: search.inside })),
+        searches: square.searches.map((search) => ({
+          keyword: search.keyword,
+          depth: search.depth,
+          inside: search.inside,
+          dense: isDense(search.rows, search.inside, search.depth),
+        })),
         rows: square.searches.reduce((sum, search) => sum + search.rows, 0),
         inside: square.searches.reduce((sum, search) => sum + search.inside, 0),
         newInside: square.searches.reduce((sum, search) => sum + search.newInside, 0),
@@ -271,7 +281,7 @@ export const crawlSquare = defineTool({
     }
     if (depth > 1) {
       const previous = (recorded?.searches ?? []).find((search) => search.keyword === keyword && search.depth === depth - 1);
-      const previousDense = previous !== undefined && previous.rows >= 15 * previous.depth && previous.inside * 2 >= previous.rows;
+      const previousDense = previous !== undefined && isDense(previous.rows, previous.inside, previous.depth);
       if (square.depth < MAX_DEPTH || !previousDense) {
         throw new Error(`Depth ${String(depth)} is only for a 500 m square whose depth ${String(depth - 1)} "${keyword}" search came back dense.`);
       }
@@ -327,7 +337,7 @@ export const crawlSquare = defineTool({
       newInside: leads.length + duplicates,
       at: new Date().toISOString(),
     });
-    const dense = found.rows.length >= 15 * depth && inside * 2 >= found.rows.length;
+    const dense = isDense(found.rows.length, inside, depth);
     const after = runCounts(scope.runKey);
     const accepted = after.accepted + after.submitted;
     return text({

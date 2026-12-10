@@ -23,22 +23,26 @@ square's `searches` list gives each keyword it already had (from this run or an 
 
 a. A square with no search in its `searches` list: search `rug`. If it showed results (`inside` > 0), go to c. If
    not, search `carpet`; if it showed results, go to c. If neither showed results, `close_square` `empty` and take
-   the next square. No other search on it.
+   the next square: it gets neither the first five nor the other five, and no other search at all.
 b. A square with any search in its `harvest_city` `searches` list (this run or an earlier one, probes included):
    skip a only when the start is decided — `rug` or `carpet` already showed results there, or one of the first five
    was already searched. A square with only a `rug` search that showed nothing continues with `carpet` in a. Then
-   continue with its next unsearched keyword of the first five, then the other five on the condition in d.
+   continue with its next unsearched keyword of the first five, then the other five on the condition in d. A square
+   whose `searches` list has a `dense` search is split before any other search; a 500 m square instead searches that
+   dense keyword at the next depth (f). This holds for a square left open by an earlier run too.
 c. Search the first five in order: `carpet store`, `carpet shop`, `rug store`, `carpet cleaning`, `rug cleaning`.
-d. If any of the first five showed results — read their `searches` entries and this run's answers — search the other
-   five in order: `oriental rug store`, `area rug store`, `carpet installation`, `carpet remnants`,
-   `carpet wholesale`. If none did, skip them.
+d. The other five are decided by the first five's `inside` only — their `searches` entries and this run's answers;
+   `rug` and `carpet` never count here. If any of the first five showed results, search the other five in order:
+   `oriental rug store`, `area rug store`, `carpet installation`, `carpet remnants`, `carpet wholesale`. If none
+   did, skip them.
 e. When a–d are complete for the square, `close_square` `done` with a note of what the searches showed, and take
    the next `nextSquare`. `close_square` is only for a square whose a–d are complete, or one that a skipped. If the
    goal is reached in the middle of the square, do not close it: leave it open so the next run continues it with its
    next keyword in b.
-f. Dense: split a square larger than 500 m when a search came back `dense`; its children each follow a–e, one at a
-   time. A base id `rNcM` is 4 km; each `/k` part halves it (2 km, 1 km), and three `/k` parts is 500 m, which cannot
-   be split. On a 500 m square, search that keyword again at depth 2, and at depth 3 when depth 2 is `dense` too.
+f. Dense: a square whose `searches` list has a `dense` search is split before any other search, also when an
+   earlier run left it open. Split a square larger than 500 m; its children each follow a–e, one at a time. A 500 m
+   square searches that dense keyword at the next depth: 2, and 3 when 2 is `dense` too. A base id `rNcM` is 4 km;
+   each `/k` part halves it (2 km, 1 km), and three `/k` parts is 500 m, which cannot be split.
 g. "Showed results" is only the answer's `inside` > 0: never decide by `leads`, `duplicates` or `known`.
 h. The goal counts only businesses not already in Twenty. When `crawl_square` says the goal is reached: call
    `submit_leads`, then `harvest_status`; compare its accepted plus submitted with the goal. If it is below the
@@ -64,7 +68,10 @@ i. When `harvest_city` gives no `nextSquare`: `close_city` with its `cityId` and
 
 ## Code mode
 
-A script may run a–e for ONE square, deciding by each answer's `inside`, and close it; it stops at the first refusal.
+A script may run a–e for ONE square and never loops over squares. After it, call `harvest_status` and `harvest_city`
+yourself for the next square. Every tool answer in a script is a JSON string: `JSON.parse` it before reading any
+field. A script stops at the first refusal, at a `dense` answer (split after it, step f) and when the goal is reached
+(step h). In `crawl_square`'s answer, `accepted` is this run's total, not the search's new leads.
 
 ## Finish
 

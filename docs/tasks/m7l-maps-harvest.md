@@ -74,6 +74,14 @@ finds leads; research judges each lead later.
     five empty searches in a row), the agent submits, sets a reminder and retries the same search; after three retries
     still limited, or when no retry fits before `stopBy`, it submits and calls `give_up`. A clean search resets the
     count.
+19. (2026-12-11, after the first server run.) When neither `rug` nor `carpet` showed results, the square gets no other
+    search: neither the first five nor the other five. The other five are decided by the first five's `inside` only,
+    never by `rug` or `carpet`. A script works ONE square and never loops over squares. In a script every tool answer is
+    a JSON string, parsed before it is read; a script stops at a refusal, a `dense` answer or the goal.
+20. (2026-12-11, after the first server run.) A search can be `dense` and reach the goal at once; the square stays
+    open, and the next run must still split it. `harvest_city` marks each search `dense` (the same rule as
+    `crawl_square`'s answer), and a square whose searches include a `dense` one is split before any other search
+    (a 500 m square searches that keyword at the next depth instead).
 
 ## Design
 
@@ -148,7 +156,7 @@ before the next run.
 | Tool | Does | Refuses |
 |---|---|---|
 | `harvest_status` | Goal; accepted and submitted for this run; now, next run, `stopBy`; the current city | |
-| `harvest_city` | The current city: name, bbox, grid size, every square already used with its status and counts, and `nextSquare`, the only square `crawl_square` accepts: (1) an open square with searches, else (2) an open square with none (a split's children, depth first), each nearest the centre first (the ring of its base square, then its id), else (3) the unused base square nearest `centreSquare` (ring, then row, then column); null when the city has none | |
+| `harvest_city` | The current city: name, bbox, grid size, every square already used with its status, its searches (keyword, depth, inside, `dense`) and counts, and `nextSquare`, the only square `crawl_square` accepts: (1) an open square with searches, else (2) an open square with none (a split's children, depth first), each nearest the centre first (the ring of its base square, then its id), else (3) the unused base square nearest `centreSquare` (ring, then row, then column); null when the city has none | |
 | `close_city({ note })` | Marks the current city done | While the city still has a `nextSquare` |
 | `crawl_square({ square, keyword, depth? 1–3 })` | One search; `keyword` is one of the probes or the ten keywords. Every new strict place inside the square is checked for duplicates (harvest database, then Twenty) and stored `accepted` for this run, or `duplicate`. Returns rows, rows inside, the new leads' names, duplicates, non-strict and known places as counts, this run's accepted plus submitted and the goal, and a `dense` hint when rows ≥ 15 × depth and at least half are inside | After `stopBy`; once this run's accepted plus submitted reach the goal; any square but `nextSquare` (names it); the same keyword at the same depth twice on one square; `depth` N above 1 unless the square is 500 m and this keyword's depth N−1 search there came back `dense`; an id outside the current city's grid |
 | `close_square({ square, outcome: "done" \| "empty", note })` | Records the outcome: `empty` for a skipped square, `done` for a worked one | A split square |
@@ -190,8 +198,10 @@ maxTurns: 300 })`, no environment. `HARVEST_MODEL` is fixed in `config.ts` as `o
   `retry <n> of 3: <square> <keyword>` and end the turn with `sleeping`; on waking, repeat that same search. After the
   third retry still limited, or when no retry fits before `stopBy`: call `submit_leads`, then `give_up` with the
   reason. Never set a reminder after `stopBy`. When the goal is reached, call `submit_leads` and end with `done`.
-- **Code mode:** a script may run the steps for one square, deciding by each answer's `inside`, and close it; it
-  stops at the first refusal (goal reached, `stopBy`, Google busy, wrong square).
+- **Code mode:** a script may run the steps for ONE square, deciding by each answer's `inside`, and close it; it never
+  loops over squares. Every tool answer in a script is a JSON string: `JSON.parse` it before reading a field. The script
+  stops at the first refusal, at a `dense` answer (the agent splits after it) and when the goal is reached. The other
+  five are decided by the first five's `inside` only, never by `rug` or `carpet` (decision 19).
 
 ### Workflow and schedule
 
