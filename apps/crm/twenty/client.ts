@@ -6,6 +6,9 @@ const RETRY_DELAYS = [2_000, 5_000, 15_000];
 const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
 const TIMEOUT_MS = 30_000;
 
+/** A bulk write may repeat only on a 429 refusal; any other failure may already have committed. */
+type RequestOptions = { readonly retry429Only?: boolean };
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function message(error: unknown): string {
@@ -28,8 +31,9 @@ export class TwentyClient {
     this.#apiUrl = apiUrl;
     this.#key = key;
     this.appUrl = (process.env["TWENTY_APP_URL"] ?? apiUrl).trim().replace(/\/+$/, "");
+    // Twenty's own API limit is 600 a minute; the client never asks for more than that.
     const requested = Number(process.env["TWENTY_RATE_PER_MINUTE"] ?? 80);
-    const rate = Number.isFinite(requested) && requested > 0 ? Math.min(requested, 100) : 80;
+    const rate = Number.isFinite(requested) && requested > 0 ? Math.min(requested, 600) : 80;
     this.#spacing = Math.ceil(60_000 / rate);
   }
 
@@ -79,6 +83,22 @@ export class TwentyClient {
     return created;
   }
 
+  /** Bulk create; Twenty takes at most 100 records per mutation, so the caller chunks. */
+  async createMany(plural: string, typeName: string, data: readonly JsonObject[], fields = "id"): Promise<JsonObject[]> {
+    const mutation = `create${plural.charAt(0).toUpperCase()}${plural.slice(1)}`;
+    // A bulk create may have been committed before a network, timeout or 5xx failure: only a 429 wrote nothing.
+    const result = await this.#request(
+      "/graphql",
+      `mutation($data: [${typeName}CreateInput!]!) { ${mutation}(data: $data) { ${fields} } }`,
+      { data: [...data] },
+      { retry429Only: true },
+    );
+    return (asArray(result[mutation]) ?? []).flatMap((row) => {
+      const node = asObject(row);
+      return node === undefined ? [] : [node];
+    });
+  }
+
   async update(single: string, id: string, data: JsonObject): Promise<JsonObject> {
     const result = await this.gql(`mutation($id: UUID!, $data: ${single}UpdateInput!) { update${single}(id: $id, data: $data) { id } }`, { id, data });
     const updated = asObject(result[`update${single}`]);
@@ -120,14 +140,14 @@ export class TwentyClient {
     }
   }
 
-  #request(path: string, query: string, variables: JsonObject): Promise<JsonObject> {
-    const run = () => this.#send(path, query, variables);
+  #request(path: string, query: string, variables: JsonObject, options: RequestOptions = {}): Promise<JsonObject> {
+    const run = () => this.#send(path, query, variables, options);
     const result = this.#tail.then(run, run);
     this.#tail = result.then(() => undefined, () => undefined);
     return result;
   }
 
-  async #send(path: string, query: string, variables: JsonObject): Promise<JsonObject> {
+  async #send(path: string, query: string, variables: JsonObject, options: RequestOptions): Promise<JsonObject> {
     await this.#reserveSlot();
     for (let attempt = 0; ; attempt++) {
       let response: Response;
@@ -139,16 +159,23 @@ export class TwentyClient {
           signal: AbortSignal.timeout(TIMEOUT_MS),
         });
       } catch (error) {
-        if (attempt < RETRY_DELAYS.length) {
+        if (options.retry429Only !== true && attempt < RETRY_DELAYS.length) {
           await sleep(RETRY_DELAYS[attempt] ?? 0);
           continue;
         }
         throw new Error(`Twenty request failed: ${message(error)}`);
       }
-      if (RETRYABLE_STATUS.has(response.status) && attempt < RETRY_DELAYS.length) {
-        await response.text().catch(() => "");
-        await sleep(RETRY_DELAYS[attempt] ?? 0);
-        continue;
+      if (RETRYABLE_STATUS.has(response.status)) {
+        // A bulk create does not repeat after a 5xx: Twenty may have committed it; the next submit finds it by place ID.
+        if (options.retry429Only === true && response.status !== 429) {
+          await response.text().catch(() => "");
+          throw new Error(`Twenty request failed: HTTP ${response.status}`);
+        }
+        if (attempt < RETRY_DELAYS.length) {
+          await response.text().catch(() => "");
+          await sleep(RETRY_DELAYS[attempt] ?? 0);
+          continue;
+        }
       }
       if (!response.ok) throw new Error(`Twenty request failed: HTTP ${response.status}`);
       const text = await response.text();

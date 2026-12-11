@@ -82,6 +82,16 @@ finds leads; research judges each lead later.
     open, and the next run must still split it. `harvest_city` marks each search `dense` (the same rule as
     `crawl_square`'s answer), and a square whose searches include a `dense` one is split before any other search
     (a 500 m square searches that keyword at the next depth instead).
+21. (2026-12-11, after the 04:00 server run.) Durable cuts every tool answer at 50 KB, and the list of every square
+    outgrew it. `harvest_city` returns the city, grid, `centreSquare`, `nextSquare`, that one square's record
+    (status, note, searches with `dense`, counts) and the city's square counts by status; never every square.
+22. (2026-12-11.) `submit_leads` and the leftovers step save in batches: the place IDs are looked up with one `in`
+    query per chunk, the websites with one `or` of `ilike` per chunk, and the rest are created with Twenty's
+    `createCompanies` per chunk (Twenty takes at most 100 records per mutation). The place ID lookup still comes first,
+    so a crash between a create and its database update is found and marked submitted, never written twice.
+23. (2026-12-11.) Twenty is the owner's own server (`/Users/ammi1378/Documents/neuxsystems/twenty`): its API limit
+    `API_RATE_LIMITING_LONG_LIMIT` goes from 100 to 600 a minute. The CRM's Twenty client allows up to 600
+    (`TWENTY_RATE_PER_MINUTE`, was capped at 100), and the compose default goes from 80 to 300, half of Twenty's limit.
 
 ## Design
 
@@ -156,12 +166,12 @@ before the next run.
 | Tool | Does | Refuses |
 |---|---|---|
 | `harvest_status` | Goal; accepted and submitted for this run; now, next run, `stopBy`; the current city | |
-| `harvest_city` | The current city: name, bbox, grid size, every square already used with its status, its searches (keyword, depth, inside, `dense`) and counts, and `nextSquare`, the only square `crawl_square` accepts: (1) an open square with searches, else (2) an open square with none (a split's children, depth first), each nearest the centre first (the ring of its base square, then its id), else (3) the unused base square nearest `centreSquare` (ring, then row, then column); null when the city has none | |
+| `harvest_city` | The current city: name, bbox, grid size, the city's square counts by status, and `nextSquare` with that one square's record (status, note, searches with keyword, depth, inside and `dense`, counts); never every square (decision 21). `nextSquare` is the only square `crawl_square` accepts: (1) an open square with searches, else (2) an open square with none (a split's children, depth first), each nearest the centre first (the ring of its base square, then its id), else (3) the unused base square nearest `centreSquare` (ring, then row, then column); null when the city has none | |
 | `close_city({ note })` | Marks the current city done | While the city still has a `nextSquare` |
 | `crawl_square({ square, keyword, depth? 1–3 })` | One search; `keyword` is one of the probes or the ten keywords. Every new strict place inside the square is checked for duplicates (harvest database, then Twenty) and stored `accepted` for this run, or `duplicate`. Returns rows, rows inside, the new leads' names, duplicates, non-strict and known places as counts, this run's accepted plus submitted and the goal, and a `dense` hint when rows ≥ 15 × depth and at least half are inside | After `stopBy`; once this run's accepted plus submitted reach the goal; any square but `nextSquare` (names it); the same keyword at the same depth twice on one square; `depth` N above 1 unless the square is 500 m and this keyword's depth N−1 search there came back `dense`; an id outside the current city's grid |
 | `close_square({ square, outcome: "done" \| "empty", note })` | Records the outcome: `empty` for a skipped square, `done` for a worked one | A split square |
 | `split_square({ square, reason })` | Returns the four child ids | Below 500 m |
-| `submit_leads()` | Checks each `accepted` place of this run against Twenty again (place ID and website) and creates the rest; returns created and duplicates | |
+| `submit_leads()` | Checks the `accepted` places of this run against Twenty again in batches (place IDs, then websites) and creates the rest with `createCompanies`, in chunks; returns created and duplicates | |
 
 The keywords are gmap-crawler's `queries/carpet-keywords.txt` in `config.ts`, in decision 16's three groups:
 `HARVEST_PROBES` (`rug`, then `carpet`), `HARVEST_KEYWORDS_FIRST` (5) and `HARVEST_KEYWORDS_MORE` (5). Each search record

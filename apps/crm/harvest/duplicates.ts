@@ -16,7 +16,7 @@ export type Duplicate = { readonly detail: string };
 
 /** The company fields the harvest reads. */
 const MATCH_FIELDS = "id name website placeId";
-/** The place ID lookup also reads who created the company, for the crash case in `createCompany`. */
+/** The place ID lookup also reads who created the company, for the crash case in `submitAccepted`. */
 const PLACE_ID_FIELDS = `${MATCH_FIELDS} source`;
 /**
  * No practical cap: `listAll` throws once its cap is reached, and a duplicate check must not fail because many rows
@@ -48,12 +48,28 @@ export async function companyByPlaceId(client: TwentyClient, placeId: string): P
   return { ...companyMatchOf(row), source: stringField(row, "source") };
 }
 
+/** The LIKE needle: a host-only key uses its host; a shared platform's key keeps its path. */
+function needleOf(siteKey: string): string {
+  return siteKey.includes("/") ? siteKey : websiteHost(siteKey);
+}
+
 /** A Twenty company whose website has the same key; the code compares keys, not the rows. */
 export async function twentyWebsiteMatch(client: TwentyClient, siteKey: string): Promise<CompanyMatch | undefined> {
-  // A shared platform's key is host and path, so the path narrows the LIKE and keeps the result small.
-  const needle = siteKey.includes("/") ? siteKey : websiteHost(siteKey);
-  const rows = await client.listAll("companies", "Company", MATCH_FIELDS, { website: { ilike: `%${needle}%` } }, NO_CAP);
+  const rows = await client.listAll("companies", "Company", MATCH_FIELDS, { website: { ilike: `%${needleOf(siteKey)}%` } }, NO_CAP);
   return rows.map(companyMatchOf).find((company) => company.website !== null && siteKeyOf(company.website) === siteKey);
+}
+
+/** The companies with any of these place IDs, in one `in` query. */
+export async function companiesByPlaceIds(client: TwentyClient, placeIds: readonly string[]): Promise<PlaceIdMatch[]> {
+  const rows = await client.listAll("companies", "Company", PLACE_ID_FIELDS, { placeId: { in: [...placeIds] } }, NO_CAP);
+  return rows.map((row) => ({ ...companyMatchOf(row), source: stringField(row, "source") }));
+}
+
+/** The companies whose website matches any of these keys, in one `or` of `ilike` filters. */
+export async function companiesBySiteKeys(client: TwentyClient, siteKeys: readonly string[]): Promise<CompanyMatch[]> {
+  const filter: JsonObject = { or: siteKeys.map((siteKey) => ({ website: { ilike: `%${needleOf(siteKey)}%` } })) };
+  const rows = await client.listAll("companies", "Company", MATCH_FIELDS, filter, NO_CAP);
+  return rows.map(companyMatchOf);
 }
 
 /** The Twenty half: the same place ID, or a website with the same key. */

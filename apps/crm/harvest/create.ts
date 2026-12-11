@@ -1,58 +1,94 @@
-// Creating an accepted place as a new Twenty company, after a last duplicate lookup so a crash writes it once.
+// Creating accepted places as new Twenty companies in batches, after last duplicate lookups so a crash writes one once.
 import type { TwentyClient } from "../twenty/client.ts";
 import type { JsonObject } from "../twenty/json.ts";
 import { acceptedPlaces, markDuplicate, markSubmitted, type PlaceRow } from "./db.ts";
-import { companyByPlaceId, companyLabel, twentyWebsiteMatch } from "./duplicates.ts";
+import { companiesByPlaceIds, companiesBySiteKeys, companyLabel, type PlaceIdMatch } from "./duplicates.ts";
 import { stateCodeOf, type PlaceDetails } from "./place.ts";
-import { displayWebsite } from "./site.ts";
+import { displayWebsite, siteKeyOf } from "./site.ts";
 
 export type SubmitResult = { readonly created: number; readonly duplicates: number };
 
+/** The most place IDs in one `in` query and one `createCompanies` mutation. */
+const CHUNK = 50;
+/** The most `ilike` filters in one website `or` query. */
+const SITE_CHUNK = 20;
+
 /**
  * Creates every accepted place of one run, or of every earlier run when `runKey` is undefined (the leftovers step),
- * and then marks each one submitted or duplicate. A second call finds the accepted list empty or already created.
+ * in batches. Each place is checked by place ID, then by website key, right before its create; a match is marked
+ * duplicate, and a gmaps-harvest company with the place's own ID is the crash case and is marked submitted.
  */
 export async function submitAccepted(client: TwentyClient, runKey: string | undefined): Promise<SubmitResult> {
   let created = 0;
   let duplicates = 0;
-  for (const place of acceptedPlaces(runKey)) {
-    const result = await createCompany(client, place);
-    if (result.kind === "created") {
-      markSubmitted(place.placeId, result.companyId);
-      created++;
-    } else {
-      markDuplicate(place.placeId, result.reason);
+  const pending: PlaceRow[] = [];
+  for (const chunk of chunks(acceptedPlaces(runKey), CHUNK)) {
+    const matches = await companiesByPlaceIds(client, chunk.map((place) => place.placeId));
+    const byPlaceId = new Map<string, PlaceIdMatch>();
+    for (const match of matches) {
+      if (match.placeId !== null && !byPlaceId.has(match.placeId)) byPlaceId.set(match.placeId, match);
+    }
+    for (const place of chunk) {
+      const match = byPlaceId.get(place.placeId);
+      if (match === undefined) {
+        pending.push(place);
+        continue;
+      }
+      if (match.source === "gmaps-harvest" && match.placeId === place.placeId) {
+        // A crash between the create and the database update: our company already holds this place.
+        markSubmitted(place.placeId, match.id);
+        created++;
+      } else {
+        markDuplicate(place.placeId, `Twenty company ${companyLabel(match)} already has place ID ${place.placeId}`);
+        duplicates++;
+      }
+    }
+  }
+
+  const toCreate: PlaceRow[] = [];
+  const withSite = pending.filter((place): place is PlaceRow & { readonly siteKey: string } => place.siteKey !== null);
+  for (const chunk of chunks(withSite, SITE_CHUNK)) {
+    const rows = await companiesBySiteKeys(client, chunk.map((place) => place.siteKey));
+    for (const place of chunk) {
+      const match = rows.find((row) => row.website !== null && siteKeyOf(row.website) === place.siteKey);
+      if (match === undefined) {
+        toCreate.push(place);
+        continue;
+      }
+      markDuplicate(place.placeId, `Twenty company ${companyLabel(match)} already has the website ${place.siteKey}`);
       duplicates++;
+    }
+  }
+  // An accepted place always has a site key; one without still gets created rather than lost.
+  toCreate.push(...pending.filter((place) => place.siteKey === null));
+
+  for (const chunk of chunks(toCreate, CHUNK)) {
+    const data = chunk.map((place) => {
+      const details = place.details;
+      if (details === null) throw new Error(`Place ${place.placeId} has no details to create`);
+      return companyOf(place, details);
+    });
+    const rows = await client.createMany("companies", "Company", data, "id placeId");
+    const byPlaceId = new Map<string, string>();
+    for (const row of rows) {
+      const placeId = String(row["placeId"] ?? "");
+      const id = String(row["id"] ?? "");
+      if (placeId !== "" && id !== "") byPlaceId.set(placeId, id);
+    }
+    for (const place of chunk) {
+      const id = byPlaceId.get(place.placeId);
+      if (id === undefined) throw new Error(`Twenty created no company for ${place.placeId}`);
+      markSubmitted(place.placeId, id);
+      created++;
     }
   }
   return { created, duplicates };
 }
 
-type Created = { readonly kind: "created"; readonly companyId: string } | { readonly kind: "duplicate"; readonly reason: string };
-
-async function createCompany(client: TwentyClient, place: PlaceRow): Promise<Created> {
-  const details = place.details;
-  if (details === null) throw new Error(`Place ${place.placeId} has no details to create`);
-  // The place ID is looked up again: a create whose database update was lost is found here, not written twice.
-  const existing = await companyByPlaceId(client, place.placeId);
-  if (existing !== undefined) {
-    // A crash between the create and the database update leaves a company this harvest made for this place: it is
-    // this place's lead already, so the replay marks it submitted and the run's count stays right.
-    if (existing.source === "gmaps-harvest" && existing.placeId === place.placeId) {
-      return { kind: "created", companyId: existing.id };
-    }
-    return { kind: "duplicate", reason: `Twenty company ${companyLabel(existing)} already has place ID ${place.placeId}` };
-  }
-  if (place.siteKey !== null) {
-    const match = await twentyWebsiteMatch(client, place.siteKey);
-    if (match !== undefined) {
-      return { kind: "duplicate", reason: `Twenty company ${companyLabel(match)} already has the website ${place.siteKey}` };
-    }
-  }
-  const company = await client.create("Company", companyOf(place, details));
-  const companyId = String(company["id"] ?? "");
-  if (companyId === "") throw new Error(`Twenty created no company for ${place.placeId}`);
-  return { kind: "created", companyId };
+function chunks<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let index = 0; index < items.length; index += size) out.push(items.slice(index, index + size));
+  return out;
 }
 
 function companyOf(place: PlaceRow, details: PlaceDetails): JsonObject {

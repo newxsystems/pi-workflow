@@ -19,6 +19,7 @@ import {
   storePlace,
   type NewPlace,
   type SquareRow,
+  type SquareStatus,
 } from "./db.ts";
 import { duplicateOf } from "./duplicates.ts";
 import {
@@ -183,9 +184,8 @@ export const harvestStatus = defineTool({
 export const harvestCity = defineTool({
   name: "harvest_city",
   description:
-    "The current city: its bbox and centre, its 4 km grid's rows and columns, the square that holds the centre, " +
-    "every square already used with its status and searches (keyword, depth, inside, dense), and nextSquare, the " +
-    "square to work now.",
+    "The current city: name, bbox, grid size, the city's square counts by status, and nextSquare with that one " +
+    "square's record (status, note, searches with keyword, depth, inside and dense, counts); never every square.",
   parameters: NoInput,
   replay: "safe",
   executionMode: "sequential",
@@ -194,25 +194,30 @@ export const harvestCity = defineTool({
     const city = currentCityOrThrow();
     const grid = gridOf(city);
     const squares = squaresOf(city.id);
+    const next = nextSquare(city, squares);
+    const record = next === null ? undefined : squares.find((square) => square.id === next);
+    const counts: Record<SquareStatus, number> = { open: 0, split: 0, done: 0, empty: 0 };
+    for (const square of squares) counts[square.status] = (counts[square.status] ?? 0) + 1;
     return text({
       city,
       grid: { rows: grid.rows, cols: grid.cols },
       centreSquare: centreSquare(city, squares) ?? null,
-      nextSquare: nextSquare(city, squares),
-      squares: squares.map((square) => ({
-        id: square.id,
-        status: square.status,
-        note: square.note,
-        searches: square.searches.map((search) => ({
+      nextSquare: next,
+      square: record === undefined ? null : {
+        id: record.id,
+        status: record.status,
+        note: record.note,
+        searches: record.searches.map((search) => ({
           keyword: search.keyword,
           depth: search.depth,
           inside: search.inside,
           dense: isDense(search.rows, search.inside, search.depth),
         })),
-        rows: square.searches.reduce((sum, search) => sum + search.rows, 0),
-        inside: square.searches.reduce((sum, search) => sum + search.inside, 0),
-        newInside: square.searches.reduce((sum, search) => sum + search.newInside, 0),
-      })),
+        rows: record.searches.reduce((sum, search) => sum + search.rows, 0),
+        inside: record.searches.reduce((sum, search) => sum + search.inside, 0),
+        newInside: record.searches.reduce((sum, search) => sum + search.newInside, 0),
+      },
+      counts,
     });
   },
 });

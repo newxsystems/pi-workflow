@@ -52,7 +52,7 @@ services:
       TWENTY_API_URL: ${TWENTY_API_URL:?TWENTY_API_URL is required}
       TWENTY_API_KEY: ${TWENTY_API_KEY:?TWENTY_API_KEY is required}
       TWENTY_APP_URL: ${TWENTY_APP_URL:-${TWENTY_API_URL}}
-      TWENTY_RATE_PER_MINUTE: ${TWENTY_RATE_PER_MINUTE:-80}
+      TWENTY_RATE_PER_MINUTE: ${TWENTY_RATE_PER_MINUTE:-300}
       RESEARCH_MODEL: ${RESEARCH_MODEL:-opencode-go/deepseek-v4.1-flash}
       RESEARCH_IMAGE: ${RESEARCH_IMAGE:-pi-workflows-research:1}
       GMAPS_IMAGE: ${GMAPS_IMAGE-gosom/google-maps-scraper:v1.30.1}

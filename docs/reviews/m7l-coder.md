@@ -51,11 +51,8 @@ commit. `pnpm check` is clean.
 2. The prompt was rewritten with strict rules, a numbered procedure, time and one-square code mode; no judgement section.
 
 ## Review round 7
-1. `nextSquare` is (1) the nearest open square with searches, (2) else the nearest open square with none (a split's children depth first, siblings, a failed base), each by ring of its base then id, (3) else the nearest unused base by ring, row, column; null when none (`tools.ts:118-153`).
-2. `crawl_square` accepts only `nextSquare` and refuses any other square before Google, naming it, or says no next square exists (`tools.ts:273-275`).
-3. The same keyword at the same depth twice on one square is refused before Google (`tools.ts:281-283`).
-4. `close_city` refuses while the current city still has a `nextSquare`, naming it (`tools.ts:237-238`).
-5. Prompt steps 1, 5 and 6 now say `crawl_square` takes only `nextSquare`, its children come from `nextSquare` one at a time, and `close_city` waits for no `nextSquare` (`prompts/harvest.md:20,29,32`).
+1. `nextSquare` is the nearest open square with searches, else the nearest open square with none (a split's children depth first), each by ring then id, else the nearest unused base by ring/row/column; `crawl_square` accepts only that square.
+2. The same keyword at the same depth twice is refused; `close_city` refuses while a `nextSquare` exists; the prompt says so in steps 1, 5 and 6.
 ## Round 8
 1. Keywords split into `HARVEST_PROBES` (`rug`, `carpet`), `HARVEST_KEYWORDS_FIRST` and `HARVEST_KEYWORDS_MORE`; `crawl_square` accepts a probe or any of the ten (`config.ts:89-107`, `tools.ts:44,52`).
 2. The gate's random gap is 15–20 s (`gate.ts:15-16`).
@@ -78,3 +75,6 @@ Prompt only: step a says a square with neither probe result gets no first-five o
 
 ## Round 15
 One `isDense` rule now feeds `crawl_square`'s answer, the depth check and `harvest_city`'s per-search `dense` flag (`tools.ts`); prompt steps b/f split a square whose searches include a dense one before any other search — or deepen on a 500 m square — including a square an earlier run left open (`prompts/harvest.md`).
+## Round 16
+`harvest_city` now returns `nextSquare`'s one square record and status counts, never every square (`tools.ts`); `submit_leads`/leftovers batch place IDs (`in`, 50), websites (`or` of `ilike`, 20) and `createCompanies` (50) through helpers in `duplicates.ts` and `client.createMany` (`create.ts`, `client.ts`); the rate cap is 600 and the compose default 300 (`client.ts`, `docker-compose.yml`); the prompt names the `square` field (`prompts/harvest.md`).
+`createMany` retries only a 429; a network error, timeout or 5xx throws at once, and the next submit's place-ID lookup finds a committed bulk create as gmaps-harvest, so it is never written twice (`client.ts`).
