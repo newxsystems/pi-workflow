@@ -78,7 +78,7 @@ export const MAX_ATTEMPTS = 2;
 /** The most lead runs at once. */
 export const MAX_EXECUTIONS = 6;
 /** The most outreach-write runs at once, one per lead. */
-export const MAX_WRITES = 5;
+export const MAX_WRITES = 2;
 /** The most contact-form runs at once. */
 export const MAX_FORMS_ACTIVE = 1;
 /** The most harvest runs at once. */
