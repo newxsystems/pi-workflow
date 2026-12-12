@@ -1,6 +1,6 @@
 // The six research agents. Each has its own prompt, tools and model so one type can change without the others.
 import { defineAgent, type AgentDefinition } from "../../src/index.ts";
-import { COMMON_PROMPT, FIRST_REVIEWER, FIRST_WRITER, FORM_PROMPT, HARVEST_MODEL, HARVEST_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_MODEL, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
+import { COMMON_PROMPT, FIRST_REVIEWER, FIRST_WRITER, FORM_MODEL, FORM_PROMPT, HARVEST_MODEL, HARVEST_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_MODEL, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
 import { kitInstructions } from "./outreach/kit.ts";
 import { closeCity, closeSquare, crawlSquare, harvestCity, harvestStatus, splitSquare, submitLeads } from "./harvest/tools.ts";
 import type { ResearchType } from "./rules.ts";
@@ -101,7 +101,7 @@ export function modelLabel(type: ResearchType): string {
 /** The form agent has no CRM tools: the trusted workflow records what it saw. */
 export const formFiller = defineAgent({
   name: "form-filler",
-  model: RESEARCH_MODEL,
+  model: FORM_MODEL,
   thinking: "high",
   instructions: FORM_PROMPT,
   tools: [],
