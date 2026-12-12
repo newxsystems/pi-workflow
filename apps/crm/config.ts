@@ -79,8 +79,16 @@ export const MAX_ATTEMPTS = 2;
 export const MAX_EXECUTIONS = 6;
 /** The most outreach-write runs at once, one per lead. */
 export const MAX_WRITES = 2;
-/** The most contact-form runs at once. */
-export const MAX_FORMS_ACTIVE = 1;
+/** The most contact-form runs at once: FORM_MAX_ACTIVE, 1 unless set. */
+export const MAX_FORMS_ACTIVE = intEnv("FORM_MAX_ACTIVE", 1, 1, 20);
+/** The most contact-form submissions started in any rolling hour: FORM_PER_HOUR, 4 unless set. */
+export const FORMS_PER_HOUR = intEnv("FORM_PER_HOUR", 4, 1, 1_000);
+/** The leads' clock, for the form quiet hours (owner, 2026-12-12: Los Angeles time). */
+export const FORM_TIME_ZONE = "America/Los_Angeles";
+/** No form submission starts in this window of FORM_TIME_ZONE time: FORM_QUIET_HOURS, `00:00-08:00` unless set, empty for none. */
+export const FORM_QUIET_HOURS = quietHours(process.env["FORM_QUIET_HOURS"] ?? "00:00-08:00");
+/** When true, forms are submitted during the quiet hours too. */
+export const FORM_IGNORE_QUIET_HOURS = boolEnv("FORM_IGNORE_QUIET_HOURS", false);
 /** The most harvest runs at once. */
 export const MAX_HARVESTS = 1;
 /** The six harvest runs' goal: 200 leads a day, rounded up per 4-hour slot. It is a minimum. */
@@ -117,6 +125,35 @@ function boolEnv(name: string, fallback: boolean): boolean {
   if (value === "" || value === "false" || value === "0") return false;
   if (value === "true" || value === "1") return true;
   throw new Error(`${name} must be true or false, not ${JSON.stringify(raw)}`);
+}
+
+function intEnv(name: string, fallback: number, min: number, max: number): number {
+  const raw = (process.env[name] ?? "").trim();
+  if (raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) throw new Error(`${name} must be a whole number from ${min} to ${max}, not ${JSON.stringify(raw)}`);
+  return value;
+}
+
+/** A daily window as minutes after midnight, start inclusive, end exclusive; the end may be past midnight. */
+export type QuietHours = { readonly start: number; readonly end: number } | undefined;
+
+function quietHours(raw: string): QuietHours {
+  const value = raw.trim();
+  if (value === "") return undefined;
+  const [start, end] = value.split("-").map(clockMinutes);
+  if (start === undefined || end === undefined || value.split("-").length !== 2 || start === end) {
+    throw new Error(`FORM_QUIET_HOURS must look like 00:00-08:00, not ${JSON.stringify(raw)}`);
+  }
+  return { start, end };
+}
+
+/** `HH:MM` as minutes after midnight, 00:00 to 24:00; undefined when it is not a clock time. */
+function clockMinutes(text: string): number | undefined {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
+  if (match === null) return undefined;
+  const minutes = Number(match[1]) * 60 + Number(match[2]);
+  return Number(match[2]) < 60 && minutes <= 24 * 60 ? minutes : undefined;
 }
 
 const port = Number(process.env["CRM_PORT"] ?? 8792);

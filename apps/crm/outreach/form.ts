@@ -3,6 +3,7 @@ import { defineWorkflow, StepFailed } from "../../../src/index.ts";
 import { FORM_ENV, FORM_FIELDS_FILE, FORM_FIELDS_SCRIPT, TWENTY } from "../config.ts";
 import { FormInput, FormResultSchema, type FormResult } from "../schemas.ts";
 import { copyFormScreenshot, readForm, writeForm, type FormTask } from "./form-data.ts";
+import { recordFormStart } from "./form-pace.ts";
 
 type ReadyForm = Extract<FormTask, { kind: "ready" }>;
 
@@ -21,6 +22,8 @@ export const outreachForm = defineWorkflow({
       const workspace = await info.workspace(FORM_ENV);
       await workspace.writeFile(task.messageFile, task.body);
       await workspace.writeFile(FORM_FIELDS_FILE, FORM_FIELDS_SCRIPT);
+      // In this step, so a replayed run counts its start once; the hourly limit counts from here.
+      await recordFormStart(task.touchId, Date.now());
       return { written: true };
     });
 
