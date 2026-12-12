@@ -6,14 +6,18 @@ import type { WebUi, WebUiAsset } from "../src/host/http.ts";
 
 const HERE = import.meta.dirname;
 
-/** Bundles `ui/main.tsx` and `ui/style.css` once; a failed build throws esbuild's message and the host does not start. */
+/**
+ * Bundles `ui/main.tsx` and `ui/style.css` once; a failed build throws esbuild's message and the host does not start.
+ * Every asset name carries its content hash and the page names them, so the browser may keep an asset for good and a
+ * new build is fetched as soon as the page is.
+ */
 export function webUi(): WebUi {
   let outputs;
   try {
     outputs = buildSync({
       entryPoints: { main: join(HERE, "main.tsx"), style: join(HERE, "style.css") },
       outdir: "/ui",
-      entryNames: "[name]",
+      entryNames: "[name]-[hash]",
       assetNames: "[name]-[hash]",
       bundle: true,
       write: false,
@@ -31,11 +35,14 @@ export function webUi(): WebUi {
     throw new Error(`The web UI bundle failed:\n${message}`);
   }
   const assets = new Map<string, WebUiAsset>();
+  let page = readFileSync(join(HERE, "index.html"), "utf8");
   for (const file of outputs) {
     const name = basename(file.path);
     assets.set(`assets/${name}`, { type: contentType(name), body: file.contents });
+    const entry = /^(main|style)-[^.]+(\.(?:js|css))$/.exec(name);
+    if (entry !== null) page = page.replace(`/ui/assets/${entry[1]}${entry[2]}`, `/ui/assets/${name}`);
   }
-  return { page: readFileSync(join(HERE, "index.html"), "utf8"), assets };
+  return { page, assets };
 }
 
 function contentType(name: string): string {

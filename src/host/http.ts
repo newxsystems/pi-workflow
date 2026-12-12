@@ -429,8 +429,8 @@ async function serveUi(
     const key = url.pathname.slice("/ui/".length);
     const asset = options.ui.assets.get(key);
     if (asset !== undefined) {
-      // No caching: the bundle is built per start and its asset names do not change, so a cached copy would outlive it.
-      uiHeaders(response, asset.type, "no-store");
+      // Asset names carry their content hash, so a name always means the same bytes; the page itself is never stored.
+      uiHeaders(response, asset.type, "public, max-age=31536000, immutable");
       response.writeHead(200, { "content-length": asset.body.byteLength });
       response.end(asset.body);
       return;
