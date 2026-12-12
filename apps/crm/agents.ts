@@ -1,6 +1,6 @@
 // The six research agents. Each has its own prompt, tools and model so one type can change without the others.
 import { defineAgent, type AgentDefinition } from "../../src/index.ts";
-import { COMMON_PROMPT, FIRST_REVIEWER, FIRST_WRITER, FORM_PROMPT, HARVEST_MODEL, HARVEST_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
+import { COMMON_PROMPT, FIRST_REVIEWER, FIRST_WRITER, FORM_PROMPT, HARVEST_MODEL, HARVEST_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_MODEL, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
 import { kitInstructions } from "./outreach/kit.ts";
 import { closeCity, closeSquare, crawlSquare, harvestCity, harvestStatus, splitSquare, submitLeads } from "./harvest/tools.ts";
 import type { ResearchType } from "./rules.ts";
@@ -113,7 +113,7 @@ export const formFiller = defineAgent({
 /** The writer and reviewer have no tools and no environment: the task data is their whole world. */
 export const outreachWriter = defineAgent({
   name: "outreach-writer",
-  model: RESEARCH_MODEL,
+  model: WRITE_MODEL,
   thinking: "high",
   instructions: `${WRITE_COMMON}\n\n${kitInstructions()}\n\n${WRITE_SELECTION}\n\n${WRITE_WRITER}`,
   tools: [],
@@ -124,7 +124,7 @@ export const outreachWriter = defineAgent({
 /** The first message to a lead: one recipe, one checkable finding, short instructions and a small task. */
 export const firstWriter = defineAgent({
   name: "outreach-first-writer",
-  model: RESEARCH_MODEL,
+  model: WRITE_MODEL,
   thinking: "high",
   instructions: FIRST_WRITER,
   tools: [],
@@ -134,7 +134,7 @@ export const firstWriter = defineAgent({
 
 export const firstReviewer = defineAgent({
   name: "outreach-first-reviewer",
-  model: RESEARCH_MODEL,
+  model: WRITE_MODEL,
   thinking: "high",
   instructions: FIRST_REVIEWER,
   tools: [],
@@ -144,7 +144,7 @@ export const firstReviewer = defineAgent({
 
 export const outreachReviewer = defineAgent({
   name: "outreach-reviewer",
-  model: RESEARCH_MODEL,
+  model: WRITE_MODEL,
   thinking: "high",
   instructions: `${WRITE_COMMON}\n\n${kitInstructions()}\n\n${WRITE_SELECTION}\n\n${WRITE_REVIEWER}`,
   tools: [],

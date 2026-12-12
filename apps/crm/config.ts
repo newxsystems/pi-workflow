@@ -22,7 +22,7 @@ function modelRef(value: string): ModelRef {
   const split = value.indexOf("/");
   const provider = split < 0 ? "" : value.slice(0, split);
   const modelId = split < 0 ? "" : value.slice(split + 1);
-  if (provider === "" || modelId === "") throw new Error(`RESEARCH_MODEL must be provider/model, not ${JSON.stringify(value)}`);
+  if (provider === "" || modelId === "") throw new Error(`A model must be provider/model, not ${JSON.stringify(value)}`);
   return { provider, modelId };
 }
 
@@ -31,6 +31,8 @@ export const DATABASE = join(DATA_DIR, "crm.sqlite");
 /** The harvest's own small database; its tools read and write it, not the engine's. */
 export const HARVEST_DATABASE = join(DATA_DIR, "harvest.sqlite");
 export const RESEARCH_MODEL = modelRef((process.env["RESEARCH_MODEL"] ?? "opencode-go/deepseek-v4.1-flash").trim());
+/** The outreach writers' and reviewers' model (owner, 2026-12-12): Muse Ember 1.1 Free unless WRITE_MODEL names another. */
+export const WRITE_MODEL = modelRef((process.env["WRITE_MODEL"] ?? "opencode-go/muse-ember-1.1-free").trim());
 /** The harvester's fixed model (owner, 2026-12-10): the app's environment may set RESEARCH_MODEL to another one. */
 export const HARVEST_MODEL: ModelRef = { provider: "opencode-go", modelId: "deepseek-v4.1-flash" };
 
@@ -105,7 +107,7 @@ export const HARVEST_KEYWORDS_MORE: readonly string[] = [
 export const MAX_AGENTS = MAX_EXECUTIONS + MAX_WRITES + MAX_FORMS_ACTIVE + MAX_HARVESTS;
 export const WRITE_MAX_ROUNDS = 3;
 export const WRITE_ATTEMPTS = 2;
-export const WRITE_MODEL_NAME = `${RESEARCH_MODEL.provider}/${RESEARCH_MODEL.modelId}`;
+export const WRITE_MODEL_NAME = `${WRITE_MODEL.provider}/${WRITE_MODEL.modelId}`;
 export const RESEARCH_STAGES = ["NEW", "CHECKED", "SCORED", "NEEDS_CHANNEL"] as const;
 
 function boolEnv(name: string, fallback: boolean): boolean {
