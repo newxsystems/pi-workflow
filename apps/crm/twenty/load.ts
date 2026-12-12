@@ -242,8 +242,12 @@ export async function loadPeopleFor(client: TwentyClient, companyIds: readonly s
 }
 
 export function today(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return dayOf(new Date());
+}
+
+/** The host's local date of a moment, as `today` writes it. */
+export function dayOf(time: Date): string {
+  return `${time.getFullYear()}-${String(time.getMonth() + 1).padStart(2, "0")}-${String(time.getDate()).padStart(2, "0")}`;
 }
 
 /** The company, channels, people, research rows, signals and the plan for one lead. */

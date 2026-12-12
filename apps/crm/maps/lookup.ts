@@ -1,25 +1,13 @@
-// What research learns from Google Maps for one lead, through the scraper: its listing and its place in a customer's search.
+// What research learns from Google Maps for one lead, through the scraper or the harvest's own search that day: its
+// listing and its place in a customer's search.
 import { GMAPS_IMAGE } from "../config.ts";
+import { harvestListing } from "../harvest/db.ts";
+import { dayOf } from "../twenty/load.ts";
 import type { Company } from "../twenty/types.ts";
 import type { CsvRow } from "./csv.ts";
 import { mapsGate, type GateResult, type JobOutcome } from "./gate.ts";
+import { toListing, type MapsListing } from "./listing.ts";
 import { scrape } from "./scraper.ts";
-
-export type MapsListing = {
-  readonly placeId: string;
-  readonly name: string;
-  readonly category: string;
-  readonly address: string;
-  readonly phone: string;
-  readonly website: string;
-  readonly rating: number | null;
-  readonly reviewCount: number | null;
-  /** Day name to the ranges as Google shows them, for example `{"Monday": ["9 am–5 pm"]}`; null when none are shown. */
-  readonly openHours: Record<string, string[]> | null;
-  /** The listing's status line as the scraper read it. It is not always about opening; the prompts say how to read it. */
-  readonly statusText: string;
-  readonly link: string;
-};
 
 /** A customer's search on Google Maps: the businesses in the order Maps listed them, and this one's position. */
 export type MapsSearch =
@@ -73,7 +61,7 @@ export async function lookupMaps(company: Company, today: string, withSearch: bo
 
 async function findListing(company: Company, today: string): Promise<ListingResult> {
   const placeId = (company.placeId ?? "").trim();
-  const cached = placeId === "" ? undefined : places.get(`${today}|${placeId}`);
+  const cached = placeId === "" ? undefined : places.get(`${today}|${placeId}`) ?? fromHarvest(placeId, today);
   if (cached !== undefined) return { status: "ok", listing: cached };
   if (company.name === null || company.name.trim() === "") return { status: "failed", note: "the lead has no name to search for" };
   // The name and the street address, so Maps opens this one place instead of a list.
@@ -98,6 +86,16 @@ async function findListing(company: Company, today: string): Promise<ListingResu
     };
   }
   return { status: "ok", listing: match };
+}
+
+/**
+ * The listing the harvest's own search read today, so a lead it found costs no Google page. Only today's, because
+ * `readAt` is today for the listing and the search alike.
+ */
+function fromHarvest(placeId: string, today: string): MapsListing | undefined {
+  const stored = harvestListing(placeId);
+  if (stored === undefined || dayOf(new Date(stored.readAt)) !== today) return undefined;
+  return stored.listing;
 }
 
 async function searchFor(listing: MapsListing, company: Company, today: string): Promise<MapsSearch> {
@@ -154,50 +152,6 @@ function remember(rows: readonly CsvRow[], today: string): MapsListing[] {
     if (listing.placeId !== "") setBounded(places, `${today}|${listing.placeId}`, listing, PLACE_LIMIT);
   }
   return listings;
-}
-
-/** The scraper's CSV columns, as gmap-crawler's raw files show them for the pinned version. */
-function toListing(row: CsvRow): MapsListing {
-  // Google writes times with narrow no-break spaces ("9 am").
-  const text = (column: string): string => (row[column] ?? "").replace(/ /g, " ").trim();
-  const rating = numberOrNull(text("review_rating"));
-  return {
-    placeId: text("place_id"),
-    name: text("title"),
-    category: text("category"),
-    address: text("address"),
-    phone: text("phone"),
-    website: text("website"),
-    rating: rating === null ? null : Math.round(rating * 10) / 10,
-    reviewCount: numberOrNull(text("review_count")),
-    openHours: hoursOf(text("open_hours")),
-    statusText: text("status"),
-    link: text("link"),
-  };
-}
-
-function numberOrNull(value: string): number | null {
-  if (value === "") return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-}
-
-/** The `open_hours` column is a JSON object of day name to time ranges. */
-function hoursOf(raw: string): Record<string, string[]> | null {
-  if (raw === "" || raw === "null") return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-  const hours: Record<string, string[]> = {};
-  // Checked above to be a plain JSON object.
-  for (const [day, ranges] of Object.entries(parsed as Record<string, unknown>)) {
-    if (Array.isArray(ranges)) hours[day] = ranges.filter((range): range is string => typeof range === "string");
-  }
-  return Object.keys(hours).length > 0 ? hours : null;
 }
 
 /** Keeps the map at `limit` entries by dropping the oldest. */

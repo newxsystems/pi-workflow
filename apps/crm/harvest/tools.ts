@@ -4,6 +4,7 @@ import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { defineTool, sessionOf } from "../../../src/index.ts";
 import { HARVEST_KEYWORDS_FIRST, HARVEST_KEYWORDS_MORE, HARVEST_PROBES, TWENTY } from "../config.ts";
+import { toListing } from "../maps/listing.ts";
 import type { JsonObject } from "../twenty/json.ts";
 import { submitAccepted } from "./create.ts";
 import {
@@ -16,6 +17,7 @@ import {
   setSquareStatus,
   squareRow,
   squaresOf,
+  storeListing,
   storePlace,
   type NewPlace,
   type SquareRow,
@@ -34,7 +36,7 @@ import {
   squareOf,
   type City,
 } from "./geometry.ts";
-import { categoryOf, detailsOf, isStrict } from "./place.ts";
+import { categoryOf, detailsOf, isStrict, STRICT_CATEGORIES } from "./place.ts";
 import { searchSquare } from "./search.ts";
 import { siteKeyOf } from "./site.ts";
 
@@ -299,6 +301,12 @@ export const crawlSquare = defineTool({
       throw new Error(`Google limited this search: square ${square.id}, keyword "${keyword}": ${found.reason}`);
     }
     if (found.kind === "failed") throw new Error(found.reason);
+    // Research reads these instead of opening Google again: every strict-category place's listing, inside the square or not.
+    const readAt = new Date().toISOString();
+    for (const row of found.rows) {
+      const listing = toListing(row);
+      if (listing.placeId !== "" && STRICT_CATEGORIES.includes(listing.category)) storeListing(listing, readAt);
+    }
 
     const leads: string[] = [];
     let inside = 0;

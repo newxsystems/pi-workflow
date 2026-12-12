@@ -1,8 +1,10 @@
-// The harvest's own small SQLite database: the cities closed, the squares used and every place found, all upserts.
+// The harvest's own small SQLite database: the cities closed, the squares used, every place found and the listings
+// its searches read, all upserts.
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { HARVEST_DATABASE } from "../config.ts";
+import type { MapsListing } from "../maps/listing.ts";
 import type { PlaceDetails } from "./place.ts";
 
 export type SquareStatus = "open" | "split" | "done" | "empty";
@@ -79,6 +81,11 @@ CREATE TABLE IF NOT EXISTS places (
   company_id TEXT,
   first_seen TEXT NOT NULL,
   details TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS listings (
+  place_id TEXT PRIMARY KEY,
+  listing TEXT NOT NULL,
+  read_at TEXT NOT NULL
 ) STRICT;
 `;
 
@@ -200,6 +207,30 @@ export function acceptedWithSiteKey(siteKey: string, placeId: string): PlaceRow 
     .prepare("SELECT * FROM places WHERE site_key = ? AND place_id <> ? AND verdict IN ('accepted', 'submitted') LIMIT 1")
     .get(siteKey, placeId);
   return row === undefined ? undefined : placeRowOf(row);
+}
+
+/** Keeps the newest listing a harvest search read for a place, for research to use instead of opening Google again. */
+export function storeListing(listing: MapsListing, readAt: string): void {
+  database
+    .prepare(
+      "INSERT INTO listings (place_id, listing, read_at) VALUES (?, ?, ?) " +
+        "ON CONFLICT(place_id) DO UPDATE SET listing = excluded.listing, read_at = excluded.read_at",
+    )
+    .run(listing.placeId, JSON.stringify(listing), readAt);
+}
+
+/** The newest listing a harvest search read for the place, with when it read it. */
+export function harvestListing(placeId: string): { readonly listing: MapsListing; readonly readAt: string } | undefined {
+  const row = database.prepare("SELECT listing, read_at FROM listings WHERE place_id = ?").get(placeId);
+  if (row === undefined) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text(row, "listing"));
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null) return undefined;
+  return { listing: parsed as MapsListing, readAt: text(row, "read_at") }; // written by storeListing from a MapsListing
 }
 
 function squareRowOf(row: Record<string, unknown>): SquareRow {

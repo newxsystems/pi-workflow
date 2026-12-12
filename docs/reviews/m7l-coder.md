@@ -78,3 +78,6 @@ One `isDense` rule now feeds `crawl_square`'s answer, the depth check and `harve
 ## Round 16
 `harvest_city` now returns `nextSquare`'s one square record and status counts, never every square (`tools.ts`); `submit_leads`/leftovers batch place IDs (`in`, 50), websites (`or` of `ilike`, 20) and `createCompanies` (50) through helpers in `duplicates.ts` and `client.createMany` (`create.ts`, `client.ts`); the rate cap is 600 and the compose default 300 (`client.ts`, `docker-compose.yml`); the prompt names the `square` field (`prompts/harvest.md`).
 `createMany` retries only a 429; a network error, timeout or 5xx throws at once, and the next submit's place-ID lookup finds a committed bulk create as gmaps-harvest, so it is never written twice (`client.ts`).
+
+## Round 17
+`crawl_square` keeps every strict-category listing a search returns in the harvest database's `listings` table (`tools.ts`, `db.ts`), with `toListing` moved to `maps/listing.ts`; research's `findListing` takes one the harvest read the same day before opening Google (`lookup.ts`, `dayOf` in `twenty/load.ts`). The gate records research's loads only, its budget is 200 an hour and its gap 8–12 s (`gate.ts`).

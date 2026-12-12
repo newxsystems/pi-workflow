@@ -92,6 +92,15 @@ finds leads; research judges each lead later.
 23. (2026-12-11.) Twenty is the owner's own server (`/Users/ammi1378/Documents/neuxsystems/twenty`): its API limit
     `API_RATE_LIMITING_LONG_LIMIT` goes from 100 to 600 a minute. The CRM's Twenty client allows up to 600
     (`TWENTY_RATE_PER_MINUTE`, was capped at 100), and the compose default goes from 80 to 300, half of Twenty's limit.
+24. (2026-12-12, after two days on the server.) Research of a harvest lead reuses the listing the harvest's search
+    read: `crawl_square` keeps the listing of every place with a strict category that a search returns (fast mode
+    gives the same columns as the browser: rating, reviews, hours, status), and research's lookup takes a listing the
+    harvest read the same day instead of opening Google. The customer search of PROFILE still runs, since fast mode
+    sorts by distance.
+25. (2026-12-12.) Google never blocked us in two days at about 200 harvest loads an hour plus research, so the gate's
+    gap goes from 15–20 s to 8–12 s, and research's hourly budget counts research's own loads only and goes from 100
+    to 200. Before, the harvest's loads used it up, and research skipped 42% of its lookups, nearly all right after a
+    harvest.
 
 ## Design
 
@@ -126,6 +135,9 @@ Small on purpose. Writes are upserts, so any tool can run twice after a crash wi
   website, phone, street, city, state, postcode, country, lat, lng, link) is kept while a place is `accepted` and set to
   null when it becomes `submitted` or `duplicate`. The orchestrator deletes the live tests' `seen` and `rejected` rows
   before the next run; the code knows only the three verdicts.
+- `listings(place_id PRIMARY KEY, listing, read_at)`: the newest listing (JSON, research's `MapsListing`) a search read
+  for each place with a strict category, inside its square or not; research uses it on the day it was read
+  (decision 24).
 
 ### Google
 
@@ -135,7 +147,8 @@ Small on purpose. Writes are upserts, so any tool can run twice after a crash wi
   IP, same pause state.
 - A harvest search goes through the gate with `expectedLoads = depth` and the option `unlimited`: it takes its turn
   in the queue and waits the random gap, but never checks the pause, the hourly budget or the queue wait (decision 18).
-  Its loads are still recorded and a block it meets still sets the pause, so the research lookups stop as today; a
+  Its loads do not count in research's budget (decision 25), but a block it meets still sets the pause, so the research
+  lookups stop as today; a
   clean harvest search ends a pause, as any clean job does. The gate answers such a block with a new result kind
   `{ kind: "limited", reason }`. The `busy` kind and the harvest ceiling are gone.
 - Five harvest searches in a row that return no row at all count as a block ("5 searches in a row returned nothing"). One
