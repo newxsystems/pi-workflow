@@ -1,12 +1,13 @@
-// Interactive Leaflet map drawing one city's crawled, open, empty, next and remaining grid squares on free tiles.
+// Interactive Leaflet map drawing all California crawl blocks at once, with instant city panning and selection overlays.
 import { useEffect, useRef, useState } from "react";
 import * as L from "leaflet";
 import {
   formatSquareSize,
-  totalLeads,
-  type CityDetailResponse,
-  type LeafSquareView,
+  type Bbox,
+  type CitySummary,
+  type HarvestTotals,
   type LeafStatus,
+  type MapBlock,
 } from "./types.ts";
 
 type BasemapId = "osm-light" | "osm-dark" | "esri-gray" | "esri-sat";
@@ -50,10 +51,23 @@ const BASEMAPS: Record<BasemapId, BasemapDef> = {
   },
 };
 
+const CALIFORNIA_BOUNDS: Bbox = { south: 32.5, west: -124.5, north: 42.0, east: -114.1 };
+
+export type PanRequest = {
+  readonly bbox: Bbox;
+  readonly seq: number;
+  readonly maxZoom?: number;
+};
+
 type Props = {
-  readonly detail: CityDetailResponse | null;
-  readonly selectedSquareId: string | null;
-  readonly onSelectSquare: (squareId: string | null) => void;
+  readonly blocks: readonly MapBlock[];
+  readonly totals: HarvestTotals | null;
+  readonly focusedCity: CitySummary | null;
+  readonly nextBlock: MapBlock | null;
+  readonly selectedBlock: MapBlock | null;
+  readonly panRequest: PanRequest | null;
+  readonly onSelectBlock: (block: MapBlock | null) => void;
+  readonly onJumpToNext: () => void;
 };
 
 type StatusVisibility = Record<LeafStatus, boolean>;
@@ -72,38 +86,59 @@ const STATUS_LABELS: readonly { readonly status: LeafStatus; readonly label: str
   { status: "untouched", label: "Left" },
 ];
 
-export function MapView({ detail, selectedSquareId, onSelectSquare }: Props) {
+export function MapView({
+  blocks,
+  totals,
+  focusedCity,
+  nextBlock,
+  selectedBlock,
+  panRequest,
+  onSelectBlock,
+  onJumpToNext,
+}: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const gridRendererRef = useRef<L.Canvas | null>(null);
+  const overlayRendererRef = useRef<L.SVG | null>(null);
   const tileRef = useRef<L.TileLayer | null>(null);
   const gridLayerRef = useRef<L.LayerGroup | null>(null);
-  const outlineLayerRef = useRef<L.LayerGroup | null>(null);
-  const fittedCityRef = useRef<string | null>(null);
-  const onSelectRef = useRef(onSelectSquare);
-  onSelectRef.current = onSelectSquare;
+  const focusLayerRef = useRef<L.LayerGroup | null>(null);
+  const selectionLayerRef = useRef<L.LayerGroup | null>(null);
+  const lastPanSeqRef = useRef<number>(0);
+  const onSelectRef = useRef(onSelectBlock);
+  onSelectRef.current = onSelectBlock;
 
   const [basemap, setBasemap] = useState<BasemapId>(() =>
     window.matchMedia("(prefers-color-scheme: dark)").matches ? "osm-dark" : "osm-light",
   );
   const [visible, setVisible] = useState<StatusVisibility>(DEFAULT_VISIBILITY);
 
-  // Initialize Leaflet map once.
+  // Initialize Leaflet map and its three layer groups once.
   useEffect(() => {
     const element = containerRef.current;
     if (element === null) return;
+    const gridRenderer = L.canvas({ padding: 0.5 });
+    const overlayRenderer = L.svg();
     const map = L.map(element, {
       center: [36.7783, -119.4179],
       zoom: 6,
-      preferCanvas: true,
+      renderer: gridRenderer,
     });
     L.control.scale({ imperial: false, metric: true, position: "bottomleft" }).addTo(map);
-    const outlineLayer = L.layerGroup().addTo(map);
+    // Add the canvas grid layer first, then the SVG highlight layers so outlines always paint on top.
+    gridRenderer.addTo(map);
+    overlayRenderer.addTo(map);
     const gridLayer = L.layerGroup().addTo(map);
+    const focusLayer = L.layerGroup().addTo(map);
+    const selectionLayer = L.layerGroup().addTo(map);
     map.on("click", () => onSelectRef.current(null));
 
     mapRef.current = map;
-    outlineLayerRef.current = outlineLayer;
+    gridRendererRef.current = gridRenderer;
+    overlayRendererRef.current = overlayRenderer;
+    focusLayerRef.current = focusLayer;
     gridLayerRef.current = gridLayer;
+    selectionLayerRef.current = selectionLayer;
 
     const resizeObserver = new ResizeObserver(() => map.invalidateSize());
     resizeObserver.observe(element);
@@ -112,13 +147,16 @@ export function MapView({ detail, selectedSquareId, onSelectSquare }: Props) {
       resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
+      gridRendererRef.current = null;
+      overlayRendererRef.current = null;
       tileRef.current = null;
       gridLayerRef.current = null;
-      outlineLayerRef.current = null;
+      focusLayerRef.current = null;
+      selectionLayerRef.current = null;
     };
   }, []);
 
-  // Swap tile layer when the user switches basemaps.
+  // Swap basemap tiles.
   useEffect(() => {
     const map = mapRef.current;
     if (map === null) return;
@@ -132,94 +170,120 @@ export function MapView({ detail, selectedSquareId, onSelectSquare }: Props) {
     tileRef.current = layer;
   }, [basemap]);
 
-  // Fit viewport when switching to a different city (never on background refreshes of the same city).
+  // Move viewport when the user picks a city, clicks Next, or on initial load.
   useEffect(() => {
     const map = mapRef.current;
-    if (map === null || detail === null) return;
-    if (fittedCityRef.current === detail.city.id) return;
-    fittedCityRef.current = detail.city.id;
-    fitCity(map, detail);
-  }, [detail]);
+    if (map === null || panRequest === null || panRequest.seq === lastPanSeqRef.current) return;
+    lastPanSeqRef.current = panRequest.seq;
+    fitBbox(map, panRequest.bbox, panRequest.maxZoom);
+  }, [panRequest]);
 
-  // Draw city boundary guide and leaf squares whenever data, visibility, selection or basemap changes.
+  // Draw all blocks across California; does not rebuild on city focus or square click.
   useEffect(() => {
     const gridLayer = gridLayerRef.current;
-    const outlineLayer = outlineLayerRef.current;
-    if (gridLayer === null || outlineLayer === null) return;
+    const renderer = gridRendererRef.current;
+    if (gridLayer === null || renderer === null) return;
     gridLayer.clearLayers();
-    outlineLayer.clearLayers();
-    if (detail === null) return;
+    if (blocks.length === 0) return;
 
     const dark = BASEMAPS[basemap].darkOverlay === true;
-    const { bbox } = detail.city;
+    // Draw untouched blocks first, then empty, done, open, and next on top so crawled blocks always stand out.
+    const ordered = blocks
+      .filter((block) => visible[block.status])
+      .sort((a, b) => drawOrder(a) - drawOrder(b));
+
+    for (const block of ordered) {
+      const rect = L.rectangle(
+        [
+          [block.bbox.south, block.bbox.west],
+          [block.bbox.north, block.bbox.east],
+        ],
+        { ...blockStyle(block, dark), renderer },
+      );
+      rect.bindTooltip(tooltipText(block), { sticky: true, direction: "top", opacity: 0.96 });
+      rect.on("click", (event) => {
+        L.DomEvent.stopPropagation(event);
+        onSelectRef.current(block);
+      });
+      rect.addTo(gridLayer);
+    }
+  }, [blocks, visible, basemap]);
+
+  // Highlight the focused city's boundary without redrawing all blocks.
+  useEffect(() => {
+    const focusLayer = focusLayerRef.current;
+    const renderer = overlayRendererRef.current;
+    if (focusLayer === null || renderer === null) return;
+    focusLayer.clearLayers();
+    if (focusedCity === null) return;
+    const dark = BASEMAPS[basemap].darkOverlay === true;
+    const { bbox } = focusedCity;
     L.rectangle(
       [
         [bbox.south, bbox.west],
         [bbox.north, bbox.east],
       ],
       {
-        color: dark ? "#a1a1aa" : "#52525b",
-        weight: 1.5,
+        color: dark ? "#e4e4e7" : "#3f3f46",
+        weight: 1.75,
         dashArray: "6 6",
         fill: false,
         interactive: false,
+        renderer,
       },
-    ).addTo(outlineLayer);
+    ).addTo(focusLayer);
+  }, [focusedCity, basemap]);
 
-    // Draw untouched squares first, then empty, done, open, next, and selected on top so highlights stay sharp.
-    const ordered = [...detail.squares]
-      .filter((square) => visible[square.status])
-      .sort((a, b) => drawOrder(a, selectedSquareId) - drawOrder(b, selectedSquareId));
-
-    for (const square of ordered) {
-      const selected = square.id === selectedSquareId;
-      const style = squareStyle(square, selected, dark);
-      const rect = L.rectangle(
-        [
-          [square.bbox.south, square.bbox.west],
-          [square.bbox.north, square.bbox.east],
-        ],
-        style,
-      );
-      rect.bindTooltip(tooltipText(square), { sticky: true, direction: "top", opacity: 0.96 });
-      rect.on("click", (event) => {
-        L.DomEvent.stopPropagation(event);
-        onSelectRef.current(square.id);
-      });
-      rect.addTo(gridLayer);
-    }
-  }, [detail, visible, selectedSquareId, basemap]);
+  // Highlight the clicked block on its own top layer without redrawing all blocks.
+  useEffect(() => {
+    const selectionLayer = selectionLayerRef.current;
+    const renderer = overlayRendererRef.current;
+    if (selectionLayer === null || renderer === null) return;
+    selectionLayer.clearLayers();
+    if (selectedBlock === null) return;
+    const dark = BASEMAPS[basemap].darkOverlay === true;
+    const { bbox } = selectedBlock;
+    L.rectangle(
+      [
+        [bbox.south, bbox.west],
+        [bbox.north, bbox.east],
+      ],
+      {
+        color: dark ? "#facc15" : "#1d4ed8",
+        weight: 3,
+        opacity: 1,
+        fill: false,
+        interactive: false,
+        renderer,
+      },
+    ).addTo(selectionLayer);
+  }, [selectedBlock, basemap]);
 
   const toggleStatus = (status: LeafStatus): void => {
     setVisible((prev) => ({ ...prev, [status]: !prev[status] }));
   };
 
   const handleFitCity = (): void => {
-    if (mapRef.current !== null && detail !== null) fitCity(mapRef.current, detail);
+    if (mapRef.current !== null && focusedCity !== null) fitBbox(mapRef.current, focusedCity.bbox);
   };
 
-  const handleFocusNext = (): void => {
-    if (mapRef.current === null || detail === null || detail.nextSquare === null) return;
-    const target = detail.squares.find((square) => square.id === detail.nextSquare);
-    if (target === undefined) return;
-    setVisible((prev) => (prev[target.status] ? prev : { ...prev, [target.status]: true }));
-    mapRef.current.fitBounds(
-      [
-        [target.bbox.south, target.bbox.west],
-        [target.bbox.north, target.bbox.east],
-      ],
-      { padding: [80, 80], maxZoom: 15 },
-    );
-    onSelectSquare(target.id);
+  const handleFitState = (): void => {
+    if (mapRef.current !== null) fitBbox(mapRef.current, CALIFORNIA_BOUNDS);
+  };
+
+  const handleJumpNext = (): void => {
+    if (nextBlock === null) return;
+    setVisible((prev) => (prev[nextBlock.status] ? prev : { ...prev, [nextBlock.status]: true }));
+    onJumpToNext();
   };
 
   return (
     <div className={`map-stage ${BASEMAPS[basemap].darkTiles === true ? "map-dark-tiles" : ""}`}>
       <div ref={containerRef} className="map-canvas" />
       <div className="map-controls-top">
-        <div className="map-pill-group" role="group" aria-label="Filter squares by status">
+        <div className="map-pill-group" role="group" aria-label="Filter blocks by status">
           {STATUS_LABELS.map(({ status, label }) => {
-            const count = detail === null ? 0 : detail.city.counts[status];
+            const count = statusCount(totals, status);
             return (
               <button
                 key={status}
@@ -229,21 +293,26 @@ export function MapView({ detail, selectedSquareId, onSelectSquare }: Props) {
               >
                 <span className={`swatch swatch-${status}`} />
                 <span>{label}</span>
-                <span className="legend-count">{count}</span>
+                <span className="legend-count">{count.toLocaleString()}</span>
               </button>
             );
           })}
-          {detail !== null && detail.nextSquare !== null && (
-            <button type="button" className="legend-toggle next-jump" onClick={handleFocusNext}>
+          {nextBlock !== null && (
+            <button type="button" className="legend-toggle next-jump" onClick={handleJumpNext}>
               <span className="swatch swatch-next" />
-              <span>Next: {detail.nextSquare}</span>
+              <span>
+                Next: {nextBlock.cityName} · {nextBlock.id}
+              </span>
             </button>
           )}
         </div>
         <div className="map-pill-group">
-          {detail !== null && (
+          <button type="button" className="map-action-btn" onClick={handleFitState}>
+            All CA
+          </button>
+          {focusedCity !== null && (
             <button type="button" className="map-action-btn" onClick={handleFitCity}>
-              Fit city
+              Fit {focusedCity.name}
             </button>
           )}
           {(["osm-light", "osm-dark", "esri-gray", "esri-sat"] as const).map((id) => (
@@ -262,62 +331,63 @@ export function MapView({ detail, selectedSquareId, onSelectSquare }: Props) {
   );
 }
 
-function fitCity(map: L.Map, detail: CityDetailResponse): void {
-  const { bbox } = detail.city;
+function fitBbox(map: L.Map, bbox: Bbox, maxZoom?: number): void {
   map.fitBounds(
     [
       [bbox.south, bbox.west],
       [bbox.north, bbox.east],
     ],
-    { padding: [28, 28] },
+    { padding: [28, 28], ...(maxZoom === undefined ? {} : { maxZoom }) },
   );
 }
 
-function drawOrder(square: LeafSquareView, selectedId: string | null): number {
-  if (square.id === selectedId) return 50;
-  if (square.isNext) return 40;
-  if (square.status === "open") return 30;
-  if (square.status === "done") return 20;
-  if (square.status === "empty") return 10;
+function statusCount(totals: HarvestTotals | null, status: LeafStatus): number {
+  if (totals === null) return 0;
+  if (status === "done") return totals.squaresDone;
+  if (status === "open") return totals.squaresOpen;
+  if (status === "empty") return totals.squaresEmpty;
+  return totals.squaresUntouched;
+}
+
+function drawOrder(block: MapBlock): number {
+  if (block.isNext) return 40;
+  if (block.status === "open") return 30;
+  if (block.status === "done") return 20;
+  if (block.status === "empty") return 10;
   return 0;
 }
 
-function squareStyle(square: LeafSquareView, selected: boolean, dark: boolean): L.PathOptions {
-  const leads = totalLeads(square.places);
+function blockStyle(block: MapBlock, dark: boolean): L.PathOptions {
+  const leads = block.accepted + block.submitted;
   let color = dark ? "#64748b" : "#94a3b8";
   let fillColor = dark ? "#475569" : "#94a3b8";
   let fillOpacity = dark ? 0.08 : 0.06;
-  let weight = 1;
+  let weight = 0.85;
   let dashArray: string | undefined = "3 3";
 
-  if (square.status === "done") {
+  if (block.status === "done") {
     color = dark ? "#34d399" : "#15803d";
     fillColor = dark ? "#10b981" : "#22c55e";
     fillOpacity = leads > 0 ? 0.44 : 0.24;
     weight = 1.25;
     dashArray = undefined;
-  } else if (square.status === "empty") {
+  } else if (block.status === "empty") {
     color = dark ? "#94a3b8" : "#64748b";
     fillColor = dark ? "#64748b" : "#94a3b8";
     fillOpacity = 0.22;
     weight = 1;
     dashArray = undefined;
-  } else if (square.status === "open") {
+  } else if (block.status === "open") {
     color = dark ? "#fb923c" : "#d97706";
-    fillColor = dark ? "#f59e0b" : "#f59e0b";
+    fillColor = "#f59e0b";
     fillOpacity = 0.36;
     weight = 1.75;
     dashArray = undefined;
   }
 
-  if (square.isNext) {
+  if (block.isNext) {
     color = "#ef4444";
     weight = 2.75;
-    dashArray = undefined;
-  }
-  if (selected) {
-    color = dark ? "#facc15" : "#1d4ed8";
-    weight = 3;
     dashArray = undefined;
   }
 
@@ -326,20 +396,24 @@ function squareStyle(square: LeafSquareView, selected: boolean, dark: boolean): 
     fillColor,
     fillOpacity,
     weight,
-    opacity: selected || square.isNext ? 1 : 0.85,
+    opacity: block.isNext ? 1 : 0.82,
     ...(dashArray === undefined ? {} : { dashArray }),
   };
 }
 
-function tooltipText(square: LeafSquareView): string {
-  const leads = totalLeads(square.places);
-  const status = square.isNext ? `${square.status} · NEXT` : square.status === "untouched" ? "left" : square.status;
+function tooltipText(block: MapBlock): string {
+  const leads = block.accepted + block.submitted;
+  const status = block.isNext ? `${block.status} · NEXT` : block.status === "untouched" ? "left" : block.status;
   const parts = [
-    `${square.id} (${formatSquareSize(square.sizeM)})`,
+    `${escapeHtml(block.cityName)} · ${block.id} (${formatSquareSize(block.sizeM)})`,
     status,
-    `${String(square.searches.length)} searches`,
+    `${String(block.searchCount)} searches`,
     `${String(leads)} leads`,
   ];
-  if (square.places.duplicate > 0) parts.push(`${String(square.places.duplicate)} dup`);
+  if (block.duplicate > 0) parts.push(`${String(block.duplicate)} dup`);
   return parts.join(" · ");
+}
+
+function escapeHtml(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }

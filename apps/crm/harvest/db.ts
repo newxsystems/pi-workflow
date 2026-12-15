@@ -42,6 +42,7 @@ export type SquareOverviewRow = {
   readonly cityId: string;
   readonly id: string;
   readonly status: SquareStatus;
+  readonly searchCount: number;
   readonly updatedAt: string;
 };
 
@@ -184,11 +185,17 @@ export function cityRecords(): Map<string, CityRecord> {
 
 /** Lightweight square states across every city for the map overview. */
 export function squareOverviews(): SquareOverviewRow[] {
-  const rows = database.prepare("SELECT city_id, id, status, updated_at FROM squares").all();
+  const rows = database
+    .prepare(
+      "SELECT city_id, id, status, CASE WHEN json_valid(searches) THEN json_array_length(searches) ELSE 0 END AS search_count, " +
+        "updated_at FROM squares",
+    )
+    .all();
   return rows.map((row) => ({
     cityId: text(row, "city_id"),
     id: text(row, "id"),
     status: squareStatusOf(text(row, "status")),
+    searchCount: number(row, "search_count"),
     updatedAt: text(row, "updated_at"),
   }));
 }
@@ -199,12 +206,23 @@ export function placeCountsByCity(): Map<string, PlaceCounts> {
   return groupPlaceCounts(rows, "city_id");
 }
 
-/** Place counts per square of one city, grouped by verdict. */
-export function placeCountsBySquare(cityId: string): Map<string, PlaceCounts> {
+/** Place counts per (city_id, square_id) across every city, keyed as `${cityId}:${squareId}`. */
+export function placeCountsByCitySquare(): Map<string, PlaceCounts> {
   const rows = database
-    .prepare("SELECT square_id, verdict, COUNT(*) AS count FROM places WHERE city_id = ? GROUP BY square_id, verdict")
-    .all(cityId);
-  return groupPlaceCounts(rows, "square_id");
+    .prepare("SELECT city_id, square_id, verdict, COUNT(*) AS count FROM places GROUP BY city_id, square_id, verdict")
+    .all();
+  const counts = new Map<string, { accepted: number; submitted: number; duplicate: number }>();
+  for (const row of rows) {
+    const key = `${text(row, "city_id")}:${text(row, "square_id")}`;
+    const current = counts.get(key) ?? { accepted: 0, submitted: 0, duplicate: 0 };
+    const verdict = text(row, "verdict");
+    const count = number(row, "count");
+    if (verdict === "accepted") current.accepted += count;
+    else if (verdict === "submitted") current.submitted += count;
+    else if (verdict === "duplicate") current.duplicate += count;
+    counts.set(key, current);
+  }
+  return counts;
 }
 
 /** Places recorded in one square, joined with `listings` so details stay visible after submission. */

@@ -1,15 +1,17 @@
-// Root Harvest Map dashboard: header summary, city list, Leaflet map, square inspector, and auto-refresh.
-import { useCallback, useEffect, useMemo, useState } from "react";
+// Root Harvest Map dashboard: loads all California blocks once, pans on city click, and inspects clicked blocks.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CityList } from "./CityList.tsx";
-import { MapView } from "./MapView.tsx";
+import { expandAllBlocks } from "./grid.ts";
+import { MapView, type PanRequest } from "./MapView.tsx";
 import { SquarePanel } from "./SquarePanel.tsx";
 import {
   ApiError,
-  fetchCities,
-  fetchCityDetail,
+  blockKey,
+  fetchMap,
   formatTime,
-  type CitiesResponse,
-  type CityDetailResponse,
+  type CitySummary,
+  type MapBlock,
+  type MapResponse,
 } from "./types.ts";
 
 const REFRESH_MS = 30_000;
@@ -28,29 +30,45 @@ function setCityParamInUrl(cityId: string): void {
 }
 
 export function App() {
-  const [overview, setOverview] = useState<CitiesResponse | null>(null);
-  const [selectedCityId, setSelectedCityId] = useState<string | null>(cityParamFromUrl);
-  const [detail, setDetail] = useState<CityDetailResponse | null>(null);
-  const [selectedSquareId, setSelectedSquareId] = useState<string | null>(null);
+  const [mapData, setMapData] = useState<MapResponse | null>(null);
+  const [focusedCityId, setFocusedCityId] = useState<string | null>(cityParamFromUrl);
+  const [selectedBlockKey, setSelectedBlockKey] = useState<string | null>(null);
+  const [panRequest, setPanRequest] = useState<PanRequest | null>(null);
   const [error, setError] = useState<{ readonly status: number; readonly message: string } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [tick, setTick] = useState(0);
+  const initializedRef = useRef(false);
+  const panSeqRef = useRef(0);
 
   const triggerRefresh = useCallback(() => setTick((value) => value + 1), []);
 
-  // Load city overview list.
+  const requestPan = useCallback((bbox: CitySummary["bbox"], maxZoom?: number) => {
+    panSeqRef.current++;
+    setPanRequest({ bbox, seq: panSeqRef.current, ...(maxZoom === undefined ? {} : { maxZoom }) });
+  }, []);
+
+  // Load all California cities and recorded squares.
   useEffect(() => {
     const controller = new AbortController();
     setRefreshing(true);
-    void fetchCities(controller.signal)
+    void fetchMap(controller.signal)
       .then((data) => {
-        setOverview(data);
+        setMapData(data);
         setError(null);
-        setSelectedCityId((current) => {
-          if (current !== null && data.cities.some((city) => city.id === current)) return current;
-          return data.activeCityId ?? data.cities[0]?.id ?? null;
-        });
+        if (!initializedRef.current) {
+          initializedRef.current = true;
+          const fromUrl = cityParamFromUrl();
+          const initial =
+            (fromUrl !== null ? data.cities.find((city) => city.id === fromUrl) : undefined) ??
+            (data.activeCityId !== null ? data.cities.find((city) => city.id === data.activeCityId) : undefined) ??
+            data.cities[0];
+          if (initial !== undefined) {
+            setFocusedCityId(initial.id);
+            setCityParamInUrl(initial.id);
+            requestPan(initial.bbox);
+          }
+        }
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
@@ -62,49 +80,68 @@ export function App() {
         if (!controller.signal.aborted) setRefreshing(false);
       });
     return () => controller.abort();
-  }, [tick]);
+  }, [tick, requestPan]);
 
-  // Load selected city's leaf grid and sync URL query parameter.
-  useEffect(() => {
-    if (selectedCityId === null) return;
-    setCityParamInUrl(selectedCityId);
-    const controller = new AbortController();
-    void fetchCityDetail(selectedCityId, controller.signal)
-      .then((data) => {
-        setDetail(data);
-        setError(null);
-        setSelectedSquareId((current) =>
-          current !== null && data.squares.some((square) => square.id === current) ? current : null,
-        );
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
-        const status = err instanceof ApiError ? err.status : 0;
-        const message = err instanceof Error ? err.message : String(err);
-        setError({ status, message });
-      });
-    return () => controller.abort();
-  }, [selectedCityId, tick]);
-
-  // Periodic background refresh to follow live harvester progress.
+  // Periodic background refresh to follow live harvester progress without moving the map.
   useEffect(() => {
     if (!autoRefresh || error?.status === 401) return;
     const timer = window.setInterval(triggerRefresh, REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [autoRefresh, error?.status, triggerRefresh]);
 
-  const handleSelectCity = useCallback((cityId: string) => {
-    setSelectedCityId(cityId);
-    setSelectedSquareId(null);
+  const blocks = useMemo(() => expandAllBlocks(mapData), [mapData]);
+
+  const cityById = useMemo(() => {
+    const map = new Map<string, CitySummary>();
+    for (const city of mapData?.cities ?? []) map.set(city.id, city);
+    return map;
+  }, [mapData]);
+
+  const blockByKey = useMemo(() => {
+    const map = new Map<string, MapBlock>();
+    for (const block of blocks) map.set(block.key, block);
+    return map;
+  }, [blocks]);
+
+  const focusedCity = focusedCityId === null ? null : (cityById.get(focusedCityId) ?? null);
+  const selectedBlock = selectedBlockKey === null ? null : (blockByKey.get(selectedBlockKey) ?? null);
+  const nextBlock = useMemo(() => {
+    const target = mapData?.nextTarget ?? null;
+    if (target === null) return null;
+    return blockByKey.get(blockKey(target.cityId, target.squareId)) ?? null;
+  }, [mapData, blockByKey]);
+
+  const handleSelectCity = useCallback(
+    (cityId: string) => {
+      const city = cityById.get(cityId);
+      setFocusedCityId(cityId);
+      setSelectedBlockKey(null);
+      setCityParamInUrl(cityId);
+      if (city !== undefined) requestPan(city.bbox);
+    },
+    [cityById, requestPan],
+  );
+
+  const handleSelectBlock = useCallback((block: MapBlock | null) => {
+    if (block === null) {
+      setSelectedBlockKey(null);
+      return;
+    }
+    setSelectedBlockKey(block.key);
+    setFocusedCityId(block.cityId);
+    setCityParamInUrl(block.cityId);
   }, []);
 
-  const selectedSquare = useMemo(() => {
-    if (detail === null || selectedSquareId === null) return null;
-    return detail.squares.find((square) => square.id === selectedSquareId) ?? null;
-  }, [detail, selectedSquareId]);
+  const handleJumpToNext = useCallback(() => {
+    if (nextBlock === null) return;
+    setFocusedCityId(nextBlock.cityId);
+    setSelectedBlockKey(nextBlock.key);
+    setCityParamInUrl(nextBlock.cityId);
+    requestPan(nextBlock.bbox, 15);
+  }, [nextBlock, requestPan]);
 
-  const totals = overview?.totals;
-  const totalFound = totals === undefined ? 0 : totals.accepted + totals.submitted;
+  const totals = mapData?.totals ?? null;
+  const totalFound = totals === null ? 0 : totals.accepted + totals.submitted;
 
   return (
     <div className="shell">
@@ -116,7 +153,7 @@ export function App() {
           <span className="topbar-sep">/</span>
           <h1 className="topbar-title">Harvest Map</h1>
         </div>
-        {totals !== undefined && (
+        {totals !== null && (
           <div className="topbar-stats">
             <span>
               <strong>{totals.citiesDone}</strong>/{totals.cities} cities done
@@ -133,7 +170,7 @@ export function App() {
           </div>
         )}
         <div className="topbar-right">
-          {overview !== null && <span className="quiet-text">Updated {formatTime(overview.generatedAt)}</span>}
+          {mapData !== null && <span className="quiet-text">Updated {formatTime(mapData.generatedAt)}</span>}
           <label className="auto-toggle">
             <input
               type="checkbox"
@@ -165,21 +202,28 @@ export function App() {
           {error !== null && <div className="error-banner">{error.message}</div>}
           <main className="workspace">
             <CityList
-              cities={overview?.cities ?? []}
-              loading={overview === null && refreshing}
-              selectedCityId={selectedCityId}
+              cities={mapData?.cities ?? []}
+              loading={mapData === null && refreshing}
+              selectedCityId={focusedCityId}
               onSelectCity={handleSelectCity}
             />
             <MapView
-              detail={detail}
-              selectedSquareId={selectedSquareId}
-              onSelectSquare={setSelectedSquareId}
+              blocks={blocks}
+              totals={totals}
+              focusedCity={focusedCity}
+              nextBlock={nextBlock}
+              selectedBlock={selectedBlock}
+              panRequest={panRequest}
+              onSelectBlock={handleSelectBlock}
+              onJumpToNext={handleJumpToNext}
             />
             <SquarePanel
-              detail={detail}
-              loading={detail === null && (refreshing || selectedCityId !== null)}
-              square={selectedSquare}
-              onClearSquare={() => setSelectedSquareId(null)}
+              focusedCity={focusedCity}
+              nextTarget={mapData?.nextTarget ?? null}
+              loading={mapData === null && refreshing}
+              selectedBlock={selectedBlock}
+              refreshTick={tick}
+              onClearBlock={() => setSelectedBlockKey(null)}
             />
           </main>
         </>

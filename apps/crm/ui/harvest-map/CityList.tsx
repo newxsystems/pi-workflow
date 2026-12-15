@@ -1,11 +1,11 @@
 // Left sidebar listing California cities with search, status filters, coverage bars, and lead counts.
 import { useMemo, useState } from "react";
-import { totalLeads, type CityOverviewItem } from "./types.ts";
+import { totalLeads, type CitySummary } from "./types.ts";
 
 type FilterMode = "all" | "started" | "done" | "pending";
 
 type Props = {
-  readonly cities: readonly CityOverviewItem[];
+  readonly cities: readonly CitySummary[];
   readonly loading: boolean;
   readonly selectedCityId: string | null;
   readonly onSelectCity: (cityId: string) => void;

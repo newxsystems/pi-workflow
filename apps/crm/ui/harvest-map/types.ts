@@ -3,6 +3,7 @@
 export type LatLng = { readonly lat: number; readonly lng: number };
 export type Bbox = { readonly south: number; readonly west: number; readonly north: number; readonly east: number };
 export type CityLifecycle = "done" | "active" | "pending";
+export type SquareStatus = "open" | "split" | "done" | "empty";
 export type LeafStatus = "done" | "empty" | "open" | "untouched";
 export type Verdict = "accepted" | "submitted" | "duplicate";
 
@@ -28,25 +29,41 @@ export type GridCounts = {
   readonly untouched: number;
 };
 
-export type CityOverviewItem = {
+export type CityGrid = {
+  readonly rows: number;
+  readonly cols: number;
+  readonly latStep: number;
+  readonly lngStep: number;
+  readonly baseCount: number;
+};
+
+export type CitySummary = {
   readonly id: string;
   readonly name: string;
   readonly kind: "city" | "cdp";
   readonly population: number;
   readonly landKm2: number;
+  readonly centre: LatLng;
+  readonly bbox: Bbox;
   readonly status: CityLifecycle;
   readonly started: boolean;
   readonly note: string | null;
   readonly updatedAt: string | null;
-  readonly grid: { readonly rows: number; readonly cols: number; readonly baseCount: number };
+  readonly grid: CityGrid;
   readonly counts: GridCounts;
   readonly coverage: CoverageStats;
   readonly places: PlaceCounts;
 };
 
-export type CitySummary = CityOverviewItem & {
-  readonly centre: LatLng;
-  readonly bbox: Bbox;
+export type RecordedSquareSummary = {
+  readonly cityId: string;
+  readonly id: string;
+  readonly status: SquareStatus;
+  readonly searchCount: number;
+  readonly accepted: number;
+  readonly submitted: number;
+  readonly duplicate: number;
+  readonly updatedAt: string;
 };
 
 export type HarvestTotals = {
@@ -60,13 +77,39 @@ export type HarvestTotals = {
   readonly squaresEmpty: number;
   readonly squaresOpen: number;
   readonly squaresSplit: number;
+  readonly squaresUntouched: number;
 };
 
-export type CitiesResponse = {
+export type NextTarget = {
+  readonly cityId: string;
+  readonly squareId: string;
+};
+
+export type MapResponse = {
   readonly generatedAt: string;
   readonly activeCityId: string | null;
+  readonly nextTarget: NextTarget | null;
   readonly totals: HarvestTotals;
-  readonly cities: readonly CityOverviewItem[];
+  readonly cities: readonly CitySummary[];
+  readonly recorded: readonly RecordedSquareSummary[];
+};
+
+/** One leaf square expanded on the client for rendering on the statewide map. */
+export type MapBlock = {
+  readonly key: string;
+  readonly cityId: string;
+  readonly cityName: string;
+  readonly id: string;
+  readonly depth: number;
+  readonly sizeM: number;
+  readonly bbox: Bbox;
+  readonly status: LeafStatus;
+  readonly isNext: boolean;
+  readonly searchCount: number;
+  readonly accepted: number;
+  readonly submitted: number;
+  readonly duplicate: number;
+  readonly updatedAt: string | null;
 };
 
 export type SearchView = {
@@ -77,29 +120,6 @@ export type SearchView = {
   readonly newInside: number;
   readonly dense: boolean;
   readonly at: string;
-};
-
-export type LeafSquareView = {
-  readonly id: string;
-  readonly depth: number;
-  readonly sizeM: number;
-  readonly bbox: Bbox;
-  readonly centre: LatLng;
-  readonly status: LeafStatus;
-  readonly isNext: boolean;
-  readonly isCentre: boolean;
-  readonly note: string | null;
-  readonly updatedAt: string | null;
-  readonly searches: readonly SearchView[];
-  readonly places: PlaceCounts;
-};
-
-export type CityDetailResponse = {
-  readonly generatedAt: string;
-  readonly city: CitySummary;
-  readonly centreSquare: string | null;
-  readonly nextSquare: string | null;
-  readonly squares: readonly LeafSquareView[];
 };
 
 export type SquarePlaceSummary = {
@@ -116,9 +136,21 @@ export type SquarePlaceSummary = {
   readonly firstSeen: string;
 };
 
-export type SquarePlacesResponse = {
+export type SquareDetailResponse = {
   readonly cityId: string;
-  readonly squareId: string;
+  readonly cityName: string;
+  readonly id: string;
+  readonly depth: number;
+  readonly sizeM: number;
+  readonly bbox: Bbox;
+  readonly centre: LatLng;
+  readonly status: LeafStatus;
+  readonly isNext: boolean;
+  readonly isCentre: boolean;
+  readonly note: string | null;
+  readonly updatedAt: string | null;
+  readonly searches: readonly SearchView[];
+  readonly counts: PlaceCounts;
   readonly places: readonly SquarePlaceSummary[];
 };
 
@@ -151,24 +183,24 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   return (await response.json()) as T; // response shape matches /app/harvest/api routes
 }
 
-export function fetchCities(signal?: AbortSignal): Promise<CitiesResponse> {
-  return getJson<CitiesResponse>("/app/harvest/api/cities", signal);
+export function fetchMap(signal?: AbortSignal): Promise<MapResponse> {
+  return getJson<MapResponse>("/app/harvest/api/map", signal);
 }
 
-export function fetchCityDetail(cityId: string, signal?: AbortSignal): Promise<CityDetailResponse> {
-  return getJson<CityDetailResponse>(`/app/harvest/api/cities/${encodeURIComponent(cityId)}`, signal);
-}
-
-export function fetchSquarePlaces(
+export function fetchSquareDetail(
   cityId: string,
   squareId: string,
   signal?: AbortSignal,
-): Promise<SquarePlacesResponse> {
+): Promise<SquareDetailResponse> {
   const params = new URLSearchParams({ square: squareId });
-  return getJson<SquarePlacesResponse>(
-    `/app/harvest/api/cities/${encodeURIComponent(cityId)}/places?${params.toString()}`,
+  return getJson<SquareDetailResponse>(
+    `/app/harvest/api/cities/${encodeURIComponent(cityId)}/square?${params.toString()}`,
     signal,
   );
+}
+
+export function blockKey(cityId: string, squareId: string): string {
+  return `${cityId}:${squareId}`;
 }
 
 export function formatSquareSize(sizeM: number): string {
