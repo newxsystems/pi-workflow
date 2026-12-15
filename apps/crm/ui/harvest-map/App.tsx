@@ -166,6 +166,7 @@ export function App() {
           <main className="workspace">
             <CityList
               cities={overview?.cities ?? []}
+              loading={overview === null && refreshing}
               selectedCityId={selectedCityId}
               onSelectCity={handleSelectCity}
             />
@@ -176,6 +177,7 @@ export function App() {
             />
             <SquarePanel
               detail={detail}
+              loading={detail === null && (refreshing || selectedCityId !== null)}
               square={selectedSquare}
               onClearSquare={() => setSelectedSquareId(null)}
             />

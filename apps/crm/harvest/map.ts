@@ -1,5 +1,6 @@
 // The CRM harvest map dashboard: bundled Leaflet UI at `/app/harvest/` and live SQLite JSON API under `/app/harvest/api/`.
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { bundleUi, defineUiRoute, jsonResponse, type AppRoute, type AppRouteContext } from "../../../src/index.ts";
 import {
   cityRecords,
@@ -38,14 +39,12 @@ type GridCounts = {
   readonly untouched: number;
 };
 
-type CitySummary = {
+type CityOverviewItem = {
   readonly id: string;
   readonly name: string;
   readonly kind: "city" | "cdp";
   readonly population: number;
   readonly landKm2: number;
-  readonly centre: LatLng;
-  readonly bbox: Bbox;
   readonly status: CityLifecycle;
   readonly started: boolean;
   readonly note: string | null;
@@ -54,6 +53,11 @@ type CitySummary = {
   readonly counts: GridCounts;
   readonly coverage: CoverageStats;
   readonly places: PlaceCounts;
+};
+
+type CitySummary = CityOverviewItem & {
+  readonly centre: LatLng;
+  readonly bbox: Bbox;
 };
 
 type SearchView = {
@@ -95,11 +99,31 @@ export function harvestMapRoute(): AppRoute {
       style: join(HERE, "../ui/harvest-map/style.css"),
     }),
     csp: {
-      imgSrc: ["https://*.basemaps.cartocdn.com", "https://tile.openstreetmap.org"],
+      imgSrc: ["https://tile.openstreetmap.org", "https://server.arcgisonline.com"],
     },
     referrerPolicy: "strict-origin-when-cross-origin",
     api: handleApi,
   });
+}
+
+function sendCompressedJson(ctx: AppRouteContext, payload: unknown): void {
+  if (ctx.response.writableEnded || ctx.response.headersSent) return;
+  const accept = ctx.request.headers["accept-encoding"];
+  const encoding = Array.isArray(accept) ? accept.join(",") : (accept ?? "");
+  if (!/\bgzip\b/i.test(encoding)) {
+    jsonResponse(ctx.response, 200, payload);
+    return;
+  }
+  const body = gzipSync(Buffer.from(JSON.stringify(payload) ?? "", "utf8"));
+  ctx.response.writeHead(200, {
+    "content-type": "application/json; charset=utf-8",
+    "content-encoding": "gzip",
+    vary: "accept-encoding",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "content-length": body.byteLength,
+  });
+  ctx.response.end(body);
 }
 
 function handleApi(ctx: AppRouteContext): void {
@@ -109,7 +133,7 @@ function handleApi(ctx: AppRouteContext): void {
   }
   const segments = ctx.subpath.split("/").filter((segment) => segment !== "");
   if (segments.length === 1 && segments[0] === "cities") {
-    jsonResponse(ctx.response, 200, buildCitiesResponse());
+    sendCompressedJson(ctx, buildCitiesResponse());
     return;
   }
   if (segments.length === 2 && segments[0] === "cities") {
@@ -123,7 +147,7 @@ function handleApi(ctx: AppRouteContext): void {
       jsonResponse(ctx.response, 404, { error: "City not found" });
       return;
     }
-    jsonResponse(ctx.response, 200, buildCityDetail(city));
+    sendCompressedJson(ctx, buildCityDetail(city));
     return;
   }
   if (segments.length === 3 && segments[0] === "cities" && segments[2] === "places") {
@@ -169,7 +193,7 @@ function buildCitiesResponse() {
   let squaresOpen = 0;
   let squaresSplit = 0;
 
-  const list: CitySummary[] = cities().map((city) => {
+  const list: CityOverviewItem[] = cities().map((city) => {
     const record = closed.get(city.id);
     const rows = byCity.get(city.id) ?? [];
     const places = placesByCity.get(city.id) ?? EMPTY_PLACES;
@@ -183,7 +207,8 @@ function buildCitiesResponse() {
     squaresEmpty += summary.counts.empty;
     squaresOpen += summary.counts.open;
     squaresSplit += summary.counts.split;
-    return summary;
+    const { centre: _centre, bbox: _bbox, ...item } = summary;
+    return item;
   });
 
   return {

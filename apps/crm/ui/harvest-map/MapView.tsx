@@ -9,36 +9,44 @@ import {
   type LeafStatus,
 } from "./types.ts";
 
-type BasemapId = "carto-light" | "carto-dark" | "osm";
+type BasemapId = "osm-light" | "osm-dark" | "esri-gray" | "esri-sat";
 
 type BasemapDef = {
   readonly label: string;
   readonly url: string;
   readonly attribution: string;
-  readonly subdomains?: string;
   readonly maxZoom: number;
+  readonly darkTiles?: boolean;
+  readonly darkOverlay?: boolean;
 };
 
 const BASEMAPS: Record<BasemapId, BasemapDef> = {
-  "carto-light": {
+  "osm-light": {
     label: "Light",
-    url: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-    attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
-    subdomains: "abcd",
-    maxZoom: 20,
-  },
-  "carto-dark": {
-    label: "Dark",
-    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-    attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
-    subdomains: "abcd",
-    maxZoom: 20,
-  },
-  osm: {
-    label: "OSM",
     url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     attribution: "&copy; OpenStreetMap contributors",
     maxZoom: 19,
+  },
+  "osm-dark": {
+    label: "Dark",
+    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attribution: "&copy; OpenStreetMap contributors",
+    maxZoom: 19,
+    darkTiles: true,
+    darkOverlay: true,
+  },
+  "esri-gray": {
+    label: "Gray",
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+    attribution: "Tiles &copy; Esri",
+    maxZoom: 16,
+  },
+  "esri-sat": {
+    label: "Satellite",
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    attribution: "Tiles &copy; Esri",
+    maxZoom: 19,
+    darkOverlay: true,
   },
 };
 
@@ -75,7 +83,7 @@ export function MapView({ detail, selectedSquareId, onSelectSquare }: Props) {
   onSelectRef.current = onSelectSquare;
 
   const [basemap, setBasemap] = useState<BasemapId>(() =>
-    window.matchMedia("(prefers-color-scheme: dark)").matches ? "carto-dark" : "carto-light",
+    window.matchMedia("(prefers-color-scheme: dark)").matches ? "osm-dark" : "osm-light",
   );
   const [visible, setVisible] = useState<StatusVisibility>(DEFAULT_VISIBILITY);
 
@@ -119,7 +127,6 @@ export function MapView({ detail, selectedSquareId, onSelectSquare }: Props) {
     const layer = L.tileLayer(spec.url, {
       attribution: spec.attribution,
       maxZoom: spec.maxZoom,
-      ...(spec.subdomains === undefined ? {} : { subdomains: spec.subdomains }),
     });
     layer.addTo(map);
     tileRef.current = layer;
@@ -143,7 +150,7 @@ export function MapView({ detail, selectedSquareId, onSelectSquare }: Props) {
     outlineLayer.clearLayers();
     if (detail === null) return;
 
-    const dark = basemap === "carto-dark";
+    const dark = BASEMAPS[basemap].darkOverlay === true;
     const { bbox } = detail.city;
     L.rectangle(
       [
@@ -207,7 +214,7 @@ export function MapView({ detail, selectedSquareId, onSelectSquare }: Props) {
   };
 
   return (
-    <div className="map-stage">
+    <div className={`map-stage ${BASEMAPS[basemap].darkTiles === true ? "map-dark-tiles" : ""}`}>
       <div ref={containerRef} className="map-canvas" />
       <div className="map-controls-top">
         <div className="map-pill-group" role="group" aria-label="Filter squares by status">
@@ -239,7 +246,7 @@ export function MapView({ detail, selectedSquareId, onSelectSquare }: Props) {
               Fit city
             </button>
           )}
-          {(["carto-light", "carto-dark", "osm"] as const).map((id) => (
+          {(["osm-light", "osm-dark", "esri-gray", "esri-sat"] as const).map((id) => (
             <button
               key={id}
               type="button"

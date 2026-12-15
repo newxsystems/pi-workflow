@@ -302,6 +302,11 @@ input {
   background: var(--bg);
 }
 
+/* Darken OpenStreetMap raster tiles only, leaving the colored square overlay and map controls untouched. */
+.map-dark-tiles .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(90%) saturate(85%);
+}
+
 .map-controls-top {
   position: absolute;
   top: 10px;

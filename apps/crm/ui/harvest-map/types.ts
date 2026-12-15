@@ -28,14 +28,12 @@ export type GridCounts = {
   readonly untouched: number;
 };
 
-export type CitySummary = {
+export type CityOverviewItem = {
   readonly id: string;
   readonly name: string;
   readonly kind: "city" | "cdp";
   readonly population: number;
   readonly landKm2: number;
-  readonly centre: LatLng;
-  readonly bbox: Bbox;
   readonly status: CityLifecycle;
   readonly started: boolean;
   readonly note: string | null;
@@ -44,6 +42,11 @@ export type CitySummary = {
   readonly counts: GridCounts;
   readonly coverage: CoverageStats;
   readonly places: PlaceCounts;
+};
+
+export type CitySummary = CityOverviewItem & {
+  readonly centre: LatLng;
+  readonly bbox: Bbox;
 };
 
 export type HarvestTotals = {
@@ -63,7 +66,7 @@ export type CitiesResponse = {
   readonly generatedAt: string;
   readonly activeCityId: string | null;
   readonly totals: HarvestTotals;
-  readonly cities: readonly CitySummary[];
+  readonly cities: readonly CityOverviewItem[];
 };
 
 export type SearchView = {

@@ -12,6 +12,7 @@ import {
 
 type Props = {
   readonly detail: CityDetailResponse | null;
+  readonly loading: boolean;
   readonly square: LeafSquareView | null;
   readonly onClearSquare: () => void;
 };
@@ -22,7 +23,7 @@ type PlacesState =
   | { readonly kind: "error"; readonly message: string }
   | { readonly kind: "loaded"; readonly items: readonly SquarePlaceSummary[] };
 
-export function SquarePanel({ detail, square, onClearSquare }: Props) {
+export function SquarePanel({ detail, loading, square, onClearSquare }: Props) {
   const [places, setPlaces] = useState<PlacesState>({ kind: "idle" });
   const cityId = detail?.city.id ?? null;
   const squareId = square?.id ?? null;
@@ -48,7 +49,7 @@ export function SquarePanel({ detail, square, onClearSquare }: Props) {
   if (detail === null) {
     return (
       <aside className="inspector">
-        <div className="empty-state">Select a city to inspect its crawl grid.</div>
+        <div className="empty-state">{loading ? "Loading city grid..." : "Select a city to inspect its crawl grid."}</div>
       </aside>
     );
   }

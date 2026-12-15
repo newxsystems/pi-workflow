@@ -1,16 +1,17 @@
 // Left sidebar listing California cities with search, status filters, coverage bars, and lead counts.
 import { useMemo, useState } from "react";
-import { totalLeads, type CitySummary } from "./types.ts";
+import { totalLeads, type CityOverviewItem } from "./types.ts";
 
 type FilterMode = "all" | "started" | "done" | "pending";
 
 type Props = {
-  readonly cities: readonly CitySummary[];
+  readonly cities: readonly CityOverviewItem[];
+  readonly loading: boolean;
   readonly selectedCityId: string | null;
   readonly onSelectCity: (cityId: string) => void;
 };
 
-export function CityList({ cities, selectedCityId, onSelectCity }: Props) {
+export function CityList({ cities, loading, selectedCityId, onSelectCity }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterMode>("all");
 
@@ -71,7 +72,9 @@ export function CityList({ cities, selectedCityId, onSelectCity }: Props) {
       </div>
 
       <div className="city-list">
-        {filtered.length === 0 ? (
+        {loading && cities.length === 0 ? (
+          <div className="empty-state">Loading cities...</div>
+        ) : filtered.length === 0 ? (
           <div className="empty-state">No matching cities.</div>
         ) : (
           filtered.map((city) => {
