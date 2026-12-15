@@ -168,5 +168,5 @@ export const harvester = defineAgent({
     submitLeads,
   ],
   reminders: true,
-  maxTurns: 300,
+  maxTurns: 600,
 });
