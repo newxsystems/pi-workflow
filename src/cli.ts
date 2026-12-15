@@ -291,6 +291,7 @@ async function serveApp(args: string[]): Promise<void> {
           ...(app.http.hostname === undefined ? {} : { hostname: app.http.hostname }),
           token,
           webhooks: [...app.webhooks],
+          routes: [...app.routes],
           ...(app.ui === undefined ? {} : { ui: app.ui }),
         });
         process.stdout.write(`Listening on ${api.url}\n`);

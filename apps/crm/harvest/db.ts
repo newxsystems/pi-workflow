@@ -26,6 +26,45 @@ export type SquareRow = {
   readonly status: SquareStatus;
   readonly searches: readonly SearchRecord[];
   readonly note: string | null;
+  readonly updatedAt: string;
+};
+
+/** One city row as the `cities` table records it when closed. */
+export type CityRecord = {
+  readonly id: string;
+  readonly status: string;
+  readonly note: string | null;
+  readonly updatedAt: string;
+};
+
+/** Compact square state used by the map overview without parsing search histories. */
+export type SquareOverviewRow = {
+  readonly cityId: string;
+  readonly id: string;
+  readonly status: SquareStatus;
+  readonly updatedAt: string;
+};
+
+/** Place counts grouped by verdict. */
+export type PlaceCounts = {
+  readonly accepted: number;
+  readonly submitted: number;
+  readonly duplicate: number;
+};
+
+/** One place inside a square, enriched from `listings` so names and links remain visible after submission. */
+export type SquarePlaceSummary = {
+  readonly placeId: string;
+  readonly name: string;
+  readonly category: string;
+  readonly verdict: Verdict;
+  readonly website: string;
+  readonly address: string;
+  readonly link: string;
+  readonly runKey: string;
+  readonly reason: string | null;
+  readonly companyId: string | null;
+  readonly firstSeen: string;
 };
 
 export type PlaceRow = {
@@ -114,13 +153,70 @@ export function finishCity(cityId: string, note: string): void {
 }
 
 export function squareRow(cityId: string, id: string): SquareRow | undefined {
-  const row = database.prepare("SELECT city_id, id, status, searches, note FROM squares WHERE city_id = ? AND id = ?").get(cityId, id);
+  const row = database
+    .prepare("SELECT city_id, id, status, searches, note, updated_at FROM squares WHERE city_id = ? AND id = ?")
+    .get(cityId, id);
   return row === undefined ? undefined : squareRowOf(row);
 }
 
 export function squaresOf(cityId: string): SquareRow[] {
-  const rows = database.prepare("SELECT city_id, id, status, searches, note FROM squares WHERE city_id = ? ORDER BY id").all(cityId);
+  const rows = database
+    .prepare("SELECT city_id, id, status, searches, note, updated_at FROM squares WHERE city_id = ? ORDER BY id")
+    .all(cityId);
   return rows.map(squareRowOf);
+}
+
+/** Every recorded city row, keyed by city id. */
+export function cityRecords(): Map<string, CityRecord> {
+  const rows = database.prepare("SELECT id, status, note, updated_at FROM cities").all();
+  const map = new Map<string, CityRecord>();
+  for (const row of rows) {
+    const id = text(row, "id");
+    map.set(id, {
+      id,
+      status: text(row, "status"),
+      note: nullableText(row, "note"),
+      updatedAt: text(row, "updated_at"),
+    });
+  }
+  return map;
+}
+
+/** Lightweight square states across every city for the map overview. */
+export function squareOverviews(): SquareOverviewRow[] {
+  const rows = database.prepare("SELECT city_id, id, status, updated_at FROM squares").all();
+  return rows.map((row) => ({
+    cityId: text(row, "city_id"),
+    id: text(row, "id"),
+    status: squareStatusOf(text(row, "status")),
+    updatedAt: text(row, "updated_at"),
+  }));
+}
+
+/** Place counts per city, grouped by verdict. */
+export function placeCountsByCity(): Map<string, PlaceCounts> {
+  const rows = database.prepare("SELECT city_id, verdict, COUNT(*) AS count FROM places GROUP BY city_id, verdict").all();
+  return groupPlaceCounts(rows, "city_id");
+}
+
+/** Place counts per square of one city, grouped by verdict. */
+export function placeCountsBySquare(cityId: string): Map<string, PlaceCounts> {
+  const rows = database
+    .prepare("SELECT square_id, verdict, COUNT(*) AS count FROM places WHERE city_id = ? GROUP BY square_id, verdict")
+    .all(cityId);
+  return groupPlaceCounts(rows, "square_id");
+}
+
+/** Places recorded in one square, joined with `listings` so details stay visible after submission. */
+export function placesOfSquare(cityId: string, squareId: string): SquarePlaceSummary[] {
+  const rows = database
+    .prepare(
+      "SELECT p.place_id, p.site_key, p.category, p.verdict, p.run_key, p.reason, p.company_id, p.first_seen, " +
+        "p.details, l.listing FROM places p LEFT JOIN listings l ON l.place_id = p.place_id " +
+        "WHERE p.city_id = ? AND p.square_id = ? ORDER BY p.first_seen DESC",
+    )
+    .all(cityId, squareId);
+  return rows.map(squarePlaceSummaryOf);
 }
 
 /** A square is stored when the agent first uses it; a second call changes nothing. */
@@ -240,7 +336,56 @@ function squareRowOf(row: Record<string, unknown>): SquareRow {
     status: squareStatusOf(text(row, "status")),
     searches: searchesOf(text(row, "searches")),
     note: nullableText(row, "note"),
+    updatedAt: text(row, "updated_at"),
   };
+}
+
+function groupPlaceCounts(rows: readonly Record<string, unknown>[], keyColumn: string): Map<string, PlaceCounts> {
+  const counts = new Map<string, { accepted: number; submitted: number; duplicate: number }>();
+  for (const row of rows) {
+    const key = text(row, keyColumn);
+    const current = counts.get(key) ?? { accepted: 0, submitted: 0, duplicate: 0 };
+    const verdict = text(row, "verdict");
+    const count = number(row, "count");
+    if (verdict === "accepted") current.accepted += count;
+    else if (verdict === "submitted") current.submitted += count;
+    else if (verdict === "duplicate") current.duplicate += count;
+    counts.set(key, current);
+  }
+  return counts;
+}
+
+function squarePlaceSummaryOf(row: Record<string, unknown>): SquarePlaceSummary {
+  const listing = listingOfRow(nullableText(row, "listing"));
+  const details = detailsOfRow(nullableText(row, "details"));
+  const siteKey = nullableText(row, "site_key");
+  const address =
+    listing?.address ||
+    [details?.street, details?.city, details?.state].filter((part): part is string => Boolean(part)).join(", ");
+  return {
+    placeId: text(row, "place_id"),
+    name: listing?.name || details?.name || siteKey || text(row, "place_id"),
+    category: text(row, "category"),
+    verdict: verdictOf(text(row, "verdict")),
+    website: listing?.website || details?.website || siteKey || "",
+    address,
+    link: listing?.link || details?.link || "",
+    runKey: text(row, "run_key"),
+    reason: nullableText(row, "reason"),
+    companyId: nullableText(row, "company_id"),
+    firstSeen: text(row, "first_seen"),
+  };
+}
+
+function listingOfRow(raw: string | null): MapsListing | null {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  return typeof parsed === "object" && parsed !== null ? (parsed as MapsListing) : null; // written by storeListing
 }
 
 function placeRowOf(row: Record<string, unknown>): PlaceRow {

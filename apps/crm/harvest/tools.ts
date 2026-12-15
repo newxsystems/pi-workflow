@@ -101,12 +101,12 @@ function text(value: JsonObject) {
 }
 
 /** The harvest's dense rule, in one place for the crawl answer, the city's searches and the depth rule. */
-function isDense(rows: number, inside: number, depth: number): boolean {
+export function isDense(rows: number, inside: number, depth: number): boolean {
   return rows >= 15 * depth && inside * 2 >= rows;
 }
 
 /** The deepest square of a city that holds its centre and has already been used. */
-function centreSquare(city: City, squares: readonly SquareRow[]): string | undefined {
+export function centreSquare(city: City, squares: readonly SquareRow[]): string | undefined {
   const start = baseSquareId(city, city.centre);
   if (start === undefined) return undefined;
   const byId = new Map(squares.map((square) => [square.id, square]));
@@ -120,7 +120,7 @@ function centreSquare(city: City, squares: readonly SquareRow[]): string | undef
 }
 
 /** The next square to work: the nearest open square with searches, else the nearest open square without one, else the nearest unused base square. */
-function nextSquare(city: City, squares: readonly SquareRow[]): string | null {
+export function nextSquare(city: City, squares: readonly SquareRow[]): string | null {
   const centre = baseRowCol(city);
   if (centre === undefined) return null;
   const ring = (id: string): number => {

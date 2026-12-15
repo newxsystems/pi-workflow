@@ -177,6 +177,9 @@ export type Execution = { id: number; runs: ExecutionRun[] };
 
 export type WorkflowInfo = { name: string; version: number; input: unknown };
 
+/** One custom app dashboard link advertised by `GET /info`. */
+export type AppRouteLink = { label: string; path: string };
+
 export class ApiError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -257,6 +260,30 @@ export function getSessionGroups(query: SessionGroupsQuery, signal?: AbortSignal
 /** The agent names that have sessions, sorted. */
 export function getAgents(signal?: AbortSignal): Promise<string[]> {
   return getJson<string[]>("/agents", signal);
+}
+
+/** Custom app route links advertised by the server's `/info` route; stays empty when unauthenticated or absent. */
+export function useAppRoutes(): AppRouteLink[] {
+  const [routes, setRoutes] = useState<AppRouteLink[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void getJson<{ routes?: unknown }>("/info", controller.signal)
+      .then((info) => {
+        if (!Array.isArray(info.routes)) return;
+        setRoutes(info.routes.filter(isAppRouteLink));
+      })
+      .catch(() => {
+        // Ignore unauthenticated or transient info errors; the main screen already surfaces login state.
+      });
+    return () => controller.abort();
+  }, []);
+  return routes;
+}
+
+function isAppRouteLink(entry: unknown): entry is AppRouteLink {
+  if (typeof entry !== "object" || entry === null) return false;
+  const item = entry as Record<string, unknown>; // checked field by field below
+  return typeof item["label"] === "string" && typeof item["path"] === "string" && item["path"].startsWith("/app/");
 }
 
 export type Polled<T> = { data?: T; error?: string; loading: boolean };

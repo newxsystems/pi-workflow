@@ -1,5 +1,6 @@
 // The viewer's shell: the session sidebar beside one of the three screens by the current route, and a plain link home.
 import { useCallback } from "react";
+import { useAppRoutes } from "./data.ts";
 import { SidebarIcon } from "./icons.tsx";
 import { useRoute } from "./router.ts";
 import { Execution } from "./screens/Execution.tsx";
@@ -10,6 +11,7 @@ import { useSidebarOpen } from "./sidebar/use-sidebar-open.ts";
 
 export function App() {
   const route = useRoute();
+  const appRoutes = useAppRoutes();
   const [sidebarOpen, setSidebarOpen] = useSidebarOpen();
   const closeSidebar = useCallback(() => setSidebarOpen(false), [setSidebarOpen]);
   return (
@@ -29,6 +31,15 @@ export function App() {
         <a className="brand" href="/ui/">
           pi-workflows
         </a>
+        {appRoutes.length > 0 && (
+          <nav className="app-nav" aria-label="App dashboards">
+            {appRoutes.map((item) => (
+              <a key={item.path} className="app-nav-link" href={item.path}>
+                {item.label}
+              </a>
+            ))}
+          </nav>
+        )}
       </header>
       <div className="app-body">
         <Sidebar open={sidebarOpen} onClose={closeSidebar} />

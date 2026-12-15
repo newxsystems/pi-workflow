@@ -150,6 +150,26 @@ pre {
   font-weight: var(--fw-strong);
   text-decoration: none;
 }
+.app-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-left: var(--s3);
+  padding-left: var(--s3);
+  border-left: 1px solid var(--line);
+}
+.app-nav-link {
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+  text-decoration: none;
+}
+.app-nav-link:hover {
+  background: var(--hover);
+  color: var(--text);
+}
 .sidebar-button {
   display: grid;
   flex: none;

@@ -4,6 +4,7 @@ import { defineApp, dockerEnvironment } from "../../src/index.ts";
 import { webUi } from "../../ui/index.ts";
 import { firstReviewer, firstWriter, formFiller, harvester, outreachReviewer, outreachWriter, RESEARCH_AGENTS } from "./agents.ts";
 import { DATA_DIR, DATABASE, MAX_AGENTS, MODELS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL, SKIP_PEAK_HOURS } from "./config.ts";
+import { harvestMapRoute } from "./harvest/map.ts";
 import { harvest } from "./harvest/schedule.ts";
 import { crmHarvest } from "./harvest/workflow.ts";
 import { lead } from "./intake.ts";
@@ -44,5 +45,6 @@ export default defineApp({
   defaultModel: RESEARCH_MODEL,
   limits: { agents: MAX_AGENTS },
   http: { port: PORT, hostname: "0.0.0.0" },
+  routes: [harvestMapRoute()],
   ui: webUi(),
 });

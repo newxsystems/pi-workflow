@@ -110,6 +110,18 @@ export type { SnapshotRecordState, SnapshotRemovalWhy } from "./engine/snapshots
 export { defineApp } from "./host/app.ts";
 export type { App, AppDefinition, AppHttp } from "./host/app.ts";
 export { serveHttp } from "./host/http.ts";
+export { bundleUi } from "./host/bundle-ui.ts";
+export type { BundleUiOptions } from "./host/bundle-ui.ts";
+export { defineRoute, defineUiRoute, jsonResponse } from "./host/routes.ts";
+export type {
+  AppRoute,
+  AppRouteContext,
+  AppRouteCsp,
+  AppRouteLink,
+  AppRouteReferrerPolicy,
+  RouteDefinition,
+  UiRouteDefinition,
+} from "./host/routes.ts";
 export { localEnvironment } from "./host/local-environment.ts";
 export { dockerEnvironment } from "./host/docker/docker-environment.ts";
 export type { DockerEnvironmentOptions } from "./host/docker/docker-environment.ts";

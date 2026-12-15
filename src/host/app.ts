@@ -9,6 +9,7 @@ import type { CodemodeOptions } from "./codemode.ts";
 import type { ScheduleDefinition } from "../triggers/schedule.ts";
 import type { WebhookDefinition } from "../triggers/webhook.ts";
 import type { WebUi } from "./http.ts";
+import { isAppRoute, type AppRoute } from "./routes.ts";
 
 /** Where the HTTP server listens; the token is read here or by `serve` from PI_WORKFLOWS_TOKEN. */
 export type AppHttp = {
@@ -26,6 +27,8 @@ export type AppDefinition = {
   readonly mcp?: McpOptions;
   readonly codemode?: CodemodeOptions;
   readonly webhooks?: readonly WebhookDefinition[];
+  /** Custom app routes and internal dashboards mounted under `/app/...`. */
+  readonly routes?: readonly AppRoute[];
   readonly schedules?: readonly ScheduleDefinition[];
   readonly models: Models;
   readonly defaultModel: ModelRef;
@@ -44,6 +47,7 @@ export type App = {
   readonly mcp?: McpOptions;
   readonly codemode?: CodemodeOptions;
   readonly webhooks: readonly WebhookDefinition[];
+  readonly routes: readonly AppRoute[];
   readonly schedules: readonly ScheduleDefinition[];
   readonly models: Models;
   readonly defaultModel: ModelRef;
@@ -64,6 +68,7 @@ export function defineApp(definition: AppDefinition): App {
       : { mcp: { lock: definition.mcp.lock, ...(definition.mcp.authFile === undefined ? {} : { authFile: definition.mcp.authFile }), servers: { ...definition.mcp.servers } } }),
     ...(definition.codemode === undefined ? {} : { codemode: { ...definition.codemode } }),
     webhooks: [...(definition.webhooks ?? [])],
+    routes: [...(definition.routes ?? [])],
     schedules: [...(definition.schedules ?? [])],
     models: definition.models,
     defaultModel: definition.defaultModel,
@@ -90,7 +95,8 @@ export function isApp(value: unknown): value is App {
   if (typeof app.environments !== "object" || app.environments === null || Array.isArray(app.environments)) return false;
   if (app.mcp !== undefined && !isMcpOptions(app.mcp)) return false;
   if (app.codemode !== undefined && !isCodemodeOptions(app.codemode)) return false;
-  if (!Array.isArray(app.webhooks) || !Array.isArray(app.schedules)) return false;
+  if (!Array.isArray(app.webhooks) || !Array.isArray(app.routes) || !Array.isArray(app.schedules)) return false;
+  if (!app.routes.every(isAppRoute)) return false;
   if (typeof app.models !== "object" || app.models === null) return false;
   if (!isModelRef(app.defaultModel)) return false;
   if (typeof app.limits !== "object" || app.limits === null) return false;

@@ -20,6 +20,7 @@ import { constantTimeTextEqual } from "../triggers/compare.ts";
 import { withTimeLimit } from "../triggers/timeout.ts";
 import type { WebhookAction, WebhookDefinition, WebhookRequest } from "../triggers/webhook.ts";
 import type { Host } from "./host.ts";
+import { appRouteLinks, checkAppRoutes, matchAppRoute, uiRouteCspHeader, type AppRoute } from "./routes.ts";
 
 /** The body limit of every request, webhooks and the API alike. */
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -46,6 +47,7 @@ export type ServeHttpOptions = {
   hostname?: string;
   token: string;
   webhooks?: readonly WebhookDefinition[];
+  routes?: readonly AppRoute[];
   ui?: WebUi;
 };
 
@@ -71,7 +73,8 @@ export type HttpServer = {
 /** Serves the API and the webhooks on one node:http server. It refuses to start without a token or with a path clash. */
 export async function serveHttp(host: Host, options: ServeHttpOptions): Promise<HttpServer> {
   const webhooks = options.webhooks ?? [];
-  checkOptions(options, webhooks);
+  const routes = options.routes ?? [];
+  checkOptions(options, webhooks, routes);
   const hostname = options.hostname ?? "127.0.0.1";
   let stopping = false;
   const sockets = new Set<Socket>();
@@ -112,7 +115,7 @@ export async function serveHttp(host: Host, options: ServeHttpOptions): Promise<
     // Both events can fire; finish completes the request exactly once, after its response is sent.
     response.once("finish", finish);
     response.once("close", finish);
-    void handle(host, options, webhooks, request, response, {
+    void handle(host, options, webhooks, routes, request, response, {
       login: () => loginCode,
       useLogin: () => {
         loginCode = undefined;
@@ -204,7 +207,11 @@ export async function serveHttp(host: Host, options: ServeHttpOptions): Promise<
   };
 }
 
-function checkOptions(options: ServeHttpOptions, webhooks: readonly WebhookDefinition[]): void {
+function checkOptions(
+  options: ServeHttpOptions,
+  webhooks: readonly WebhookDefinition[],
+  routes: readonly AppRoute[],
+): void {
   if (typeof options.token !== "string" || options.token === "") {
     throw new Error("serveHttp() needs an API token; it does not start without one");
   }
@@ -228,6 +235,7 @@ function checkOptions(options: ServeHttpOptions, webhooks: readonly WebhookDefin
       throw new Error(`Webhook path "${webhook.path}" collides with the API`);
     }
   }
+  checkAppRoutes(routes);
 }
 
 /** Whether a path is one of the API's own routes or below one. */
@@ -246,6 +254,8 @@ function apiPath(path: string): boolean {
     path.startsWith("/workspaces/") ||
     path === "/ui" ||
     path.startsWith("/ui/") ||
+    path === "/app" ||
+    path.startsWith("/app/") ||
     path.startsWith("/workflows/") ||
     path.startsWith("/runs/") ||
     path.startsWith("/sessions/")
@@ -266,6 +276,7 @@ async function handle(
   host: Host,
   options: ServeHttpOptions,
   webhooks: readonly WebhookDefinition[],
+  routes: readonly AppRoute[],
   request: IncomingMessage,
   response: ServerResponse,
   ui: UiState,
@@ -294,6 +305,11 @@ async function handle(
   }
   if (path === "/ui" || path.startsWith("/ui/")) {
     await serveUi(options, ui, request, response, url);
+    return;
+  }
+  const matchedRoute = matchAppRoute(routes, path);
+  if (matchedRoute !== undefined) {
+    await serveAppRoute(host, options, ui, matchedRoute.route, matchedRoute.subpath, request, response, url);
     return;
   }
   if (path === "/health") {
@@ -327,7 +343,85 @@ async function handle(
     sendError(response, 401, "Unauthorized");
     return;
   }
-  await serveApi(host, request, response, url, segments, ui);
+  await serveApi(host, routes, request, response, url, segments, ui);
+}
+
+/** Serves one app-mounted route under `/app/...`, enforcing the host's Bearer token and UI cookie rules. */
+async function serveAppRoute(
+  host: Host,
+  options: ServeHttpOptions,
+  ui: UiState,
+  route: AppRoute,
+  subpath: string,
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+): Promise<void> {
+  const bearer = authorized(request.headers, options.token);
+  const cookie = ui.isCookie(request.headers);
+  const isRead = request.method === "GET" || request.method === "HEAD";
+  if (route.kind === "handler") {
+    if (!bearer && !(route.auth === "read" && cookie && isRead)) {
+      sendError(response, 401, "Unauthorized");
+      return;
+    }
+    await route.handle({ host, request, response, url, subpath });
+    if (!response.writableEnded && !response.headersSent) sendError(response, 404, "Not found");
+    return;
+  }
+  if (subpath === "/api" || subpath.startsWith("/api/")) {
+    if (!bearer && !(cookie && isRead)) {
+      sendError(response, 401, "Unauthorized");
+      return;
+    }
+    if (route.api === undefined) {
+      sendError(response, 404, "Not found");
+      return;
+    }
+    await route.api({ host, request, response, url, subpath: subpath.slice("/api".length) });
+    if (!response.writableEnded && !response.headersSent) sendError(response, 404, "Not found");
+    return;
+  }
+  if (request.method !== "GET") {
+    sendError(response, 405, "Method not allowed");
+    return;
+  }
+  if (subpath === "") {
+    routeUiHeaders(response, route, "text/plain; charset=utf-8", "no-store");
+    response.writeHead(303, { location: `${route.path}/${url.search}`, "content-length": 0 });
+    response.end();
+    return;
+  }
+  const key = subpath.slice(1);
+  const asset = route.ui.assets.get(key);
+  if (asset !== undefined) {
+    routeUiHeaders(response, route, asset.type, "public, max-age=31536000, immutable");
+    response.writeHead(200, { "content-length": asset.body.byteLength });
+    response.end(asset.body);
+    return;
+  }
+  if (subpath.startsWith("/assets/")) {
+    sendError(response, 404, "Not found");
+    return;
+  }
+  const page = Buffer.from(route.ui.page, "utf8");
+  routeUiHeaders(response, route, "text/html; charset=utf-8", "no-store");
+  response.writeHead(200, { "content-length": page.byteLength });
+  response.end(page);
+}
+
+/** Security headers for one mounted dashboard UI, allowing only its declared extra CSP sources and referrer policy. */
+function routeUiHeaders(
+  response: ServerResponse,
+  route: Extract<AppRoute, { kind: "ui" }>,
+  type: string,
+  cache: string,
+): void {
+  response.setHeader("content-security-policy", uiRouteCspHeader(route.csp));
+  response.setHeader("x-content-type-options", "nosniff");
+  response.setHeader("referrer-policy", route.referrerPolicy ?? "no-referrer");
+  response.setHeader("content-type", type);
+  response.setHeader("cache-control", cache);
 }
 
 /** The one write route the web UI may invoke with its session cookie. */
@@ -496,6 +590,7 @@ function authorized(headers: IncomingHttpHeaders, token: string): boolean {
 
 async function serveApi(
   host: Host,
+  routes: readonly AppRoute[],
   request: IncomingMessage,
   response: ServerResponse,
   url: URL,
@@ -538,7 +633,11 @@ async function serveApi(
   if (segments[0] === "info" && segments.length === 1) {
     if (!method(request, response, "GET")) return;
     // Info always answers, also while the index starts or is unavailable.
-    sendJson(response, 200, { ...(await host.search.info()), mcp: host.mcpServers() });
+    sendJson(response, 200, {
+      ...(await host.search.info()),
+      mcp: host.mcpServers(),
+      routes: appRouteLinks(routes),
+    });
     return;
   }
   if (segments[0] === "workspaces") {
