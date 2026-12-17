@@ -45,13 +45,32 @@ export const DEFAULT_GAPS: SendGaps = {
   secondContactDays: 14,
 };
 
-/** The write gate from the old source: activated, still in the pipeline, research finished and reviewed. */
-export function canWrite(company: Company): boolean {
-  return company.outreach === "ACTIVE"
-    && company.doNotContact !== true
+/** Still in the pipeline, may be contacted, research finished and reviewed: everything but the outreach switch. */
+export function outreachReady(company: Company): boolean {
+  return company.doNotContact !== true
     && company.researchComplete === true
     && Number(company.signalsToConfirm ?? 0) === 0
     && WRITABLE_STAGES.has(String(company.stage ?? ""));
+}
+
+/** The strict gate: ready and switched on. Sending a form a person approved still needs this. */
+export function canWrite(company: Company): boolean {
+  return company.outreach === "ACTIVE" && outreachReady(company);
+}
+
+/**
+ * The write gate. A ready lead whose switch is still OFF and that never had an outbound message is switched on by the
+ * writer itself (owner, 2026-12-17: no manual switch-on). OFF after a message means a person or rule X1 turned it
+ * off; PAUSED, PARKED, FROZEN and DONE always stop it.
+ */
+export function mayWrite(company: Company, touches: readonly Touch[]): boolean {
+  if (company.outreach === "ACTIVE") return outreachReady(company);
+  return (company.outreach ?? "OFF") === "OFF" && neverWritten(touches) && outreachReady(company);
+}
+
+/** True when the company has no outbound message of any status: the switch was never on. */
+export function neverWritten(touches: readonly Touch[]): boolean {
+  return !touches.some((touch) => touch.direction === "OUTBOUND");
 }
 
 /** A contact form is company-level: the message addresses the business, not a person. */

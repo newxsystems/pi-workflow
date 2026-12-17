@@ -7,7 +7,7 @@ import { loadChannels, loadChannelsFor, loadCompany, loadOutreachCompanies, load
 import type { Company, ResearchRow, Signal, Touch } from "../twenty/types.ts";
 import type { Draft, Review } from "../schemas.ts";
 import { KIT, kitFor, momentOf, type BusinessType, type HarmLevel, type LeadKit, type Moment } from "./kit.ts";
-import { canWrite, chooseChannel, dueMessages, formChannel, transportOf } from "./rules.ts";
+import { chooseChannel, dueMessages, formChannel, mayWrite, outreachReady, transportOf } from "./rules.ts";
 
 const KIT_VERSION = `${KIT.version} (${KIT.kitUpdated})`;
 
@@ -349,7 +349,7 @@ export async function readWrite(client: TwentyClient, selector: WriteSelector): 
     history,
     ...(existing === undefined ? {} : { existingId: existing.id }),
     ...(channel === null ? { missingChannel: true } : {}),
-    ...(canWrite(company) ? {} : { notReady: true }),
+    ...(mayWrite(company, touches) ? {} : { notReady: true }),
   };
 }
 
@@ -372,8 +372,10 @@ export async function writeTouch(client: TwentyClient, input: WriteTouchInput): 
   const transport = input.kind === "form" ? "FORM" : channel === undefined ? "EMAIL" : transportOf(channel.channelType);
   const existing = existingTouch(touches, input, transport);
   if (existing !== undefined) return { id: existing.id, created: false };
-  const allowed = canWrite(company);
+  const allowed = mayWrite(company, touches);
   const status = allowed ? input.status : "CANCELLED";
+  // Switched on before the Touch exists: an OFF lead with a message would read as switched off by a person.
+  if (allowed && company.outreach !== "ACTIVE") await client.update("Company", company.id, { outreach: "ACTIVE" });
   const fields = input.draft;
   const detail = input.review === null
     ? ""
@@ -427,7 +429,7 @@ export async function markNotAFit(client: TwentyClient, companyId: string): Prom
 /** Every write due now, oldest company first; a form and an email on one company are separate items. */
 export async function listOpenWrites(client: TwentyClient, signal?: AbortSignal): Promise<WriteStart[]> {
   signal?.throwIfAborted();
-  const companies = (await loadOutreachCompanies(client)).filter(canWrite);
+  const companies = (await loadOutreachCompanies(client)).filter(outreachReady);
   if (companies.length === 0) return [];
   // One request per collection for every company, not three per company: the client serializes every request of the
   // process at 80 a minute, so 18 companies already took longer than this poll's own 120 s limit.
@@ -444,6 +446,7 @@ export async function listOpenWrites(client: TwentyClient, signal?: AbortSignal)
     const companyPeople = people.filter((person) => person.companyId === company.id);
     const companyChannels = channels.filter((channel) => channel.companyId === company.id);
     const companyTouches = touches.filter((touch) => touch.companyId === company.id);
+    if (!mayWrite(company, companyTouches)) continue;
     const due = dueMessages({ company, people: companyPeople, channels: companyChannels, touches: companyTouches, today: day });
     if (due === null) continue;
     const selector: WriteSelector = {

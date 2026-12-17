@@ -385,7 +385,7 @@ export const outreachWrite = defineWorkflow({
     try {
       task = await ctx.step("read-write", () => readWrite(TWENTY, selector));
       if (task.existingId !== undefined) return { skipped: true, touchId: task.existingId, reason: "a message for this person and number already exists" };
-      if (task.notReady === true) return { skipped: true, reason: "the lead is not activated, not researched, or has signals to confirm" };
+      if (task.notReady === true) return { skipped: true, reason: "the lead is switched off, not researched, or has signals to confirm" };
       if (task.missingChannel === true || task.channel.id === "") {
         const review: Review = {
           verdict: "BLOCK",

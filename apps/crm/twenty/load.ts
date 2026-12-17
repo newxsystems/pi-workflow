@@ -1,4 +1,5 @@
 // Reading companies, research rows, signals, channels, people and one complete lead from Twenty.
+import { WRITABLE_STAGES } from "../outreach/rules.ts";
 import { researchPlan } from "../rules.ts";
 import type { TwentyClient } from "./client.ts";
 import { asArray, asObject, booleanField, numberField, stringField, type JsonObject } from "./json.ts";
@@ -217,12 +218,16 @@ export async function loadTouch(client: TwentyClient, id: string): Promise<Touch
   return rows[0] === undefined ? null : touchOf(rows[0]);
 }
 
-/** Companies that may receive outreach: active and not do-not-contact. The write gate is checked in code. */
+/**
+ * Companies that may receive outreach: not do-not-contact, at a writable stage, and switched on or still OFF (the
+ * writer switches a never-written OFF lead on itself). The write gate is checked in code.
+ */
 export async function loadOutreachCompanies(client: TwentyClient): Promise<Company[]> {
   const rows = await client.listAll("companies", "Company", COMPANY_FIELDS, {
     and: [
       { or: [{ doNotContact: { eq: false } }, { doNotContact: { is: "NULL" } }] },
-      { outreach: { eq: "ACTIVE" } },
+      { outreach: { in: ["ACTIVE", "OFF"] } },
+      { stage: { in: [...WRITABLE_STAGES] } },
     ],
   });
   return rows.map(companyOf);
