@@ -31,10 +31,10 @@ export const DATABASE = join(DATA_DIR, "crm.sqlite");
 /** The harvest's own small database; its tools read and write it, not the engine's. */
 export const HARVEST_DATABASE = join(DATA_DIR, "harvest.sqlite");
 export const RESEARCH_MODEL = modelRef((process.env["RESEARCH_MODEL"] ?? "opencode-go/deepseek-v4.1-flash").trim());
-/** The outreach writers' and reviewers' model (owner, 2026-12-12): Muse Ember 1.1 Free unless WRITE_MODEL names another. */
-export const WRITE_MODEL = modelRef((process.env["WRITE_MODEL"] ?? "opencode-go/muse-ember-1.1-free").trim());
-/** The contact-form agent's model (owner, 2026-12-12): Muse Ember 1.1 Free unless FORM_MODEL names another. */
-export const FORM_MODEL = modelRef((process.env["FORM_MODEL"] ?? "opencode-go/muse-ember-1.1-free").trim());
+/** The outreach writers' and reviewers' model (owner, 2026-12-17: Muse is gone from OpenCode Go): DeepSeek V4.1 Flash unless WRITE_MODEL names another. */
+export const WRITE_MODEL = modelRef((process.env["WRITE_MODEL"] ?? "opencode-go/deepseek-v4.1-flash").trim());
+/** The contact-form agent's model (owner, 2026-12-17: Muse is gone from OpenCode Go): DeepSeek V4.1 Flash unless FORM_MODEL names another. */
+export const FORM_MODEL = modelRef((process.env["FORM_MODEL"] ?? "opencode-go/deepseek-v4.1-flash").trim());
 /** The harvester's fixed model (owner, 2026-12-10): the app's environment may set RESEARCH_MODEL to another one. */
 export const HARVEST_MODEL: ModelRef = { provider: "opencode-go", modelId: "deepseek-v4.1-flash" };
 
