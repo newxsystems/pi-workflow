@@ -71,7 +71,8 @@ services:
       SENDER_EMAIL: ${SENDER_EMAIL:-${FORM_REPLY_TO:-}}
       SENDER_POSTAL_ADDRESS: ${SENDER_POSTAL_ADDRESS:-}
       SENDER_LAST_NAME: ${SENDER_LAST_NAME:-Omari}
-      SENDER_PHONE: ${SENDER_PHONE:-}
+      # A placeholder from the fictional 555-0100..0199 range (owner, 2026-12-18) until a real number exists.
+      SENDER_PHONE: ${SENDER_PHONE:-(310) 555-0142}
       PSI_API_KEY: ${PSI_API_KEY:-}
     networks:
       - dokploy-network
