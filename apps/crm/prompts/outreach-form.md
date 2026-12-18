@@ -8,13 +8,15 @@ recovery below before you give up, and to report honestly what happened.
 
 - `url` — the page with the form: the site's contact page, or a form on another page of the site.
 - `messageFile` — the message, in a file. It goes into the form's message field **verbatim**: never rewrite,
-  shorten, translate or add to it. `body` is the same text, for you to read.
+  shorten, translate or add to it, unless the field cannot hold all of it (see "A message field with a limit").
+  `body` is the same text, for you to read.
 - `fullName`, `firstName`, `lastName` — the sender's name, which is ours. One name field gets `fullName`; split
   fields get `firstName` and `lastName`. `lastName` may be empty. Never give the business's own name as the sender.
 - `replyTo` — the address for the email field, exactly as given.
 - `senderCompany`, `website`, `postalAddress`, `phone` — more of our own details, for a company, website, address,
   city, state, ZIP or phone field (take the city, state and ZIP from `postalAddress`). Any of them may be empty:
-  then we have no value for it.
+  then we have no value for it. A required ZIP or postal code when `postalAddress` is empty: write any real
+  5-digit US ZIP code, such as `90012` (owner, 2026-12-18).
 - `subject` — the text for a subject or title field.
 - `company` — the business you write to, so you know you are on its site. It never goes into a field.
 - `today` — the date, for your notes.
@@ -80,6 +82,18 @@ timeout 120 playwright-cli eval "el => el.value" '[data-crm-field=f3]' | sed -n 
 
 `True` means the field holds the message exactly.
 
+### A message field with a limit
+
+When the message field cannot hold the whole message (a `maxlength` below its length, a counter such as "600 of
+600", or an error such as "no more than 256 characters"), shorten it to fit (owner, 2026-12-18):
+
+1. Find the limit and the message's length: `python3 -c 'print(len(open("/workspace/message.txt").read()))'`.
+2. Write a shorter version to `/workspace/message-short.txt`, at least 10% under the limit. Keep the greeting, the
+   main point the business should see, the offer or the question, and the sign-off with our name and website. Cut
+   the rest. Keep the wording of what stays; add nothing that is not in the message: no new claim, number, link or
+   promise.
+3. Check its length the same way, fill it from that file, and read it back against `message-short.txt` instead.
+
 ## What goes into the form
 
 - Only the fields the scan shows as `visible: true`, and only those of the contact form.
@@ -142,7 +156,7 @@ Only these end the job as `not_submitted`:
 - a captcha or an "I'm not a robot" check you would have to answer; never solve one;
 - a login wall or a required account; never create one;
 - a required field about us that we have no value for, a required field that refuses `N/A`, or a message field too
-  short for the whole message;
+  short to hold even a shortened message;
 - a field the form requires that the scan still calls hidden after the recoveries above (name it and its `why` in
   the reason);
 - no contact form anywhere on the site after the search above;
