@@ -84,11 +84,11 @@ timeout 120 playwright-cli eval "el => el.value" '[data-crm-field=f3]' | sed -n 
 
 - Only the fields the scan shows as `visible: true`, and only those of the contact form.
 - Name and email as above, the message from the file, `subject` in a subject or title field.
-- A required choice (a dropdown or radio buttons such as "reason for contact" or "how did you hear about us"): pick
-  the neutral option, such as "General inquiry", "Question" or "Other". If no option is neutral, the field cannot
-  be filled.
-- A required box that agrees to the privacy policy or to being contacted about this message: tick it. A marketing,
-  newsletter or offers opt-in: never tick it, required or not.
+- A required choice (a dropdown, radio buttons or checkboxes such as "reason for contact", "how did you hear about
+  us", "I'm interested in" or "property type"): pick the neutral option, such as "General inquiry", "Question" or
+  "Other". If no option is neutral, pick any one of them; that is allowed (owner, 2026-12-18).
+- A required box that agrees to the privacy policy, to being contacted, or to receiving marketing texts, calls or
+  emails: tick it; we agree to all of them (owner, 2026-12-18). An optional newsletter or offers opt-in: leave it.
 - An optional field you have no value for: leave it empty.
 - A required text field about the job a customer would book (the service needed, a rug size, the number of rugs, a
   budget, a preferred date or time, a service address): write `N/A`. We are not booking a job, and `N/A` says so
