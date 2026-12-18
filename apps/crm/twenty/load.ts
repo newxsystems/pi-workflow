@@ -16,7 +16,7 @@ export const CHANNEL_FIELDS = "id companyId personId channelType value source st
 export const PERSON_FIELDS = "id companyId name { firstName lastName } jobTitle nameSource outreach rank";
 export const TOUCH_FIELDS =
   "id companyId personId contactChannelId direction status transport life messageNumber angle signalUsed subject body factUsed ask give evidenceRefs " +
-  "approvedAt blockedReason evidenceFiles promptVersion sentAt dueAt updatedAt";
+  "approvedAt approvedById keeperNote blockedReason evidenceFiles promptVersion sentAt dueAt updatedAt";
 
 const ID_BATCH = 50;
 
@@ -128,6 +128,8 @@ function touchOf(row: JsonObject): Touch {
     sentAt: stringField(row, "sentAt"),
     dueAt: stringField(row, "dueAt"),
     approvedAt: stringField(row, "approvedAt"),
+    approvedById: stringField(row, "approvedById"),
+    keeperNote: stringField(row, "keeperNote"),
     blockedReason: stringField(row, "blockedReason"),
     evidenceFiles: stringField(row, "evidenceFiles"),
     promptVersion: stringField(row, "promptVersion"),

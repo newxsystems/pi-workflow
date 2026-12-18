@@ -60,6 +60,8 @@ services:
       GMAPS_IMAGE: ${GMAPS_IMAGE-gosom/google-maps-scraper:v1.30.1}
       SKIP_PEAK_HOURS: ${SKIP_PEAK_HOURS:-false}
       FORM_REPLY_TO: ${FORM_REPLY_TO:-}
+      # The "Review agent" workspace member of the production Twenty (owner, 2026-12-18); set it to "" to approve by hand.
+      FORM_AUTO_APPROVER_ID: ${FORM_AUTO_APPROVER_ID-fba525f1-5ba2-426b-b6bf-08b85ff80bcf}
       FORM_MAX_ACTIVE: ${FORM_MAX_ACTIVE:-1}
       FORM_PER_HOUR: ${FORM_PER_HOUR:-4}
       FORM_QUIET_HOURS: ${FORM_QUIET_HOURS-00:00-08:00}

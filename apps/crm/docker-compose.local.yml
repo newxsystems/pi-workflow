@@ -9,6 +9,8 @@ services:
     environment:
       TWENTY_API_URL: http://host.docker.internal:3020
       TWENTY_APP_URL: http://localhost:3020
+      # The production approver does not exist in the local Twenty: local forms wait for a person.
+      FORM_AUTO_APPROVER_ID: ""
 
 networks:
   dokploy-network:

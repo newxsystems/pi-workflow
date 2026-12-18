@@ -1,12 +1,12 @@
-// One approved contact form: the gate, the task the agent sees, and the write-back to Twenty.
+// One approved contact form: the form queue and its auto-approval, the task the agent sees, and the write-back to Twenty.
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { DATA_DIR, EVIDENCE_DIR, FORM_MESSAGE_FILE, FORM_REPLY_TO, FORM_SUBJECT, SENDER_NAME } from "../config.ts";
+import { DATA_DIR, EVIDENCE_DIR, FORM_AUTO_APPROVER_ID, FORM_MESSAGE_FILE, FORM_REPLY_TO, FORM_SUBJECT, SENDER_NAME } from "../config.ts";
 import { canWrite, formChannel } from "./rules.ts";
 import type { TwentyClient } from "../twenty/client.ts";
 import type { JsonObject } from "../twenty/json.ts";
 import { loadChannels, loadChannelsFor, loadCompany, loadOutreachCompanies, loadTouch, loadTouchesFor, today } from "../twenty/load.ts";
-import type { Company } from "../twenty/types.ts";
+import type { Channel, Company, Touch } from "../twenty/types.ts";
 import type { FormResult } from "../schemas.ts";
 
 const FORM_TRANSPORT = "FORM";
@@ -50,42 +50,99 @@ function time(value: string | null): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/** The forms a person approved and left queued, oldest first. Only the form workflow writes a form touch. */
-export async function listOpenForms(client: TwentyClient, signal?: AbortSignal): Promise<OpenForm[]> {
+/** What the form poll sees: queued forms to submit, approvals still on their way, and drafts nobody approved yet. */
+export type FormQueue = {
+  /** One approved, queued form per company, oldest first. */
+  readonly forms: OpenForm[];
+  /** Form touches approved and not sent yet, queued or waiting for Twenty's rule A1: each takes a place in the hour. */
+  readonly approved: string[];
+  /** Reviewer-passed form drafts nobody approved, one per company with nothing approved, oldest first. */
+  readonly drafts: string[];
+};
+
+/** A form touch on this company's usable contact-form channel. */
+function onFormChannel(touch: Touch, channels: readonly Channel[]): boolean {
+  return touch.direction === "OUTBOUND" &&
+    touch.transport === FORM_TRANSPORT &&
+    touch.contactChannelId !== null &&
+    channels.some((channel) => channel.id === touch.contactChannelId && channel.usable === true && channel.channelType === FORM_CHANNEL);
+}
+
+/**
+ * A draft the reviewer passed: the write workflow saves DRAFT only on a PASS, BLOCKED otherwise. Written by the engine,
+ * with a message, and not refused by the keeper before (a keeper note stops it from being approved again every tick).
+ */
+function reviewedDraft(touch: Touch): boolean {
+  return touch.status === "DRAFT" &&
+    touch.approvedById === null &&
+    touch.promptVersion !== null &&
+    (touch.keeperNote ?? "").trim() === "" &&
+    (touch.body ?? "").trim() !== "";
+}
+
+const oldest = (left: Touch, right: Touch): number =>
+  time(left.dueAt ?? left.updatedAt) - time(right.dueAt ?? right.updatedAt) || left.id.localeCompare(right.id);
+
+/** The form queue of every writable company. Only the form workflow writes a form touch's result. */
+export async function listOpenForms(client: TwentyClient, signal?: AbortSignal): Promise<FormQueue> {
   signal?.throwIfAborted();
-  if (FORM_REPLY_TO === "") return [];
+  const empty: FormQueue = { forms: [], approved: [], drafts: [] };
+  if (FORM_REPLY_TO === "") return empty;
   const companies = (await loadOutreachCompanies(client)).filter(canWrite);
-  if (companies.length === 0) return [];
+  if (companies.length === 0) return empty;
   // One request per collection for every company: this poll shares the process's 80-requests-a-minute queue with
   // the write poll, so a load per company would time both of them out.
   const ids = companies.map((company) => company.id);
   const [touches, channels] = await Promise.all([loadTouchesFor(client, ids), loadChannelsFor(client, ids)]);
   signal?.throwIfAborted();
   const forms: OpenForm[] = [];
+  const approved: string[] = [];
+  const drafts: Touch[] = [];
   for (const company of companies) {
     const companyChannels = channels.filter((channel) => channel.companyId === company.id);
     if (formChannel(companyChannels) === undefined) continue;
-    const due = touches
-      .filter(
-        (touch) =>
-          touch.companyId === company.id &&
-          touch.direction === "OUTBOUND" &&
-          touch.status === "QUEUED" &&
-          touch.transport === FORM_TRANSPORT &&
-          touch.approvedAt !== null &&
-          touch.contactChannelId !== null &&
-          companyChannels.some((channel) => channel.id === touch.contactChannelId && channel.usable === true && channel.channelType === FORM_CHANNEL),
-      )
-      .sort((left, right) => time(left.dueAt) - time(right.dueAt) || left.id.localeCompare(right.id))[0];
-    if (due === undefined) continue;
-    forms.push({
-      touchId: due.id,
-      companyId: company.id,
-      companyName: company.name ?? "Unnamed company",
-      dueAt: time(due.dueAt ?? due.updatedAt),
-    });
+    const companyForms = touches.filter((touch) => touch.companyId === company.id && onFormChannel(touch, companyChannels));
+    const pending = companyForms.filter(
+      (touch) => touch.approvedById !== null && touch.sentAt === null && (touch.status === "DRAFT" || touch.status === "QUEUED"),
+    );
+    approved.push(...pending.map((touch) => touch.id));
+    const due = companyForms
+      .filter((touch) => touch.status === "QUEUED" && touch.approvedAt !== null)
+      .sort(oldest)[0];
+    if (due !== undefined) {
+      forms.push({
+        touchId: due.id,
+        companyId: company.id,
+        companyName: company.name ?? "Unnamed company",
+        dueAt: time(due.dueAt ?? due.updatedAt),
+      });
+    }
+    // One form at a time per company: nothing new is approved while one is approved, queued or being sent.
+    if (pending.length > 0 || companyForms.some((touch) => touch.status === "SENDING")) continue;
+    const draft = companyForms.filter(reviewedDraft).sort(oldest)[0];
+    if (draft !== undefined) drafts.push(draft);
   }
-  return forms.sort((left, right) => left.dueAt - right.dueAt || left.touchId.localeCompare(right.touchId));
+  return {
+    forms: forms.sort((left, right) => left.dueAt - right.dueAt || left.touchId.localeCompare(right.touchId)),
+    approved,
+    drafts: drafts.sort(oldest).map((touch) => touch.id),
+  };
+}
+
+/**
+ * Approves reviewer-passed drafts as FORM_AUTO_APPROVER_ID. Twenty's rule A1 then runs its checks, stamps the approval
+ * and queues the touch, so the next poll submits it. A failed approval is left for the next poll.
+ */
+export async function approveDrafts(client: TwentyClient, touchIds: readonly string[], signal?: AbortSignal): Promise<void> {
+  if (FORM_AUTO_APPROVER_ID === "") return;
+  for (const touchId of touchIds) {
+    signal?.throwIfAborted();
+    try {
+      await client.update("Touch", touchId, { approvedById: FORM_AUTO_APPROVER_ID });
+    } catch (error) {
+      console.warn(`form auto-approval of touch ${touchId} failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 }
 
 export async function readForm(client: TwentyClient, touchId: string): Promise<FormTask> {

@@ -109,6 +109,10 @@ export type Touch = {
   readonly sentAt: string | null;
   readonly dueAt: string | null;
   readonly approvedAt: string | null;
+  /** The workspace member who approved it; Twenty's rule A1 then stamps approvedAt and queues it. */
+  readonly approvedById: string | null;
+  /** Why Twenty's keeper refused or changed it; empty when it had nothing to say. */
+  readonly keeperNote: string | null;
   readonly blockedReason: string | null;
   readonly evidenceFiles: string | null;
   readonly updatedAt: string | null;
