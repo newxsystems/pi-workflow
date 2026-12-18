@@ -5,7 +5,6 @@ import { webUi } from "../../ui/index.ts";
 import { firstReviewer, firstWriter, formFiller, harvester, outreachReviewer, outreachWriter, RESEARCH_AGENTS } from "./agents.ts";
 import { DATA_DIR, DATABASE, MAX_AGENTS, MODELS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL, SKIP_PEAK_HOURS } from "./config.ts";
 import { harvestMapRoute } from "./harvest/map.ts";
-import { harvest } from "./harvest/schedule.ts";
 import { crmHarvest } from "./harvest/workflow.ts";
 import { lead } from "./intake.ts";
 import { formIntake } from "./outreach/form-schedule.ts";
@@ -35,11 +34,10 @@ export default defineApp({
       keepDays: 7,
     }),
   },
-  // The harvest always runs and ignores DeepSeek's peak prices; code mode is on for the whole host.
-  schedules: [
-    ...[lead, formIntake, writeIntake].map((schedule) => skipWhenLimited(skipPeakHours(schedule, SKIP_PEAK_HOURS))),
-    skipWhenLimited(harvest),
-  ],
+  // The harvest is paused (owner, 2026-12-18): its schedule (`harvest/schedule.ts`, which ignores DeepSeek's peak
+  // prices) is left out, so no new harvest starts. Add `skipWhenLimited(harvest)` back here to resume it.
+  // Code mode is on for the whole host.
+  schedules: [lead, formIntake, writeIntake].map((schedule) => skipWhenLimited(skipPeakHours(schedule, SKIP_PEAK_HOURS))),
   codemode: {},
   models: MODELS,
   defaultModel: RESEARCH_MODEL,
