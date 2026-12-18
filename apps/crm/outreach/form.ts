@@ -64,8 +64,13 @@ export const outreachForm = defineWorkflow({
       }
       return writeForm(TWENTY, task, outcome, evidence);
     }, TWENTY_RETRY);
+    ctx.tag({ outcome: outcome.outcome });
     // The Touch is recorded; the run still fails, so the agent's failure shows in the run list.
     if (failure !== undefined) throw failure;
+    // A form that did not go through fails the run too, with the agent's reason, so it is red in the run list.
+    if (outcome.outcome !== "submitted") {
+      throw new Error(`form ${outcome.outcome.replace("_", " ")}: ${outcome.reason || "no reason given"}`);
+    }
     return written;
   },
 });
@@ -85,6 +90,10 @@ function promptFor(task: ReadyForm): string {
       firstName: task.firstName,
       lastName: task.lastName,
       replyTo: task.replyTo,
+      senderCompany: task.senderCompany,
+      website: task.website,
+      postalAddress: task.postalAddress,
+      phone: task.phone,
       subject: task.subject,
       messageFile: task.messageFile,
       body: task.body,

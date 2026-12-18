@@ -1,7 +1,20 @@
 // One approved contact form: the form queue and its auto-approval, the task the agent sees, and the write-back to Twenty.
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { DATA_DIR, EVIDENCE_DIR, FORM_AUTO_APPROVER_ID, FORM_MESSAGE_FILE, FORM_REPLY_TO, FORM_SUBJECT, SENDER_NAME } from "../config.ts";
+import {
+  DATA_DIR,
+  EVIDENCE_DIR,
+  FORM_AUTO_APPROVER_ID,
+  FORM_MESSAGE_FILE,
+  FORM_REPLY_TO,
+  FORM_SUBJECT,
+  SENDER_COMPANY,
+  SENDER_LAST_NAME,
+  SENDER_NAME,
+  SENDER_PHONE,
+  SENDER_POSTAL_ADDRESS,
+  SENDER_WEBSITE,
+} from "../config.ts";
 import { canWrite, formChannel } from "./rules.ts";
 import type { TwentyClient } from "../twenty/client.ts";
 import type { JsonObject } from "../twenty/json.ts";
@@ -27,14 +40,19 @@ export type FormTask =
       readonly firstName: string;
       readonly lastName: string;
       readonly replyTo: string;
+      readonly senderCompany: string;
+      readonly website: string;
+      readonly postalAddress: string;
+      readonly phone: string;
       readonly subject: string;
       readonly today: string;
     };
 
-/** The sender's name as split name fields want it: the first word, then the rest (empty for a single name). */
-function senderNames(name: string): { firstName: string; lastName: string } {
+/** The sender's name as split name fields want it: the first word, then the rest, or SENDER_LAST_NAME when it is set. */
+function senderNames(name: string, lastName: string): { fullName: string; firstName: string; lastName: string } {
   const [firstName = "", ...rest] = name.split(/\s+/).filter((part) => part !== "");
-  return { firstName, lastName: rest.join(" ") };
+  if (lastName === "") return { fullName: name, firstName, lastName: rest.join(" ") };
+  return { fullName: `${name} ${lastName}`, firstName, lastName: [...rest, lastName].join(" ") };
 }
 
 export type OpenForm = {
@@ -175,9 +193,12 @@ export async function readForm(client: TwentyClient, touchId: string): Promise<F
     url: channel.value,
     body,
     messageFile: FORM_MESSAGE_FILE,
-    fullName: SENDER_NAME,
-    ...senderNames(SENDER_NAME),
+    ...senderNames(SENDER_NAME, SENDER_LAST_NAME),
     replyTo: FORM_REPLY_TO,
+    senderCompany: SENDER_COMPANY,
+    website: SENDER_WEBSITE,
+    postalAddress: SENDER_POSTAL_ADDRESS,
+    phone: SENDER_PHONE,
     subject: FORM_SUBJECT,
     today: today(),
   };

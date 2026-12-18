@@ -12,6 +12,9 @@ recovery below before you give up, and to report honestly what happened.
 - `fullName`, `firstName`, `lastName` — the sender's name, which is ours. One name field gets `fullName`; split
   fields get `firstName` and `lastName`. `lastName` may be empty. Never give the business's own name as the sender.
 - `replyTo` — the address for the email field, exactly as given.
+- `senderCompany`, `website`, `postalAddress`, `phone` — more of our own details, for a company, website, address,
+  city, state, ZIP or phone field (take the city, state and ZIP from `postalAddress`). Any of them may be empty:
+  then we have no value for it.
 - `subject` — the text for a subject or title field.
 - `company` — the business you write to, so you know you are on its site. It never goes into a field.
 - `today` — the date, for your notes.
@@ -87,9 +90,14 @@ timeout 120 playwright-cli eval "el => el.value" '[data-crm-field=f3]' | sed -n 
 - A required box that agrees to the privacy policy or to being contacted about this message: tick it. A marketing,
   newsletter or offers opt-in: never tick it, required or not.
 - An optional field you have no value for: leave it empty.
-- A required field you have no value for (a phone number, an address, a ZIP code, a last name when `lastName` is
-  empty, a date, a budget, a rug size, a file) is never made up. Check that it really is required: an asterisk,
-  the word "required", or an error when you send. If it is, the form cannot be sent.
+- A required text field about the job a customer would book (the service needed, a rug size, the number of rugs, a
+  budget, a preferred date or time, a service address): write `N/A`. We are not booking a job, and `N/A` says so
+  honestly. If the field refuses `N/A` (it takes only digits, or a date picker will not accept it), the form cannot
+  be sent.
+- A required field about us that we have no value for (a phone number when `phone` is empty, a last name when
+  `lastName` is empty, a file to upload) is never made up: no invented names, numbers, addresses or emails. Check
+  that it really is required: an asterisk, the word "required", or an error when you send. If it is, the form
+  cannot be sent.
 
 ## What to do
 
@@ -133,7 +141,8 @@ Only these end the job as `not_submitted`:
 
 - a captcha or an "I'm not a robot" check you would have to answer; never solve one;
 - a login wall or a required account; never create one;
-- a required field you have no value for, or a message field too short for the whole message;
+- a required field about us that we have no value for, a required field that refuses `N/A`, or a message field too
+  short for the whole message;
 - a field the form requires that the scan still calls hidden after the recoveries above (name it and its `why` in
   the reason);
 - no contact form anywhere on the site after the search above;

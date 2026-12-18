@@ -70,6 +70,12 @@ export const SENDER_NAME = (process.env["SENDER_NAME"] ?? "Amir").trim() || "Ami
 export const SENDER_WEBSITE = (process.env["SENDER_WEBSITE"] ?? "newxsystems.com").trim() || "newxsystems.com";
 export const SENDER_EMAIL = (process.env["SENDER_EMAIL"] ?? FORM_REPLY_TO).trim();
 export const SENDER_POSTAL_ADDRESS = (process.env["SENDER_POSTAL_ADDRESS"] ?? "").trim();
+/** The sender's last name, for forms that require one (owner, 2026-12-18): SENDER_LAST_NAME, empty unless set. */
+export const SENDER_LAST_NAME = (process.env["SENDER_LAST_NAME"] ?? "").trim();
+/** Our phone number, for forms that require one: SENDER_PHONE, empty unless set. The form agent never makes one up. */
+export const SENDER_PHONE = (process.env["SENDER_PHONE"] ?? "").trim();
+/** Our company name as the writer gives it, for a form's company field. */
+export const SENDER_COMPANY = "newxsystems";
 /**
  * The Google Maps scraper's Docker image, pinned to the version gmap-crawler runs (its CSV columns are the ones read).
  * The host never pulls it. `GMAPS_IMAGE=` (empty) turns the lookups off, and the research types then read the Google

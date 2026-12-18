@@ -70,6 +70,8 @@ services:
       SENDER_WEBSITE: ${SENDER_WEBSITE:-newxsystems.com}
       SENDER_EMAIL: ${SENDER_EMAIL:-${FORM_REPLY_TO:-}}
       SENDER_POSTAL_ADDRESS: ${SENDER_POSTAL_ADDRESS:-}
+      SENDER_LAST_NAME: ${SENDER_LAST_NAME:-Omari}
+      SENDER_PHONE: ${SENDER_PHONE:-}
       PSI_API_KEY: ${PSI_API_KEY:-}
     networks:
       - dokploy-network
