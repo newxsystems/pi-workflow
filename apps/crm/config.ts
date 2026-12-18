@@ -35,8 +35,8 @@ export const RESEARCH_MODEL = modelRef((process.env["RESEARCH_MODEL"] ?? "openco
 export const WRITE_MODEL = modelRef((process.env["WRITE_MODEL"] ?? "opencode-go/deepseek-v4.1-flash").trim());
 /** The contact-form agent's model (owner, 2026-12-17: Muse is gone from OpenCode Go): DeepSeek V4.1 Flash unless FORM_MODEL names another. */
 export const FORM_MODEL = modelRef((process.env["FORM_MODEL"] ?? "opencode-go/deepseek-v4.1-flash").trim());
-/** The harvester's fixed model (owner, 2026-12-10): the app's environment may set RESEARCH_MODEL to another one. */
-export const HARVEST_MODEL: ModelRef = { provider: "opencode-go", modelId: "deepseek-v4.1-flash" };
+/** The harvester's fixed model (owner, 2026-12-18): SubQ Savant 1.4 Free, whatever RESEARCH_MODEL says. */
+export const HARVEST_MODEL: ModelRef = { provider: "opencode-go", modelId: "subq-savant-1.4-free" };
 
 /**
  * The credentials this app uses. `CRM_AUTH_FILE` names a JSON file of literal API keys, like pi's own auth.json
