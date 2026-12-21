@@ -100,10 +100,12 @@ export const DraftSchema = obj({
 
 export type Draft = Static<typeof DraftSchema>;
 
+// Reviewers quote the sentence they object to, so an issue often ran past 300 characters and the whole write run
+// failed on the finish call (11 runs, 2026-12-18..21). The Touch keeps at most 2,000 characters of them anyway.
 export const ReviewSchema = obj({
   verdict: oneOf(["PASS", "BLOCK"]),
-  summary: str({ minLength: 1, maxLength: 300 }),
-  issues: arr(str({ minLength: 1, maxLength: 300 }), { maxItems: 10 }),
+  summary: str({ minLength: 1, maxLength: 600 }),
+  issues: arr(str({ minLength: 1, maxLength: 1_000 }), { maxItems: 10 }),
 });
 
 export type Review = Static<typeof ReviewSchema>;
