@@ -8,8 +8,6 @@ import { harvestMapRoute } from "./harvest/map.ts";
 import { harvest } from "./harvest/schedule.ts";
 import { crmHarvest } from "./harvest/workflow.ts";
 import { lead } from "./intake.ts";
-import { formIntake } from "./outreach/form-schedule.ts";
-import { writeIntake } from "./outreach/write-schedule.ts";
 import { outreachForm } from "./outreach/form.ts";
 import { outreachWrite } from "./outreach/write.ts";
 import { crmLead } from "./lead.ts";
@@ -35,9 +33,12 @@ export default defineApp({
       keepDays: 7,
     }),
   },
+  // Outreach is paused (owner, 2026-12-26): the schedules that submit contact forms (`outreach/form-schedule.ts`) and
+  // write messages, follow-ups included (`outreach/write-schedule.ts`), are left out, so neither starts by itself.
+  // Add `formIntake` and `writeIntake` back next to `lead` to resume them.
   // The harvest always runs and ignores DeepSeek's peak prices; code mode is on for the whole host.
   schedules: [
-    ...[lead, formIntake, writeIntake].map((schedule) => skipWhenLimited(skipPeakHours(schedule, SKIP_PEAK_HOURS))),
+    ...[lead].map((schedule) => skipWhenLimited(skipPeakHours(schedule, SKIP_PEAK_HOURS))),
     skipWhenLimited(harvest),
   ],
   codemode: {},
