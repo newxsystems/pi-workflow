@@ -2,7 +2,8 @@
 import { defineWorkflow, StepFailed } from "../../src/index.ts";
 import { modelLabel, RESEARCHER } from "./agents.ts";
 import { EVIDENCE_DIR, RESEARCH_ENV, SHARED_DIR, TWENTY } from "./config.ts";
-import { lookupMaps, type MapsLookup } from "./maps/lookup.ts";
+import { pinnedMaps } from "./bench/inputs.ts";
+import type { MapsLookup } from "./maps/lookup.ts";
 import { clearEvidence, copyEvidence, removeEvidence } from "./twenty/evidence.ts";
 import { loadCompany, loadLead } from "./twenty/load.ts";
 import { measureTechnical, type TechnicalMeasurement } from "./twenty/measure.ts";
@@ -39,7 +40,7 @@ export const crmResearch = defineWorkflow({
       // The listing and the customer's search come from one paced scraper in code, so the agents never open Google
       // themselves while it works. Only PROFILE needs the search.
       const maps = MAPS_TYPES.has(input.type)
-        ? await ctx.step("maps", () => lookupMaps(lead.company, lead.today, input.type === "PROFILE"))
+        ? await ctx.step("maps", () => pinnedMaps(lead.company, lead.today, input.type === "PROFILE"))
         : undefined;
 
       // Children of one lead share the lead's container and its files, so this type starts with an empty evidence folder.

@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadEnvFile } from "node:process";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import { openModels, type EnvironmentReference } from "../../src/index.ts";
 import type { ResearchType } from "./rules.ts";
@@ -26,11 +27,23 @@ function modelRef(value: string): ModelRef {
   return { provider, modelId };
 }
 
+function thinkingLevel(raw: string | undefined): ModelThinkingLevel {
+  const value = (raw ?? "").trim() || "high";
+  const level = (["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const).find((known) => known === value);
+  if (level === undefined) throw new Error(`RESEARCH_THINKING is not a thinking level: ${JSON.stringify(raw)}`);
+  return level;
+}
+
 export const DATA_DIR = join(import.meta.dirname, "..", "..", "data");
-export const DATABASE = join(DATA_DIR, "crm.sqlite");
+/** The engine's database: CRM_DATABASE names another file, so each benchmark run keeps its own record. */
+export const DATABASE = (process.env["CRM_DATABASE"] ?? "").trim() || join(DATA_DIR, "crm.sqlite");
+/** Where a benchmark keeps the Maps and PageSpeed answers every run shares; empty (the normal host) asks each time. */
+export const PINNED_INPUTS_DIR = (process.env["BENCH_INPUTS_DIR"] ?? "").trim();
 /** The harvest's own small database; its tools read and write it, not the engine's. */
 export const HARVEST_DATABASE = join(DATA_DIR, "harvest.sqlite");
 export const RESEARCH_MODEL = modelRef((process.env["RESEARCH_MODEL"] ?? "opencode-go/deepseek-v4.1-flash").trim());
+/** The six research agents' effort: RESEARCH_THINKING, high unless set. */
+export const RESEARCH_THINKING = thinkingLevel(process.env["RESEARCH_THINKING"]);
 /** The outreach writers' and reviewers' model (owner, 2026-12-17: Muse is gone from OpenCode Go): DeepSeek V4.1 Flash unless WRITE_MODEL names another. */
 export const WRITE_MODEL = modelRef((process.env["WRITE_MODEL"] ?? "opencode-go/deepseek-v4.1-flash").trim());
 /** The contact-form agent's model (owner, 2026-12-17: Muse is gone from OpenCode Go): DeepSeek V4.1 Flash unless FORM_MODEL names another. */
@@ -88,8 +101,8 @@ export const GMAPS_STATE_FILE = join(DATA_DIR, "gmaps-state.json");
 export const EVIDENCE_DIR = "/workspace/evidence";
 export const SHARED_DIR = "/workspace/shared";
 export const MAX_ATTEMPTS = 2;
-/** The most lead runs at once. */
-export const MAX_EXECUTIONS = 6;
+/** The most lead runs at once: RESEARCH_MAX_ACTIVE, 6 unless set. */
+export const MAX_EXECUTIONS = intEnv("RESEARCH_MAX_ACTIVE", 6, 1, 20);
 /** The most outreach-write runs at once, one per lead. */
 export const MAX_WRITES = 2;
 /** The most contact-form runs at once: FORM_MAX_ACTIVE, 1 unless set. */

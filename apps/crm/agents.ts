@@ -1,6 +1,6 @@
 // The six research agents. Each has its own prompt, tools and model so one type can change without the others.
 import { defineAgent, type AgentDefinition } from "../../src/index.ts";
-import { COMMON_PROMPT, FIRST_REVIEWER, FIRST_WRITER, FORM_MODEL, FORM_PROMPT, HARVEST_MODEL, HARVEST_PROMPT, RESEARCH_MODEL, typePrompt, WRITE_MODEL, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
+import { COMMON_PROMPT, FIRST_REVIEWER, FIRST_WRITER, FORM_MODEL, FORM_PROMPT, HARVEST_MODEL, HARVEST_PROMPT, RESEARCH_MODEL, RESEARCH_THINKING, typePrompt, WRITE_MODEL, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
 import { kitInstructions } from "./outreach/kit.ts";
 import { closeCity, closeSquare, crawlSquare, harvestCity, harvestStatus, splitSquare, submitLeads } from "./harvest/tools.ts";
 import type { ResearchType } from "./rules.ts";
@@ -16,7 +16,7 @@ import {
 export const profileResearcher = defineAgent({
   name: "researcher-profile",
   model: RESEARCH_MODEL,
-  thinking: "high",
+  thinking: RESEARCH_THINKING,
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("PROFILE")}`,
   tools: [twentyAddChannel, twentyAddPerson, twentyAddSignal, twentyRetractSignal, twentySetCompany, twentyUploadEvidence],
   environmentTools: ["read", "write", "bash"],
@@ -26,7 +26,7 @@ export const profileResearcher = defineAgent({
 export const businessFitResearcher = defineAgent({
   name: "researcher-business-fit",
   model: RESEARCH_MODEL,
-  thinking: "high",
+  thinking: RESEARCH_THINKING,
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("BUSINESS_FIT")}`,
   tools: [twentyAddSignal, twentyRetractSignal, twentySetCompany],
   environmentTools: ["read", "write", "bash"],
@@ -36,7 +36,7 @@ export const businessFitResearcher = defineAgent({
 export const technicalResearcher = defineAgent({
   name: "researcher-technical",
   model: RESEARCH_MODEL,
-  thinking: "high",
+  thinking: RESEARCH_THINKING,
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("TECHNICAL")}`,
   tools: [twentyAddSignal, twentyRetractSignal],
   environmentTools: ["read", "write", "bash"],
@@ -46,7 +46,7 @@ export const technicalResearcher = defineAgent({
 export const contentResearcher = defineAgent({
   name: "researcher-content",
   model: RESEARCH_MODEL,
-  thinking: "high",
+  thinking: RESEARCH_THINKING,
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("CONTENT")}`,
   tools: [twentyAddSignal, twentyRetractSignal],
   environmentTools: ["read", "write", "bash"],
@@ -56,7 +56,7 @@ export const contentResearcher = defineAgent({
 export const designReviewResearcher = defineAgent({
   name: "researcher-design-review",
   model: RESEARCH_MODEL,
-  thinking: "high",
+  thinking: RESEARCH_THINKING,
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("DESIGN_REVIEW")}`,
   tools: [twentyAddSignal, twentyRetractSignal, twentyUploadEvidence],
   environmentTools: ["read", "write", "bash"],
@@ -66,7 +66,7 @@ export const designReviewResearcher = defineAgent({
 export const channelHuntResearcher = defineAgent({
   name: "researcher-channel-hunt",
   model: RESEARCH_MODEL,
-  thinking: "high",
+  thinking: RESEARCH_THINKING,
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("CHANNEL_HUNT")}`,
   tools: [twentyAddChannel, twentyAddPerson, twentyAddSignal, twentyRetractSignal],
   environmentTools: ["read", "write", "bash"],

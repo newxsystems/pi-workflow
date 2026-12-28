@@ -1,5 +1,6 @@
 // What the TECHNICAL run measures in code: PageSpeed, the platform, and facts about the home page.
 import type { JsonValue } from "@earendil-works/chord/json";
+import { pinnedPageSpeed } from "../bench/inputs.ts";
 import type { TwentyClient } from "./client.ts";
 import { asArray, asObject, stringField, type JsonObject } from "./json.ts";
 import type { Company } from "./types.ts";
@@ -65,7 +66,7 @@ function psiLink(url: string, strategy: "mobile" | "desktop"): string {
 }
 
 /** Google PageSpeed Insights through the official API (never pagespeed.web.dev). */
-async function pagespeed(url: string, strategy: "mobile" | "desktop"): Promise<PageSpeedResult> {
+export async function pagespeed(url: string, strategy: "mobile" | "desktop"): Promise<PageSpeedResult> {
   const reportUrl = psiLink(url, strategy);
   const key = (process.env["PSI_API_KEY"] ?? "").trim();
   if (!key) return { scores: missingScores(), metrics: {}, reportUrl, note: "PSI_API_KEY is not set; PageSpeed is unavailable" };
@@ -417,8 +418,8 @@ export async function measureTechnical(client: TwentyClient, company: Company, r
   if (website === "") return { available: false };
   const url = `https://${website.replace(/^https?:\/\//i, "").replace(/\/+$/, "")}`;
   const [home, platform] = await Promise.all([homeFacts(url), detectPlatform(url)]);
-  const mobile = await pagespeed(url, "mobile");
-  const desktop = await pagespeed(url, "desktop");
+  const mobile = await pinnedPageSpeed(url, "mobile", pagespeed);
+  const desktop = await pinnedPageSpeed(url, "desktop", pagespeed);
   const update: JsonObject = {};
   const mobileScore = mobile.scores["performance"] ?? null;
   const desktopScore = desktop.scores["performance"] ?? null;
