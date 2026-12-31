@@ -18,7 +18,7 @@ const HarvestAnswer = obj({
   note: str({ maxLength: 600 }),
 });
 
-/** The run key of one 4-hour slot: the schedule's key, and the tag its tools read. */
+/** The run key of one slot: the schedule's key, and the tag its tools read. */
 export function harvestKey(slot: string): string {
   return `harvest:${slot}`;
 }

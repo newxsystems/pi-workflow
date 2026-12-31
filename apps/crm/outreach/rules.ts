@@ -3,8 +3,6 @@ import type { Channel, Company, Person, Touch } from "../twenty/types.ts";
 
 export const SENT_STATUSES = new Set(["SENT", "REPLIED", "NO_REPLY"]);
 export const OPEN_STATUSES = new Set(["DRAFT", "QUEUED", "SENDING", "BLOCKED"]);
-export const MAX_FORMS = 2;
-export const MAX_PER_PERSON = 2;
 export const WRITABLE_STAGES = new Set(["SCORED", "CONTACTED"]);
 
 const FORM = "CONTACT_FORM";
@@ -31,18 +29,14 @@ export interface DueMessage {
   channel: Channel | null;
 }
 
-export type SendGaps = {
-  formFormDays: number;
-  formEmailDays: number;
-  emailEmailDays: number;
-  secondContactDays: number;
-};
-
-export const DEFAULT_GAPS: SendGaps = {
-  formFormDays: 7,
-  formEmailDays: 7,
-  emailEmailDays: 7,
-  secondContactDays: 14,
+/** How much a lead may hear from us, and how often: the settings `outreach.*`. */
+export type SendLimits = {
+  readonly formFormDays: number;
+  readonly formEmailDays: number;
+  readonly emailEmailDays: number;
+  readonly secondContactDays: number;
+  readonly maxForms: number;
+  readonly maxPerPerson: number;
 };
 
 /** Still in the pipeline, may be contacted, research finished and reviewed: everything but the outreach switch. */
@@ -112,7 +106,7 @@ function nameOf(person: Person): string {
 
 /**
  * The next email to the business's own address, when no person is named. Only an email shared by the company counts:
- * the greeting is "Hi there," and the same two-email limit and gap apply as for a person.
+ * the greeting is "Hi there," and the same limit and gap apply as for a person.
  */
 function inboxDue(
   company: Company,
@@ -120,11 +114,11 @@ function inboxDue(
   inbox: readonly Touch[],
   life: number,
   today: string,
-  gaps: SendGaps,
+  limits: SendLimits,
 ): DueMessage | null {
   const sent = inbox.filter(isSent);
-  if (sent.length >= MAX_PER_PERSON || inbox.some(isOpen)) return null;
-  if (sent.length > 0 && daysSince(latest(sent), today) < gaps.emailEmailDays) return null;
+  if (sent.length >= limits.maxPerPerson || inbox.some(isOpen)) return null;
+  if (sent.length > 0 && daysSince(latest(sent), today) < limits.emailEmailDays) return null;
   const target = chooseChannel(channels, null);
   if (target === undefined || target.channelType !== EMAIL) return null;
   return {
@@ -148,10 +142,9 @@ export function dueMessages(input: {
   channels: readonly Channel[];
   touches: readonly Touch[];
   today: string;
-  gaps?: Partial<SendGaps>;
+  limits: SendLimits;
 }): DueMessage | null {
-  const { company, people, channels, touches, today } = input;
-  const gaps = { ...DEFAULT_GAPS, ...input.gaps };
+  const { company, people, channels, touches, today, limits } = input;
   const life = Number(company.lives ?? 0) + 1;
   const inLife = touches.filter((touch) => Number(touch.life ?? 1) === life);
 
@@ -166,11 +159,12 @@ export function dueMessages(input: {
   const channel = formChannel(channels);
 
   // Phase 1: the contact form, when the business has one and the phase is still open.
-  const formPhaseOpen = channel !== undefined && formsSent < MAX_FORMS && !formFailed && !formRejected;
-  if (formPhaseOpen) {
-    if (formOpen) return null;
+  const formPhaseOpen = channel !== undefined && !formFailed && !formRejected;
+  // Also when the limit was lowered since: an email must not go out beside a form that is still on its way.
+  if (formPhaseOpen && formOpen) return null;
+  if (formPhaseOpen && formsSent < limits.maxForms) {
     const lastForm = latest(forms);
-    if (formsSent > 0 && daysSince(lastForm, today) < gaps.formFormDays) return null;
+    if (formsSent > 0 && daysSince(lastForm, today) < limits.formFormDays) return null;
     return {
       kind: "form",
       transport: "FORM",
@@ -185,14 +179,14 @@ export function dueMessages(input: {
   // Phase 2: emails, one contact at a time, rank order.
   const emails = inLife.filter((touch) => touch.transport !== "FORM");
   const emailsSent = emails.filter(isSent);
-  if (emailsSent.length >= MAX_PER_PERSON * 2) return null;
-  if (formsSent > 0 && daysSince(latest(forms), today) < gaps.formEmailDays) return null;
+  if (emailsSent.length >= limits.maxPerPerson * 2) return null;
+  if (formsSent > 0 && daysSince(latest(forms), today) < limits.formEmailDays) return null;
 
   // No named person: write to the business's own address. Once that thread has started it carries the life, so a
   // person added later does not get a second first message on top of it.
   const inbox = emails.filter((touch) => !touch.personId);
   if (people.length === 0 || inbox.some((touch) => isSent(touch) || isOpen(touch))) {
-    return inboxDue(company, channels, inbox, life, today, gaps);
+    return inboxDue(company, channels, inbox, life, today, limits);
   }
 
   const ranked = people
@@ -207,12 +201,12 @@ export function dueMessages(input: {
 
   for (const { person } of ranked) {
     const sent = emailsSent.filter((touch) => touch.personId === person.id);
-    if (sent.length >= MAX_PER_PERSON) continue;
     if (emails.some((touch) => touch.personId === person.id && isOpen(touch))) return null;
-    if (sent.length > 0 && daysSince(latest(sent), today) < gaps.emailEmailDays) return null;
+    if (sent.length >= limits.maxPerPerson) continue;
+    if (sent.length > 0 && daysSince(latest(sent), today) < limits.emailEmailDays) return null;
     if (person.id !== firstContact.id) {
-      if (firstSent.length < MAX_PER_PERSON) return null;
-      if (daysSince(firstEmail, today) < gaps.secondContactDays) return null;
+      if (firstSent.length < limits.maxPerPerson) return null;
+      if (daysSince(firstEmail, today) < limits.secondContactDays) return null;
     }
     const target = chooseChannel(channels, person.id);
     return {

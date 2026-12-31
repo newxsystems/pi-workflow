@@ -7,7 +7,6 @@ import {
   type Agent,
   type ConversationId,
   type Extension,
-  type ModelRef,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
 import { checkDescription } from "./bounds.ts";
@@ -15,7 +14,11 @@ import type { Workflow } from "./context.ts";
 import type { SessionEnd } from "./continue-session.ts";
 import type { EnvironmentDefinition } from "./environments.ts";
 import type { FinishExtensions } from "./finish-tools.ts";
+import type { Search } from "../index/search.ts";
 import type { Runs } from "./runs.ts";
+import type { HostSettings } from "./setting-changes.ts";
+import type { Schedules } from "../triggers/schedule-pause.ts";
+import { firstValueOf, isSetting, type ModelOption, type Setting } from "./settings.ts";
 import type { SnapshotCapture, SnapshotStore } from "./snapshots.ts";
 import type { McpToolEntry } from "./tool-filter.ts";
 
@@ -46,14 +49,14 @@ export type AgentDefinition = {
   /** What the agent is good for, in one line, for an agent that may call it as a subagent. */
   readonly description?: string;
   /** Undefined: the host's default model. */
-  readonly model?: ModelRef;
-  readonly thinking: ModelThinkingLevel;
+  readonly model?: ModelOption;
+  readonly thinking: ModelThinkingLevel | Setting<ModelThinkingLevel>;
   readonly instructions: string;
   readonly tools: readonly ToolRegistration[];
   readonly environmentTools: readonly EnvironmentToolName[];
   /** Locked MCP tools by server name, or `*` for every locked tool of that server. */
   readonly mcp: Readonly<Record<string, readonly string[] | "*">>;
-  readonly maxTurns: number;
+  readonly maxTurns: number | Setting<number>;
   /** Whether sessions of this agent are offered remind, cancel_reminder and list_reminders. */
   readonly reminders: boolean;
   /** Undefined: sessions of this agent are not offered the subagent tool. */
@@ -65,13 +68,14 @@ export function defineAgent(definition: {
   name: string;
   /** One line for agents that may call this one as a subagent. */
   description?: string;
-  model?: ModelRef;
-  thinking?: ModelThinkingLevel;
+  /** Fixed, or a setting with the text `provider/model`. */
+  model?: ModelOption;
+  thinking?: ModelThinkingLevel | Setting<ModelThinkingLevel>;
   instructions?: string;
   tools?: readonly ToolRegistration[];
   environmentTools?: readonly EnvironmentToolName[];
   mcp?: Readonly<Record<string, readonly string[] | "*">>;
-  maxTurns?: number;
+  maxTurns?: number | Setting<number>;
   /** Offer remind, cancel_reminder and list_reminders to sessions of this agent. */
   reminders?: boolean;
   /** Offer the subagent tool to sessions of this agent. */
@@ -79,7 +83,7 @@ export function defineAgent(definition: {
 }): AgentDefinition {
   if (typeof definition.name !== "string" || definition.name === "") throw new Error("An agent needs a name");
   const maxTurns = definition.maxTurns ?? 50;
-  if (!Number.isInteger(maxTurns) || maxTurns < 1) {
+  if (!Number.isInteger(firstValueOf(maxTurns)) || firstValueOf(maxTurns) < 1) {
     throw new Error(`Agent "${definition.name}" needs maxTurns to be an integer of 1 or more`);
   }
   const tools = [...(definition.tools ?? [])];
@@ -119,7 +123,7 @@ export function defineAgent(definition: {
   return {
     name: definition.name,
     ...(description === undefined ? {} : { description }),
-    ...(definition.model === undefined ? {} : { model: { ...definition.model } }),
+    ...(definition.model === undefined ? {} : { model: isSetting(definition.model) ? definition.model : { ...definition.model } }),
     thinking: definition.thinking ?? "off",
     instructions: definition.instructions ?? "",
     tools,
@@ -159,7 +163,7 @@ export type AgentMcp = {
 /** What one open host gives its agent steps: the definitions and the tools their conversations select. */
 export type AgentHost = {
   readonly definitions: ReadonlyMap<string, AgentDefinition>;
-  readonly defaultModel: ModelRef;
+  readonly defaultModel: ModelOption;
   readonly hostTools: Extension;
   readonly environmentTools: Extension;
   readonly environments: ReadonlyMap<string, EnvironmentDefinition>;
@@ -179,6 +183,9 @@ export type AgentHost = {
   readonly sessionEnd: (conversationId: ConversationId) => Promise<SessionEnd | { problem: string }>;
   /** The runs of this host and the workflows it can start, for the management tools. */
   readonly runs: Runs;
+  readonly settings: HostSettings;
+  readonly schedules: Schedules;
+  readonly search: Search;
   readonly workflows: readonly Workflow[];
   /** The per-schema finish extensions this host registered, and the open steps that use them. */
   readonly finishes: FinishExtensions;

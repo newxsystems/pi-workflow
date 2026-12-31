@@ -473,8 +473,8 @@ export function createIndexer(options: IndexerOptions): Indexer {
       return withStore((store) => store.agents());
     },
     async summary(query: SummaryQuery = {}): Promise<SummaryAnswer> {
-      const workflows = await withStore((store) => store.summary(query));
-      return { workflows, pending: pendingCount() };
+      const answer = await withStore((store) => ({ workflows: store.summary(query), agents: store.agentSummary(query) }));
+      return { ...answer, pending: pendingCount() };
     },
     async info(): Promise<IndexInfo> {
       const version = await packageVersion();

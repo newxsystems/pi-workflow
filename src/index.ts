@@ -3,6 +3,9 @@ export { defineWorkflow } from "./engine/workflow.ts";
 export { defineAgent } from "./engine/agents.ts";
 export type { AgentDefinition, EnvironmentToolName, SubagentsOption } from "./engine/agents.ts";
 export { manageTools } from "./engine/manage-tools.ts";
+export { defineSetting, modelOf, ThinkingLevel } from "./engine/settings.ts";
+export type { AgentRule, ModelOption, Setting } from "./engine/settings.ts";
+export type { SettingChange, SettingMeasure, SettingResult, SettingRow, Settings } from "./engine/setting-changes.ts";
 export { StepFailed } from "./engine/context.ts";
 export type {
   AgentOptions,
@@ -73,6 +76,7 @@ export type {
   SessionRow,
   SessionState,
   StatusCounts,
+  AgentSummaryRow,
   SummaryAnswer,
   SummaryQuery,
   SummaryRow,

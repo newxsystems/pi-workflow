@@ -17,6 +17,7 @@ import type { Workflow } from "../engine/context.ts";
 import { findWorkflow } from "../engine/find-workflow.ts";
 import { tagProblem } from "../engine/tags.ts";
 import type { PauseResult } from "../engine/pause-runs.ts";
+import type { SettingResult } from "../engine/setting-changes.ts";
 import type { RunId, RunStatus } from "../engine/runs.ts";
 import { BadFilter, IndexUnavailable, type ExecutionQuery, type SessionGroupsQuery, type SummaryQuery, type SessionQuery, type TriggerKind } from "../index/search.ts";
 import { constantTimeTextEqual } from "../triggers/compare.ts";
@@ -736,6 +737,10 @@ async function serveApi(
   }
   if (segments[0] === "schedules") {
     await serveSchedules(host, request, response, segments);
+    return;
+  }
+  if (segments[0] === "settings") {
+    await serveSettings(host, request, response, url, segments);
     return;
   }
   if (segments[0] === "runs") {
@@ -1692,6 +1697,79 @@ async function serveSchedules(
   const body = await readRunBody(request, response, action);
   if (!body.ok) return;
   sendPause(response, { name }, await host.schedules[action](name, body.by === undefined ? undefined : { by: body.by }));
+}
+
+/**
+ * `GET /settings`, `GET /settings/:name/changes|measure`, and `POST /settings/:name/set|reset|undo|lock|unlock` with an
+ * optional `by` and `reason`; `set` takes the `value`, `measure` the number `n` of a change.
+ */
+async function serveSettings(
+  host: Host,
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  segments: readonly string[],
+): Promise<void> {
+  const { settings } = host;
+  const [, name, action] = segments;
+  if (name === undefined) {
+    if (!method(request, response, "GET")) return;
+    sendJson(response, 200, { settings: await settings.list() });
+    return;
+  }
+  if (segments.length !== 3) {
+    sendError(response, 404, "Not found");
+    return;
+  }
+  if (action === "changes") {
+    if (!method(request, response, "GET")) return;
+    const changes = await settings.changes(name);
+    if (changes === undefined) sendError(response, 404, "Not found");
+    else sendJson(response, 200, { changes });
+    return;
+  }
+  if (action === "measure") {
+    if (!method(request, response, "GET")) return;
+    if (await settings.changes(name) === undefined) {
+      sendError(response, 404, "Not found");
+      return;
+    }
+    const n = url.searchParams.get("n");
+    if (n !== null && !/^[1-9]\d{0,14}$/.test(n)) {
+      sendError(response, 422, "n must be the number of a change");
+      return;
+    }
+    await searchAnswer(response, async () => ({ measure: await settings.measure(name, n === null ? undefined : Number(n)) ?? null }));
+    return;
+  }
+  if (action !== "set" && action !== "reset" && action !== "undo" && action !== "lock" && action !== "unlock") {
+    sendError(response, 404, "Not found");
+    return;
+  }
+  if (!method(request, response, "POST")) return;
+  const json = await readJsonBody(request, response);
+  if (json === undefined) return;
+  const body = jsonObject(json);
+  const by = body?.["by"];
+  const reason = body?.["reason"];
+  if (body === undefined || !isOptionalText(by) || !isOptionalText(reason) || (action === "set" && !Object.hasOwn(body, "value"))) {
+    sendError(response, 400, "The body must be a JSON object, with a value for set, and by and reason as texts if given");
+    return;
+  }
+  const options = { ...(by === undefined ? {} : { by }), ...(reason === undefined ? {} : { reason }) };
+  if (action === "set") sendSetting(response, await settings.set(name, body["value"], options));
+  else if (action === "unlock") sendSetting(response, await settings.unlock(name));
+  else sendSetting(response, await settings[action](name, options));
+}
+
+function isOptionalText(value: JsonValue | undefined): value is string | undefined {
+  return value === undefined || (typeof value === "string" && value !== "" && value.length <= 1_000);
+}
+
+function sendSetting(response: ServerResponse, answer: SettingResult): void {
+  if (answer.result === "not_found") sendError(response, 404, "Not found");
+  else if (answer.result === "refused") sendError(response, 422, answer.message);
+  else sendJson(response, 200, answer.setting);
 }
 
 /** The answer of a pause or a resume, with what was paused in front. */

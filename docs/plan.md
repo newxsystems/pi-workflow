@@ -38,6 +38,7 @@ Not goals for now: several machines, hot reload of workflow code, pi CLI extensi
 | D14 | The tool list is the permission. An agent that may manage runs, message people or start subagents is an ordinary agent that was given those tools; there is no supervisor role and no separate approval layer. | Owner decision, 2026-12-31. |
 | D15 | Subagents take no agent slot. The agents that get them are chosen one by one, each with its own limits. A subagent never starts another one. | Owner decision, 2026-12-31. Parents waiting for a slot their own subagents need could block each other. |
 | D16 | Workflows, agents and triggers are code in the app. They are never created at run time or stored in the database. | Owner decision, 2026-12-31: a large surface that is not worth it. |
+| D17 | Settings are values for what the code defines, stored in the database and changed while the host runs. Agents may change those the code opens to them, within bounds (MV1). | Owner decision, 2027-01-01. |
 
 ## 3. How it works
 
@@ -146,6 +147,9 @@ The reviewer traces each one through the code, including a crash between any two
 - **I21 Replies (ME1).** A person's reply is taken once, in one commit that sees what the session does. The agent it joins cannot
   finish before it read the reply; one that a step leaves unread goes along with the session's next prompt or reply. A question takes
   one answer. A session at rest is continued by one new run at a time, so replies stay in one conversation.
+- **I22 Settings (MV1).** The database holds changes of settings, the code what they are and may be. A value that does not fit its schema and every
+  place it is used in never comes into force. An agent changes only what the code lets agents change, within its bounds and after its wait;
+  a person's change and lock stand against it.
 
 ## 6. Source layout
 
@@ -170,7 +174,8 @@ src/
   engine/replies.ts      a person's reply: to a question, the agent at work, the next prompt, or a new run
   engine/unread.ts       replies an agent has not read yet
   engine/questions.ts    the open questions of an agent step; ask-tool.ts is the agents' ask
-  engine/manage-tools.ts  the tools that let an agent read and change runs
+  engine/settings.ts     settings an app declares, and their values in force; setting-changes.ts is their stored record and history
+  engine/manage-tools.ts  the tools that let an agent read and change runs and settings
   engine/manage-text.ts  what those tools show a model
   engine/waits.ts        waitFor and sleep tasks
   engine/runs.ts         start, cancel, deliver events, read runs
@@ -179,6 +184,7 @@ src/
   triggers/webhook.ts    webhook definitions
   triggers/telegram.ts   a Telegram bot; telegram-api.ts calls Telegram
   host/host.ts           openHost(): storage, registry, harness, schedules
+  host/settings.ts       loads, checks, changes and measures settings, and holds the rules for agents
   host/http.ts           HTTP server
   host/lock.ts           process lock
   host/alive.ts          how long the host was down
@@ -286,6 +292,16 @@ Requested by the owner on 2026-12-10. A `harvester` agent works through Californ
 square by square with the scraper's fast mode and writes at least 34 new leads per run to Twenty, stopping at the goal;
 it finds leads and never judges them (research does). Six runs a day. It has reminders and its own small database
 `data/harvest.sqlite`; its tools check Twenty for duplicates. Code mode is on for the whole CRM host. The local CRM and Twenty are the test environment (owner, 2026-12-10).
+
+### M7m CRM settings and the supervisor — `docs/tasks/m7m-crm-supervisor.md`
+
+Requested by the owner on 2027-01-01. The CRM's models, limits and hours are settings (MV1), and an agent in a Telegram group looks after its runs,
+schedules and settings. It cannot make outreach run: those workflows are `peopleOnly`, and `outreach.on` is for people.
+
+### M7n More CRM settings — `docs/tasks/m7n-crm-more-settings.md`
+
+Requested by the owner on 2027-01-01. Outreach rules, form details, the harvest's hours, keywords, categories and cities, turn and time limits,
+the model limits and the schedules' intervals are settings too. Outreach rules and form details are for people.
 
 ### MB Checkpoints, branching and snapshots — done (2026-11-30)
 

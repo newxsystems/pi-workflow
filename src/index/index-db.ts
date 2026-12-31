@@ -6,6 +6,7 @@ import type { Trigger } from "../engine/run-doc.ts";
 import { tagProblem } from "../engine/tags.ts";
 import {
   BadFilter,
+  type AgentSummaryRow,
   type ExecutionPage,
   type ExecutionQuery,
   type ExecutionRow,
@@ -725,20 +726,10 @@ export class IndexDb {
   }
 
   summary(query: SummaryQuery = {}): SummaryRow[] {
-    const conditions: string[] = [];
-    const params: Param[] = [];
-    if (query.since !== undefined) {
-      conditions.push("created >= ?");
-      params.push(timeBound(query.since, "since"));
-    }
-    if (query.until !== undefined) {
-      conditions.push("created <= ?");
-      params.push(timeBound(query.until, "until"));
-    }
-    const where = conditions.length === 0 ? "" : ` WHERE ${conditions.join(" AND ")}`;
+    const { where, params } = createdWithin(query);
     const rows = this.#db
       .prepare(
-        "SELECT workflow, status, COUNT(*) AS n, COALESCE(SUM(tokens), 0) AS tokens, " +
+        "SELECT workflow, status, AVG(ended - created) AS average, COUNT(*) AS n, COALESCE(SUM(tokens), 0) AS tokens, " +
           `COALESCE(SUM(cost), 0) AS cost FROM executions${where} GROUP BY workflow, status ORDER BY workflow`,
       )
       .all(...params);
@@ -747,15 +738,61 @@ export class IndexDb {
       const workflow = textAt(row, "workflow");
       let entry = byWorkflow.get(workflow);
       if (entry === undefined) {
-        entry = { workflow, counts: emptyStatusCounts(), tokens: 0, cost: 0 };
+        entry = { workflow, counts: emptyStatusCounts(), tokens: 0, cost: 0, averageMs: null };
         byWorkflow.set(workflow, entry);
       }
       const status = statusAt(textAt(row, "status"));
       if (status !== undefined) entry.counts[status] = numberAt(row, "n");
+      if (status === "completed") entry.averageMs = optionalNumberAt(row, "average");
       entry.tokens += numberAt(row, "tokens");
       entry.cost += numberAt(row, "cost");
     }
     return [...byWorkflow.values()];
+  }
+
+  /**
+   * Sessions begun in the time, by agent, model and thinking level. A session begins with its first own step: one that a
+   * branch reused did no work here, and its time is that of the run it came from.
+   */
+  agentSummary(query: SummaryQuery = {}): AgentSummaryRow[] {
+    const { where, params } = createdWithin(query);
+    const groupOf = "s.agent, s.model_provider, s.model_id, s.thinking";
+    const ownStep = "o.kind IN ('agent', 'subagent') AND o.reused_from IS NULL";
+    const begun = "SELECT x.run_id, x.session, x.agent, x.model_provider, x.model_id, x.thinking, x.tokens, x.cost, " +
+      `MIN(o.started_at) AS created FROM sessions x JOIN operations o ON o.run_id = x.run_id AND o.session = x.session ` +
+      `WHERE ${ownStep} GROUP BY x.conversation_id`;
+    const chosen = `(SELECT * FROM (${begun})${where}) s`;
+    const byGroup = new Map<string, AgentSummaryRow>();
+    const keyOf = (row: Row): string => JSON.stringify([row["agent"], row["model_provider"], row["model_id"], row["thinking"]]);
+    const sessions = this.#db.prepare(
+      `SELECT ${groupOf}, COUNT(*) AS n, SUM(s.tokens) AS tokens, SUM(s.cost) AS cost FROM ${chosen} GROUP BY ${groupOf} ORDER BY ${groupOf}`,
+    ).all(...params);
+    for (const row of sessions) {
+      const provider = optionalTextAt(row, "model_provider");
+      byGroup.set(keyOf(row), {
+        agent: optionalTextAt(row, "agent"),
+        model: provider === null ? null : `${provider}/${textAt(row, "model_id")}`,
+        thinking: optionalTextAt(row, "thinking"),
+        sessions: numberAt(row, "n"),
+        steps: emptyStatusCounts(),
+        tokens: numberAt(row, "tokens"),
+        cost: numberAt(row, "cost"),
+        averageStepMs: null,
+      });
+    }
+    const steps = this.#db.prepare(
+      `SELECT ${groupOf}, o.status, COUNT(*) AS n, AVG(o.ended_at - o.started_at) AS average FROM ${chosen} ` +
+        "JOIN operations o ON o.run_id = s.run_id AND o.session = s.session " +
+        `WHERE ${ownStep} GROUP BY ${groupOf}, o.status`,
+    ).all(...params);
+    for (const row of steps) {
+      const entry = byGroup.get(keyOf(row));
+      const status = statusAt(textAt(row, "status"));
+      if (entry === undefined || status === undefined) continue;
+      entry.steps[status] = numberAt(row, "n");
+      if (status === "completed") entry.averageStepMs = optionalNumberAt(row, "average");
+    }
+    return [...byGroup.values()];
   }
 
   #executionRow(row: Row): ExecutionRow {
@@ -794,6 +831,20 @@ export class IndexDb {
       branchedBy: optionalNumberAt(row, "branched_by"),
     };
   }
+}
+
+function createdWithin(query: SummaryQuery): { where: string; params: Param[] } {
+  const conditions: string[] = [];
+  const params: Param[] = [];
+  if (query.since !== undefined) {
+    conditions.push("created >= ?");
+    params.push(timeBound(query.since, "since"));
+  }
+  if (query.until !== undefined) {
+    conditions.push("created <= ?");
+    params.push(timeBound(query.until, "until"));
+  }
+  return { where: conditions.length === 0 ? "" : ` WHERE ${conditions.join(" AND ")}`, params };
 }
 
 /** The counts of one workflow or of the whole index, with every status present. */

@@ -18,6 +18,7 @@ import { errorText } from "../engine/bounds.ts";
 import type { Workflow } from "../engine/context.ts";
 import { noPause, SchedulePause, untilResumed } from "../engine/pause.ts";
 import type { RunId, Runs } from "../engine/runs.ts";
+import { firstValueOf, valueOf, type Setting } from "../engine/settings.ts";
 import { HostLimits } from "../engine/slots.ts";
 import {
   readScheduleLimits,
@@ -28,7 +29,7 @@ import {
 import { withTimeLimit, type Timed } from "./timeout.ts";
 
 /** At least one second between ticks. */
-const MIN_EVERY_MS = 1_000;
+export const MIN_EVERY_MS = 1_000;
 /** A new tick starts at most this many runs; the rest waits for the next tick. */
 const MAX_STARTS_PER_TICK = 100;
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -52,31 +53,38 @@ export type SchedulePollRequest = {
 /** One schedule: a name, an interval, its limits, and a poll that returns the runs this tick wants to start. */
 export type ScheduleDefinition = {
   readonly name: string;
-  readonly everyMs: number;
+  /** Agents may pause it, but not resume it. */
+  readonly peopleOnly?: true;
+  readonly everyMs: number | Setting<number>;
   readonly timeoutMs: number;
   /** Undefined when the schedule sets no limit; such a schedule counts and stores nothing. */
-  readonly limits: ScheduleLimits | undefined;
+  readonly maxActive?: number | Setting<number>;
+  readonly groups?: Readonly<Record<string, number>>;
+  readonly groupLimit?: number | Setting<number>;
   readonly poll: (request: SchedulePollRequest) => Promise<readonly ScheduleStart[]> | readonly ScheduleStart[];
 };
 
 /** Defines a schedule and refuses an interval or a poll the task cannot run with. */
 export function defineSchedule(definition: {
   name: string;
-  everyMs: number;
+  /** Keeps the management tools of agents from resuming it. */
+  peopleOnly?: boolean;
+  everyMs: number | Setting<number>;
   timeoutMs?: number;
   /** The most runs this schedule may have active at once, 1 to 1000. */
-  maxActive?: number;
+  maxActive?: number | Setting<number>;
   /** A cap of 1 or more for each named group; needs maxActive. */
   groups?: Readonly<Record<string, number>>;
   /** One cap of 1 or more for every group name, counted per name; needs maxActive and excludes groups. */
-  groupLimit?: number;
+  groupLimit?: number | Setting<number>;
   poll: (request: SchedulePollRequest) => Promise<readonly ScheduleStart[]> | readonly ScheduleStart[];
 }): ScheduleDefinition {
   if (typeof definition.name !== "string" || definition.name === "") {
     throw new Error("A schedule needs a name");
   }
-  if (!Number.isFinite(definition.everyMs) || definition.everyMs < MIN_EVERY_MS) {
-    throw new Error(`Schedule "${definition.name}" needs everyMs of at least ${MIN_EVERY_MS}, not ${String(definition.everyMs)}`);
+  const everyMs = firstValueOf(definition.everyMs);
+  if (!Number.isFinite(everyMs) || everyMs < MIN_EVERY_MS) {
+    throw new Error(`Schedule "${definition.name}" needs everyMs of at least ${MIN_EVERY_MS}, not ${String(everyMs)}`);
   }
   const timeoutMs = definition.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
@@ -85,13 +93,32 @@ export function defineSchedule(definition: {
   if (typeof definition.poll !== "function") {
     throw new Error(`Schedule "${definition.name}" needs a poll function`);
   }
-  return {
+  const { maxActive, groups, groupLimit } = definition;
+  const schedule: ScheduleDefinition = {
     name: definition.name,
+    ...(definition.peopleOnly === true ? { peopleOnly: true as const } : {}),
     everyMs: definition.everyMs,
     timeoutMs,
-    limits: readScheduleLimits(definition.name, definition.maxActive, definition.groups, definition.groupLimit),
+    ...(maxActive === undefined ? {} : { maxActive }),
+    ...(groups === undefined ? {} : { groups: { ...groups } }),
+    ...(groupLimit === undefined ? {} : { groupLimit }),
     poll: definition.poll,
   };
+  limitsOf(schedule, firstValueOf);
+  return schedule;
+}
+
+/** The checked limits of a schedule, with its settings read by `read`. */
+function limitsOf(
+  { name, maxActive, groups, groupLimit }: ScheduleDefinition,
+  read: (option: number | Setting<number>) => number,
+): ScheduleLimits | undefined {
+  return readScheduleLimits(
+    name,
+    maxActive === undefined ? undefined : read(maxActive),
+    groups,
+    groupLimit === undefined ? undefined : read(groupLimit),
+  );
 }
 
 /** What one schedule task's phase needs from its host: the live definitions and the run starters. */
@@ -188,7 +215,7 @@ async function tick(
   // What this schedule started and has not seen end. The document is read and every listed run is looked up outside
   // the commit: only this task writes the document, ticks never overlap, and a run can only end in between, which
   // makes more room, never less. A listed run that ended, or whose task record is gone, is dropped here.
-  const scheduleLimits = definition.limits;
+  const scheduleLimits = limitsOf(definition, valueOf);
   const activeStarts = scheduleLimits === undefined
     ? undefined
     : await readActiveStarts(port, input.name, runtime, context);
@@ -266,7 +293,7 @@ async function tick(
     }
     // The rhythm stays on the previous due time, and ticks missed while the process was down collapse into the tick
     // that runs now. Reading the clock here keeps the next sleep in the future even after a long poll.
-    const next = nextDue(state.dueAt, definition.everyMs, runtime.now());
+    const next = nextDue(state.dueAt, valueOf(definition.everyMs), runtime.now());
     // A new checkpoint every tick: a new state resets Durable's restart count, so a long life never reaches the limit.
     return {
       status: "sleeping",
@@ -435,7 +462,7 @@ export async function reconcileSchedules(options: ScheduleReconcileOptions): Pro
         {
           name: definition.name,
           createdAt: options.now(),
-          everyMs: definition.everyMs,
+          everyMs: valueOf(definition.everyMs),
           timeoutMs: definition.timeoutMs,
         },
         { ownership: { kind: "conversation" }, conversationId: options.conversationId, background: true },

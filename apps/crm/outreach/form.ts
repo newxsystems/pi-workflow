@@ -1,6 +1,7 @@
 // One contact form: read the approved Touch, let one agent fill it, then record exactly what it saw.
 import { defineWorkflow, StepFailed } from "../../../src/index.ts";
 import { FORM_ENV, FORM_FIELDS_FILE, FORM_FIELDS_SCRIPT, TWENTY } from "../config.ts";
+import { formMinutes } from "../settings.ts";
 import { FormInput, FormResultSchema, type FormResult } from "../schemas.ts";
 import { copyFormScreenshot, readForm, writeForm, type FormTask } from "./form-data.ts";
 import { recordFormStart } from "./form-pace.ts";
@@ -12,6 +13,8 @@ const TWENTY_RETRY = { attempts: 5, backoffMs: 5_000 } as const;
 
 export const outreachForm = defineWorkflow({
   name: "outreach-form",
+  // It leads to real businesses: no agent starts it, retries it or makes it go on.
+  peopleOnly: true,
   version: 1,
   input: FormInput,
   async run(ctx, input) {
@@ -27,6 +30,7 @@ export const outreachForm = defineWorkflow({
       return { written: true };
     });
 
+    const timeoutMs = await ctx.step("time-limit", () => formMinutes.get() * 60_000);
     let outcome: FormResult;
     let failure: StepFailed | undefined;
     try {
@@ -36,7 +40,7 @@ export const outreachForm = defineWorkflow({
         schema: FormResultSchema,
         tags: { company: task.companyId, touch: task.touchId },
         environment: FORM_ENV,
-        timeoutMs: 30 * 60_000,
+        timeoutMs,
       });
       outcome = checked(result);
     } catch (error) {

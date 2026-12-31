@@ -1,19 +1,22 @@
 // One scheduled poll for contact forms: approves reviewer-passed drafts within the form pace, then starts the queued ones.
 import { defineSchedule } from "../../../src/index.ts";
-import { FORM_REPLY_TO, MAX_FORMS_ACTIVE, TWENTY } from "../config.ts";
+import { FORM_REPLY_TO, TWENTY } from "../config.ts";
+import { formActive, formEveryMs, outreachOn } from "../settings.ts";
 import { approveDrafts, listOpenForms } from "./form-data.ts";
 import { formPace } from "./form-pace.ts";
 import { outreachForm } from "./form.ts";
 
-/** FORM_MAX_ACTIVE forms at once, at most FORM_PER_HOUR started in an hour, none in the quiet hours. */
+/** The settings `form.active`, `form.per-hour` and `form.quiet-hours` set the pace; nothing starts while `outreach.on` is off. */
 export const formIntake = defineSchedule({
   name: "outreach-form",
-  everyMs: 60_000,
+  // A person who paused it wants no messages sent: no agent lifts that.
+  peopleOnly: true,
+  everyMs: formEveryMs,
   timeoutMs: 120_000,
-  maxActive: MAX_FORMS_ACTIVE,
+  maxActive: formActive,
   groupLimit: 1,
   poll: async ({ signal, now }) => {
-    if (FORM_REPLY_TO === "") return [];
+    if (!outreachOn.get() || FORM_REPLY_TO === "") return [];
     const pace = formPace(now);
     if (pace.kind !== "open") return [];
     const queue = await listOpenForms(TWENTY, signal);

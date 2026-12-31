@@ -3,6 +3,7 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import type { JsonValue } from "@earendil-works/chord/json";
 import { contentText, type Message } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import type {
@@ -18,13 +19,17 @@ import type {
   ExecutionPage,
   IndexInfo,
   SessionPage,
+  AgentSummaryRow,
+  StatusCounts,
   SummaryAnswer,
+  SummaryRow,
 } from "./index/search.ts";
 import type { PauseInfo } from "./engine/pause.ts";
 import type { ScheduleRow } from "./triggers/schedule-pause.ts";
 import type { WorkspaceInfo } from "./engine/environments.ts";
 import type { ToolFilterRecord } from "./engine/tool-filter.ts";
 import { snapshotRemovalText } from "./engine/snapshots.ts";
+import type { Measured, SettingChange, SettingMeasure, SettingRow } from "./engine/setting-changes.ts";
 import type { SnapshotList, SnapshotPruneReport } from "./host/snapshot-retention.ts";
 import { pullMcp } from "./host/mcp/pull.ts";
 import { loginMcp, logoutMcp, statusMcp } from "./host/mcp/login.ts";
@@ -48,6 +53,10 @@ const USAGE = `Usage:
   pi-workflows resume <run-id> [--by NAME] [--url URL] [--json]
   pi-workflows schedules [--url URL] [--json]
   pi-workflows schedules pause|resume <name> [--by NAME] [--url URL] [--json]
+  pi-workflows settings [--url URL] [--json]
+  pi-workflows settings set <name> <value> [--by NAME] [--reason TEXT] [--url URL] [--json]
+  pi-workflows settings reset|undo|lock|unlock <name> [--by NAME] [--reason TEXT] [--url URL] [--json]
+  pi-workflows settings changes|measure <name> [--url URL] [--json]
   pi-workflows send <run-id> <key> <value-json> [--by NAME] [--url URL] [--json]
   pi-workflows search [--workflow NAME] [--version N] [--status STATUS] [--paused] [--tag KEY=VALUE]...
                      [--trigger KIND[:NAME]] [--start-key KEY] [--since TIME] [--until TIME]
@@ -88,6 +97,7 @@ type CommandValues = {
   readonly limit?: string;
   readonly cursor?: string;
   readonly by?: string;
+  readonly reason?: string;
   readonly from?: string;
   readonly tags: readonly string[];
   readonly trigger?: string;
@@ -147,6 +157,9 @@ async function run(argv: string[]): Promise<number> {
       case "schedules":
         await commandSchedules(args, line.values);
         return 0;
+      case "settings":
+        await commandSettings(args, line.values);
+        return 0;
       case "send":
         await commandSend(args, line.values);
         return 0;
@@ -205,6 +218,7 @@ function parseCommandLine(argv: string[]): CommandLine {
       limit: { type: "string" },
       cursor: { type: "string" },
       by: { type: "string" },
+      reason: { type: "string" },
       from: { type: "string" },
       tag: { type: "string", multiple: true },
       trigger: { type: "string" },
@@ -295,6 +309,7 @@ async function serveApp(args: string[]): Promise<void> {
       ...(app.mcp === undefined ? {} : { mcp: app.mcp }),
       ...(app.codemode === undefined ? {} : { codemode: app.codemode }),
       schedules: [...app.schedules],
+      settings: [...app.settings],
       models: app.models,
       defaultModel: app.defaultModel,
       limits: app.limits,
@@ -676,6 +691,49 @@ async function commandPause(action: "pause" | "resume", args: string[], values: 
 }
 
 /** `schedules` lists them; `schedules pause|resume <name>` changes one. */
+async function commandSettings(args: string[], values: CommandValues): Promise<void> {
+  const [action, name, value] = args;
+  const client = clientConfig(values);
+  if (action === undefined) {
+    const text = await request(client, "GET", "settings");
+    writeAnswer(client, text, (body) => asSettings(body).settings.map(settingText).join("\n") || "no settings");
+    return;
+  }
+  if (name === undefined || args.length !== (action === "set" ? 3 : 2)) {
+    throw new Error("settings needs nothing, or set <name> <value>, or reset, undo, lock, unlock, changes or measure with a <name>");
+  }
+  const path = `settings/${encodeURIComponent(name)}/${action}`;
+  if (action === "changes") {
+    const text = await request(client, "GET", path);
+    // the server this CLI talks to writes this shape
+    writeAnswer(client, text, (body) => (body as { changes: SettingChange[] }).changes.map(changeText).join("\n") || "no changes");
+    return;
+  }
+  if (action === "measure") {
+    const text = await request(client, "GET", path);
+    // the server this CLI talks to writes this shape
+    writeAnswer(client, text, (body) => measuredText((body as { measure: SettingMeasure | null }).measure));
+    return;
+  }
+  if (!["set", "reset", "undo", "lock", "unlock"].includes(action)) throw new Error(`settings has no action "${action}"`);
+  const body = {
+    ...(action === "set" ? { value: settingValue(value ?? "") } : {}),
+    ...(values.by === undefined ? {} : { by: values.by }),
+    ...(values.reason === undefined ? {} : { reason: values.reason }),
+  };
+  const text = await request(client, "POST", path, body);
+  writeAnswer(client, text, (row) => settingText(row as SettingRow)); // the server this CLI talks to writes this shape
+}
+
+/** JSON, or else the text itself, so that a model or a word needs no quotes. */
+function settingValue(text: string): JsonValue {
+  try {
+    return JSON.parse(text) as JsonValue; // JSON.parse only returns JSON values
+  } catch {
+    return text;
+  }
+}
+
 async function commandSchedules(args: string[], values: CommandValues): Promise<void> {
   const [action, name] = args;
   if (action === undefined) {
@@ -871,6 +929,10 @@ function asPause(value: unknown): PauseAnswer {
   return value as PauseAnswer; // the server this CLI talks to writes this shape
 }
 
+function asSettings(value: unknown): { settings: SettingRow[] } {
+  return value as { settings: SettingRow[] }; // the server this CLI talks to writes this shape
+}
+
 function asSchedules(value: unknown): { schedules: ScheduleRow[] } {
   return value as { schedules: ScheduleRow[] }; // the server this CLI talks to writes this shape
 }
@@ -959,6 +1021,38 @@ function runsText(result: ListResult): string {
 function pausedText(paused: PauseInfo | null | undefined): string {
   if (paused === null || paused === undefined) return "";
   return ` paused=${isoTime(paused.at)}${paused.by === null ? "" : ` paused-by=${safe(paused.by)}`}`;
+}
+
+function settingText(row: SettingRow): string {
+  const { changed, agents, locked } = row;
+  const lines = [
+    `${safe(row.name)} = ${safe(JSON.stringify(row.value))}${row.isDefault ? " (default)" : ` (default ${safe(JSON.stringify(row.default))})`}`,
+    `  ${safe(row.description)}`,
+  ];
+  if (changed !== null) lines.push(`  last change: ${changeText(changed)}`);
+  if (agents !== null) lines.push(`  agents may set ${safe(JSON.stringify(agents.schema))}, ${agents.waitMs / 60_000} minutes after a change`);
+  if (locked !== null) lines.push(`  locked for agents since ${isoTime(locked.at)} by=${safe(locked.by ?? "-")}`);
+  if (row.problem !== null) lines.push(`  the stored value does not count: ${safe(row.problem)}`);
+  return lines.join("\n");
+}
+
+function changeText(change: SettingChange): string {
+  const who = `${change.agent ? "agent-made " : ""}by=${safe(change.by ?? "-")}`;
+  const why = change.reason === null ? "" : ` reason=${safe(change.reason)}`;
+  return `#${change.n} ${isoTime(change.at)} ${change.kind} ${safe(JSON.stringify(change.from))} -> ${safe(JSON.stringify(change.to))} ${who}${why}`;
+}
+
+function measuredText(measure: SettingMeasure | null): string {
+  if (measure === null) return "no change to measure";
+  const part = (title: string, { from, until, workflows, agents }: Measured): string =>
+    `${title}: ${isoTime(from)} to ${isoTime(until)}\n${workLines(workflows, agents).join("\n") || "no executions"}`;
+  return [
+    changeText(measure.change),
+    part("before", measure.before),
+    part("after", measure.after),
+    ...measure.others.map(({ name, change }) => `also changed: ${safe(name)} ${changeText(change)}`),
+    `pending ${measure.pending}`,
+  ].join("\n");
 }
 
 function schedulesText(answer: { schedules: ScheduleRow[] }): string {
@@ -1174,15 +1268,23 @@ function sessionsText(page: SessionPage): string {
 }
 
 function summaryText(answer: SummaryAnswer): string {
-  const lines = answer.workflows.map((workflow) => {
-    const counts = Object.entries(workflow.counts)
-      .map(([status, count]) => `${status}=${count}`)
-      .join(" ");
-    return `${safe(workflow.workflow)} ${counts} tokens=${workflow.tokens} cost=${workflow.cost}`;
-  });
+  const lines = workLines(answer.workflows, answer.agents);
   if (lines.length === 0) lines.push("no executions");
   lines.push(`pending ${answer.pending}`);
   return lines.join("\n");
+}
+
+/** A line for each workflow, then one for each agent with its model and thinking level. */
+function workLines(workflows: readonly SummaryRow[], agents: readonly AgentSummaryRow[]): string[] {
+  const counts = (of: StatusCounts): string => Object.entries(of).map(([status, count]) => `${status}=${count}`).join(" ");
+  const average = (ms: number | null): string => ms === null ? "-" : `${Math.round(ms)}ms`;
+  return [
+    ...workflows.map((row) =>
+      `${safe(row.workflow)} ${counts(row.counts)} tokens=${row.tokens} cost=${row.cost} average=${average(row.averageMs)}`),
+    ...agents.map((row) =>
+      `agent ${safe(row.agent ?? "-")} model=${safe(row.model ?? "-")} thinking=${safe(row.thinking ?? "-")} sessions=${row.sessions} ` +
+      `steps: ${counts(row.steps)} tokens=${row.tokens} cost=${row.cost} average=${average(row.averageStepMs)}`),
+  ];
 }
 
 function infoText(info: InfoAnswer): string {
@@ -1323,6 +1425,7 @@ function reportWhere(report: HostReport): string {
   if (report.kind === "webhook_error") return ` webhook ${safe(report.path)}`;
   if (report.kind === "schedule_error") return ` schedule ${safe(report.name)}`;
   if (report.kind === "index_error") return " index";
+  if (report.kind === "settings_error") return " settings";
   if (report.kind === "environment_error") return " environment";
   if (report.kind === "mcp_error") return ` mcp ${safe(report.server)}`;
   if ("task" in report && report.task !== undefined) {

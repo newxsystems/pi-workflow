@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import { DATA_DIR, MAX_ATTEMPTS, RESEARCH_STAGES, TWENTY } from "../config.ts";
+import { DATA_DIR, RESEARCH_STAGES, TWENTY } from "../config.ts";
+import { researchAttempts } from "../settings.ts";
 import { loadChannels, loadCompany, loadPeople, loadRows, loadSignals } from "../twenty/load.ts";
 import { listOpenLeads } from "../twenty/work-items.ts";
 
@@ -55,7 +56,7 @@ async function resetCrm(): Promise<void> {
 
 /** Exactly the ten leads, all open, with nothing researched. */
 async function checkBare(): Promise<void> {
-  const leads = await listOpenLeads(TWENTY, { stages: RESEARCH_STAGES, maxAttempts: MAX_ATTEMPTS }, AbortSignal.timeout(120_000));
+  const leads = await listOpenLeads(TWENTY, { stages: RESEARCH_STAGES, maxAttempts: researchAttempts.default }, AbortSignal.timeout(120_000));
   const ids = leads.map((lead) => lead.companyId);
   const all = await TWENTY.listAll("companies", "Company", "id");
   const [rows, signals, channels, people] = await Promise.all(

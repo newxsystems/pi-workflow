@@ -377,12 +377,47 @@ defineAgent({ name: "manager", tools: [manageTools.listRuns, manageTools.readRun
 ```
 
 There are `listWorkflows`, `listRuns`, `readRun`, `readSession`, `startRun`, `sendEvent`, `pauseRun`, `resumeRun`, `cancelRun`,
-`retryRun` and `branchRun`; `Object.values(manageTools)` is all of them. **The list is the permission:** a tool works on every run
+`retryRun`, `branchRun`, `listSchedules`, `pauseSchedule`, `resumeSchedule`, and for [settings](#settings) `listSettings`, `changeSetting`, `undoSetting`, `measureSetting`,
+`measureWork`; `Object.values(manageTools)` is all of them. **The list is the permission:** a tool works on every run
 of the database and asks nobody. Only the run the agent works in is safe from it: it cannot pause, resume, cancel or answer that
 one, so it can neither lift your pause nor give the approval it waits for. Changes record `agent <name>, run <id>`.
+A workflow with `peopleOnly: true` is one that agents may read, pause and cancel, but not start, answer, resume, retry or branch.
+On a schedule it lets agents pause it, but not resume it.
 
 A `description` in `defineWorkflow` tells such an agent what the workflow is for. Example 25 is a workflow you talk to:
 `pi-workflows send <run-id> message-1 '{"text":"what failed today?"}'`, and the answers are notes in `pi-workflows events <run-id>`.
+
+## Settings
+
+Limits, models and thinking levels can live in the database, to be changed while the host runs. The app declares them:
+
+```ts
+import { defineAgent, defineSetting, ThinkingLevel } from "pi-workflows";
+
+const model = defineSetting({ name: "writer.model", description: "The writer's model", schema: str(), default: "anthropic/claude-opus-5-6" });
+const thinking = defineSetting({ name: "writer.thinking", description: "How hard it thinks", schema: ThinkingLevel, default: "low" });
+const perHour = defineSetting({
+  name: "forms.per-hour", description: "The most forms sent in an hour", schema: int({ minimum: 0 }), default: 4,
+  agents: { schema: int({ minimum: 1, maximum: 8 }), waitMs: 6 * 3_600_000 },
+});
+defineAgent({ name: "writer", model, thinking });
+defineApp({ settings: [model, thinking, perHour], /* … */ });
+```
+
+A setting stands in for an agent's `model`, `thinking` and `maxTurns`, for `defaultModel` and `limits.agents`, and for a schedule's `everyMs`,
+`maxActive` and `groupLimit`. Your own code reads `perHour.get()`: in a poll, a tool or a `ctx.step`, not directly in a workflow, which
+runs again from the top. A change counts from an agent's next step and a schedule's next tick. Never put a secret in a setting.
+
+```
+pi-workflows settings
+pi-workflows settings set writer.model anthropic/claude-sonnet-5-6 --by ada
+pi-workflows settings changes|measure|undo|reset|lock|unlock writer.model
+```
+
+**Agents** change settings with `manageTools.changeSetting`, and only those with an `agents` rule: within its schema, `waitMs` after the last
+change, with a reason that is kept. They can take back an agent's last change at once, but never a person's. `lock` stops them. An agent that can
+reach the HTTP API with the token is held by none of this. `measure` shows the work before and after a change: runs, failures, time, tokens
+and cost, also per agent and model. Those are figures from whatever work came along; a few runs prove little. Example 29 shows it all.
 
 ## Pause and resume
 

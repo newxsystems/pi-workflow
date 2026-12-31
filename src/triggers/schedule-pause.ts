@@ -3,10 +3,11 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { Harness } from "@earendil-works/pi-durable";
 import { pausedBy, type PauseOptions, type PauseResult } from "../engine/pause-runs.ts";
 import { endPause, noPause, pauseInfo, SchedulePause, startPause, type PauseInfo } from "../engine/pause.ts";
+import { valueOf } from "../engine/settings.ts";
 import { deliverAll } from "../engine/signals.ts";
 import type { ScheduleDefinition } from "./schedule.ts";
 
-export type ScheduleRow = { name: string; everyMs: number; paused: PauseInfo | null };
+export type ScheduleRow = { name: string; everyMs: number; paused: PauseInfo | null; peopleOnly?: true };
 
 /** The schedules this host defines. A pause is stored under the schedule's name and survives restarts. */
 export type Schedules = {
@@ -25,9 +26,9 @@ export function createSchedules(options: {
   return {
     async list() {
       const rows: ScheduleRow[] = [];
-      for (const { name, everyMs } of definitions.values()) {
+      for (const { name, everyMs, peopleOnly } of definitions.values()) {
         const pause = await harness.snapshot(SchedulePause, name, BACKGROUND_CONTEXT);
-        rows.push({ name, everyMs, paused: pauseInfo(pause) });
+        rows.push({ name, everyMs: valueOf(everyMs), paused: pauseInfo(pause), ...(peopleOnly === undefined ? {} : { peopleOnly }) });
       }
       return rows;
     },

@@ -1,6 +1,7 @@
 // One agent turn: resolve its definition, configure its session, submit one prompt, and read finish or give_up.
 import type { Context } from "@earendil-works/chord/context";
 import { copyJson, type JsonValue } from "@earendil-works/chord/json";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import {
   AssistantEntry,
   configure,
@@ -40,6 +41,7 @@ import { ASK_TOOL, hasOpenQuestions, questionsKey, stepQuestions } from "./quest
 import { REMINDER_TOOLS, ReminderExtension } from "./reminder-tools.ts";
 import { isReminderKey } from "./reminders.ts";
 import { SessionDoc, type SessionDocState } from "./session-doc.ts";
+import { modelOf, valueOf } from "./settings.ts";
 import { deliverAll, type Delivery } from "./signals.ts";
 import {
   enqueue,
@@ -254,6 +256,8 @@ type Prepared = {
   host: AgentHost;
   definition: AgentDefinition;
   model: ModelRef;
+  thinking: ModelThinkingLevel;
+  maxTurns: number;
   environment: JsonValue;
 };
 
@@ -305,7 +309,10 @@ async function prepare(
   return {
     host,
     definition,
-    model: definition.model ?? host.defaultModel,
+    // A setting is read here, once per step: a change counts from the next step on.
+    model: modelOf(definition.model ?? host.defaultModel),
+    thinking: valueOf(definition.thinking),
+    maxTurns: valueOf(definition.maxTurns),
     environment,
   };
 }
@@ -704,7 +711,7 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
         const current = await tx.doc(SessionDoc, task.input.conversationId);
         current.agent = prepared.definition.name;
         current.model = { ...prepared.model };
-        current.thinking = prepared.definition.thinking;
+        current.thinking = prepared.thinking;
         current.tools = [...plan.names];
         current.environment = copyJson(prepared.environment);
         current.hostId = limits.hostId;
@@ -712,14 +719,14 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
         current.held = false;
         current.suspended = false;
         current.promptAhead = false;
-        current.maxTurns = prepared.definition.maxTurns;
+        current.maxTurns = prepared.maxTurns;
         await configure(tx, task.input.conversationId, {
           model: prepared.model,
-          thinkingLevel: prepared.definition.thinking,
+          thinkingLevel: prepared.thinking,
           extensions: plan.extensions,
           tools: plan.tools,
           instructions: prepared.definition.instructions,
-          maxTurns: prepared.definition.maxTurns,
+          maxTurns: prepared.maxTurns,
           cwd: environmentCwd(prepared.environment) ?? null,
         });
         const answer = await tx.doc(AnswerDoc, task.input.conversationId);

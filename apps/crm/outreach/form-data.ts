@@ -7,14 +7,13 @@ import {
   FORM_AUTO_APPROVER_ID,
   FORM_MESSAGE_FILE,
   FORM_REPLY_TO,
-  FORM_SUBJECT,
-  SENDER_COMPANY,
   SENDER_LAST_NAME,
   SENDER_NAME,
   SENDER_PHONE,
   SENDER_POSTAL_ADDRESS,
   SENDER_WEBSITE,
 } from "../config.ts";
+import { formCompany, formSubject } from "../settings.ts";
 import { canWrite, formChannel } from "./rules.ts";
 import type { TwentyClient } from "../twenty/client.ts";
 import type { JsonObject } from "../twenty/json.ts";
@@ -195,11 +194,11 @@ export async function readForm(client: TwentyClient, touchId: string): Promise<F
     messageFile: FORM_MESSAGE_FILE,
     ...senderNames(SENDER_NAME, SENDER_LAST_NAME),
     replyTo: FORM_REPLY_TO,
-    senderCompany: SENDER_COMPANY,
+    senderCompany: formCompany.get(),
     website: SENDER_WEBSITE,
     postalAddress: SENDER_POSTAL_ADDRESS,
     phone: SENDER_PHONE,
-    subject: FORM_SUBJECT,
+    subject: formSubject.get(),
     today: today(),
   };
 }

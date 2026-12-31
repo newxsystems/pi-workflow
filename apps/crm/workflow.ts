@@ -10,6 +10,7 @@ import { measureTechnical, type TechnicalMeasurement } from "./twenty/measure.ts
 import type { Lead, WorkItem } from "./twenty/types.ts";
 import { writeFailed, writeResearch, writeSkip } from "./twenty/write.ts";
 import type { ResearchType } from "./rules.ts";
+import { researchMinutes } from "./settings.ts";
 import { Findings as FindingsSchema, WorkInput } from "./schemas.ts";
 
 export const crmResearch = defineWorkflow({
@@ -25,7 +26,8 @@ export const crmResearch = defineWorkflow({
       attempt: input.attempt,
       tags: { company: input.companyId, type: input.type },
     };
-    const model = modelLabel(input.type);
+    // In a step: the CRM row names the model this run began with, also after a restart and a changed setting.
+    let model = await ctx.step("model", () => modelLabel(input.type));
     try {
       const lead = await ctx.step("read-lead", () => loadLead(TWENTY, input.companyId));
       const wanted = input.kind === "skip" ? "SKIP" : "RUN";
@@ -46,13 +48,16 @@ export const crmResearch = defineWorkflow({
       // Children of one lead share the lead's container and its files, so this type starts with an empty evidence folder.
       await ctx.step("clear-evidence", async (info) => clearEvidence(await info.workspace(RESEARCH_ENV)));
 
+      // Again, because reading and measuring took a while: the row names the model that does the research.
+      model = await ctx.step("agent-model", () => modelLabel(input.type));
+      const timeoutMs = await ctx.step("time-limit", () => researchMinutes.get() * 60_000);
       const findings = await ctx.agent("research", {
         agent: RESEARCHER[input.type].name,
         prompt: promptFor(input.type, lead, measured, maps),
         schema: FindingsSchema,
         tags: { company: input.companyId, type: input.type },
         environment: RESEARCH_ENV,
-        timeoutMs: 2 * 60 * 60_000,
+        timeoutMs,
       });
 
       return await ctx.step("write-research", async (info) => {

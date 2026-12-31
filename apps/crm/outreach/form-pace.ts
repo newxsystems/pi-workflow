@@ -1,8 +1,9 @@
-// Contact-form pacing: the quiet hours in the leads' clock, and the starts of the last hour against FORM_PER_HOUR.
+// Contact-form pacing: the quiet hours in the leads' clock, and the starts of the last hour against the setting `form.per-hour`.
 import { readFileSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { DATA_DIR, FORM_IGNORE_QUIET_HOURS, FORM_QUIET_HOURS, FORM_TIME_ZONE, FORMS_PER_HOUR, type QuietHours } from "../config.ts";
+import { DATA_DIR } from "../config.ts";
+import { formQuietHours, formsPerHour, formTimeZone } from "../settings.ts";
 
 const HOUR_MS = 60 * 60_000;
 /** A started touch stays here this long, so the poll does not offer it again while its run is still going. */
@@ -50,25 +51,30 @@ export type FormPace =
 
 /** How many new submissions may start now, and which touches already started. */
 export function formPace(now: number): FormPace {
-  if (!FORM_IGNORE_QUIET_HOURS && inQuietHours(now, FORM_QUIET_HOURS)) return { kind: "quiet" };
+  if (inQuietHours(now, formQuietHours.get(), formTimeZone.get())) return { kind: "quiet" };
   const startedLastHour = starts.filter((start) => start.at > now - HOUR_MS).length;
-  if (startedLastHour >= FORMS_PER_HOUR) return { kind: "full", startedLastHour };
-  return { kind: "open", room: FORMS_PER_HOUR - startedLastHour, started: new Set(starts.map((start) => start.touchId)) };
+  const perHour = formsPerHour.get();
+  if (startedLastHour >= perHour) return { kind: "full", startedLastHour };
+  return { kind: "open", room: perHour - startedLastHour, started: new Set(starts.map((start) => start.touchId)) };
 }
 
-/** Whether `now` falls in the window, read on the leads' clock; a window like 22:00-07:00 runs past midnight. */
-export function inQuietHours(now: number, window: QuietHours): boolean {
-  if (window === undefined) return false;
-  const minute = minuteOfDay(now);
-  return window.start < window.end
-    ? minute >= window.start && minute < window.end
-    : minute >= window.start || minute < window.end;
+/**
+ * Whether `now` falls in the window `HH:MM-HH:MM`, read on the clock of `timeZone`; one like 22:00-07:00 runs past midnight, and
+ * one that starts when it ends is the whole day. An empty text is no window.
+ */
+export function inQuietHours(now: number, window: string, timeZone: string): boolean {
+  if (window === "") return false;
+  const [start = 0, end = 0] = window.split("-").map((time) => {
+    const [hours = 0, minutes = 0] = time.split(":").map(Number);
+    return hours * 60 + minutes;
+  });
+  const minute = minuteOfDay(now, timeZone);
+  return start < end ? minute >= start && minute < end : minute >= start || minute < end;
 }
 
-const CLOCK = new Intl.DateTimeFormat("en-US", { timeZone: FORM_TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-
-function minuteOfDay(now: number): number {
-  const parts = CLOCK.formatToParts(new Date(now));
+function minuteOfDay(now: number, timeZone: string): number {
+  const clock = new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const parts = clock.formatToParts(new Date(now));
   const part = (type: "hour" | "minute"): number => Number(parts.find((entry) => entry.type === type)?.value ?? 0);
   return part("hour") * 60 + part("minute");
 }

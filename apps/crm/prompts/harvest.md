@@ -22,21 +22,24 @@ First call `harvest_status`, then `harvest_city`; work the square `nextSquare` n
 `square` field gives that square's record; its `searches` list gives each keyword it already had (from this run or an
 earlier one) and its `inside` count. When `nextSquare` is set and `square` is `null`, that square has no searches yet.
 
-a. A square with no search in the `square` field's `searches` list: search `rug`. If it showed results
-   (`inside` > 0), go to c. If not, search `carpet`; if it showed results, go to c. If neither showed results,
-   `close_square` `empty` and take the next square: it gets neither the first five nor the other five, and no other
-   search at all.
+`harvest_city` also gives `keywords`, three lists to search with, each in its order: `probes`, `first` and `more`. Use
+exactly these; they can change. When a tool says a keyword is not one of them, or that the current city is another one,
+call `harvest_city` again and go on with what it gives. `crawl_square`, `split_square` and `close_square` take the city's
+`id` as `cityId`.
+
+a. A square with no search in the `square` field's `searches` list: search the `probes` one after another until one
+   showed results (`inside` > 0), then go to c. If none of them showed results, `close_square` `empty` and take the
+   next square: it gets neither `first` nor `more`, and no other search at all.
 b. A square with any search in the `square` field's `searches` list (this run or an earlier one, probes included):
-   skip a only when the start is decided — `rug` or `carpet` already showed results there, or one of the first five
-   was already searched. A square with only a `rug` search that showed nothing continues with `carpet` in a. Then
-   continue with its next unsearched keyword of the first five, then the other five on the condition in d. A square
-   whose `square.searches` has a `dense` search is split before any other search; a 500 m square instead searches that
+   skip a only when the start is decided — one of the `probes` already showed results there, or one of `first` was
+   already searched. A square with only probes that showed nothing continues with the next of the `probes` in a. Then
+   continue with its next unsearched keyword of `first`, then `more` on the condition in d. A square whose
+   `square.searches` has a `dense` search is split before any other search; a 500 m square instead searches that
    dense keyword at the next depth (f). This holds for a square left open by an earlier run too.
-c. Search the first five in order: `carpet store`, `carpet shop`, `rug store`, `carpet cleaning`, `rug cleaning`.
-d. The other five are decided by the first five's `inside` only — the `square` field's `searches` entries and this
-   run's answers; `rug` and `carpet` never count here. If any of the first five showed results, search the other five
-   in order: `oriental rug store`, `area rug store`, `carpet installation`, `carpet remnants`, `carpet wholesale`.
-   If none did, skip them.
+c. Search every keyword of `first`, in order, except one the square already had.
+d. `more` is decided by the `inside` of the `first` searches only — the `square` field's `searches` entries and this
+   run's answers; the `probes` never count here. If any of `first` showed results, search every keyword of `more` in
+   order. If none did, skip them.
 e. When a–d are complete for the square, `close_square` `done` with a note of what the searches showed, and take
    the next `nextSquare`. `close_square` is only for a square whose a–d are complete, or one that a skipped. If the
    goal is reached in the middle of the square, do not close it: leave it open so the next run continues it with its

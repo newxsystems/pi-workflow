@@ -12,7 +12,6 @@ import {
   type Cursor,
   type EntryQuery,
   type EntryRecord,
-  type ModelRef,
   type Page,
   type Report,
   type TaskId,
@@ -44,9 +43,12 @@ import type { SnapshotOptions, SnapshotStore } from "../engine/snapshots.ts";
 import { DatabaseId } from "../index/database-id.ts";
 import { createIndexer, type Indexer } from "../index/indexer.ts";
 import type { Search } from "../index/search.ts";
+import { IndexUnavailable } from "../index/search.ts";
 import { SessionDoc, type SessionDocState } from "../engine/session-doc.ts";
 import { AgentClock } from "../engine/agent-clock.ts";
 import { PauseGateExtension } from "../engine/pause-gate.ts";
+import type { Settings } from "../engine/setting-changes.ts";
+import { firstValueOf, modelOf, type ModelOption, type Setting, valueOf } from "../engine/settings.ts";
 import { HostLimits } from "../engine/slots.ts";
 import { subagentExtensions } from "../engine/subagent-tool.ts";
 import { Timer, WaitForEvent } from "../engine/waits.ts";
@@ -61,6 +63,7 @@ import { createSchedules, type Schedules } from "../triggers/schedule-pause.ts";
 import { downtime, HostAlive } from "./alive.ts";
 import { createEnvironmentTools } from "./local-environment.ts";
 import { openCodemode, codemodeProblem, type CodemodeOptions, type CodemodeRuntime } from "./codemode.ts";
+import { openSettings, type OpenSettings } from "./settings.ts";
 import { checkSnapshots, createSnapshots } from "./snapshots.ts";
 import { createSnapshotRetention, type SnapshotAdmin } from "./snapshot-retention.ts";
 import { ProcessLock } from "./lock.ts";
@@ -80,6 +83,7 @@ export type HostReport =
   | { readonly kind: "webhook_error"; readonly path: string; readonly error: unknown }
   | { readonly kind: "schedule_error"; readonly name: string; readonly error: unknown }
   | { readonly kind: "index_error"; readonly error: unknown }
+  | { readonly kind: "settings_error"; readonly error: unknown }
   | { readonly kind: "environment_error"; readonly error: unknown }
   | { readonly kind: "mcp_error"; readonly server: string; readonly error: unknown }
   | { readonly kind: "snapshot_error"; readonly error: unknown };
@@ -104,8 +108,10 @@ export type HostOptions = {
   codemode?: CodemodeOptions;
   schedules?: readonly ScheduleDefinition[];
   models: Models;
-  defaultModel: ModelRef;
-  limits: { agents: number };
+  /** Every setting used anywhere in the app; without the list a setting has no value. */
+  settings?: readonly Setting[];
+  defaultModel: ModelOption;
+  limits: { agents: number | Setting<number> };
   onReport?: (report: HostReport) => void;
 };
 
@@ -113,6 +119,8 @@ export type Host = {
   runs: Runs;
   /** The schedules of this host, to list, pause and resume them. */
   schedules: Schedules;
+  /** The settings of this host, to list and change them. */
+  settings: Settings;
   /** The index copy; only searches read it. */
   search: Search;
   /** Every workflow registered in this host, for the API's workflow list and its name lookup. */
@@ -157,6 +165,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
   let storage: Awaited<ReturnType<typeof openNodeSqliteStorage>> | undefined;
   let harness: Harness | undefined;
   let indexer: Indexer | undefined;
+  let settings: OpenSettings | undefined;
   let schedulesInstalled = false;
   let agentsInstalled = false;
   let mcpRuntime: McpRuntime | undefined;
@@ -243,22 +252,40 @@ export async function openHost(options: HostOptions): Promise<Host> {
       },
       BACKGROUND_CONTEXT,
     );
+    const openedSettings = await openSettings(
+      harness,
+      {
+        settings: options.settings ?? [],
+        agents: options.agents ?? [],
+        schedules: options.schedules ?? [],
+        defaultModel: options.defaultModel,
+        limits: options.limits,
+        models: options.models,
+      },
+      now,
+      (error) => options.onReport?.({ kind: "settings_error", error }),
+      async (query) => {
+        if (indexer === undefined) throw new IndexUnavailable();
+        return indexer.search.summary(query);
+      },
+    );
+    settings = openedSettings;
     await harness.commit(async (tx) => {
       const database = await tx.doc(DatabaseId);
       if (database.id === "") database.id = randomUUID();
       databaseId = database.id;
-      const settings = await tx.doc(HostLimits);
-      settings.agents = options.limits.agents;
-      settings.hostId = hostId;
-      settings.databaseId = database.id;
+      const limits = await tx.doc(HostLimits);
+      limits.agents = valueOf(options.limits.agents);
+      limits.hostId = hostId;
+      limits.databaseId = database.id;
       const openedAt = now();
-      settings.downMs = (settings.downMs ?? 0) + downtime(alive.last(), settings.openedAt, openedAt);
-      settings.openedAt = openedAt;
+      limits.downMs = (limits.downMs ?? 0) + downtime(alive.last(), limits.openedAt, openedAt);
+      limits.openedAt = openedAt;
     }, BACKGROUND_CONTEXT);
     alive.start();
-    const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model: options.defaultModel } });
+    const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model: modelOf(options.defaultModel) } });
     // Runs no longer live in the root; each start makes its own ownerless conversation with this model.
-    await root.configure({ model: options.defaultModel }, BACKGROUND_CONTEXT);
+    await root.configure({ model: modelOf(options.defaultModel) }, BACKGROUND_CONTEXT);
     const runs = createRuns({
       storage,
       harness,
@@ -335,6 +362,10 @@ export async function openHost(options: HostOptions): Promise<Host> {
           now,
           report: (error) => options.onReport?.({ kind: "snapshot_error", error }),
         });
+    const schedules = options.schedules ?? [];
+    const definitions = new Map<string, ScheduleDefinition>();
+    for (const schedule of schedules) definitions.set(schedule.name, schedule);
+    const scheduleControl = createSchedules({ harness: openHarness, definitions, now });
     installAgentHost(hostId, {
       definitions: agents,
       defaultModel: options.defaultModel,
@@ -344,6 +375,9 @@ export async function openHost(options: HostOptions): Promise<Host> {
       environments,
       sessionEnd: (conversationId) => sessionEnd({ storage: openStorage, harness: openHarness, environments }, conversationId),
       runs,
+      settings: openedSettings,
+      schedules: scheduleControl,
+      search: index.search,
       workflows: options.workflows,
       finishes,
       ...(snapshots === undefined ? {} : { snapshots }),
@@ -366,9 +400,6 @@ export async function openHost(options: HostOptions): Promise<Host> {
       },
     });
     agentsInstalled = true;
-    const schedules = options.schedules ?? [];
-    const definitions = new Map<string, ScheduleDefinition>();
-    for (const schedule of schedules) definitions.set(schedule.name, schedule);
     installSchedulePort(hostId, {
       definitions,
       startProblem: runs.startProblem,
@@ -392,7 +423,8 @@ export async function openHost(options: HostOptions): Promise<Host> {
     let closed = false;
     return {
       runs,
-      schedules: createSchedules({ harness: openHarness, definitions, now }),
+      schedules: scheduleControl,
+      settings: openedSettings,
       search: index.search,
       workflows: options.workflows,
       async session(conversationId) {
@@ -459,6 +491,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
               }
               removeSchedulePort(hostId);
               if (agentsInstalled) removeAgentHost(hostId);
+              openedSettings.close();
               alive.stop();
               await lock.release();
             }
@@ -477,6 +510,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
     if (agentsInstalled) removeAgentHost(hostId);
     if (harness !== undefined) await harness.close(BACKGROUND_CONTEXT).catch(() => {});
     else if (storage !== undefined) await storage.close(BACKGROUND_CONTEXT).catch(() => {});
+    settings?.close();
     alive.stop();
     await lock.release();
     throw error;
@@ -531,7 +565,7 @@ function checkOptions(options: HostOptions): void {
     if (seen.has(key)) throw new Error(`Two workflows are named ${key}`);
     seen.add(key);
   }
-  const agents = options.limits.agents;
+  const agents = firstValueOf(options.limits.agents);
   if (!Number.isInteger(agents) || agents < 1) {
     throw new Error(`openHost() needs limits.agents to be an integer of 1 or more, not ${String(agents)}`);
   }

@@ -1,9 +1,13 @@
 // The six research agents. Each has its own prompt, tools and model so one type can change without the others.
-import { defineAgent, type AgentDefinition } from "../../src/index.ts";
-import { COMMON_PROMPT, FIRST_REVIEWER, FIRST_WRITER, FORM_MODEL, FORM_PROMPT, HARVEST_MODEL, HARVEST_PROMPT, RESEARCH_MODEL, RESEARCH_THINKING, typePrompt, WRITE_MODEL, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
+import { defineAgent, modelOf, type AgentDefinition } from "../../src/index.ts";
+import { COMMON_PROMPT, FIRST_REVIEWER, FIRST_WRITER, FORM_PROMPT, HARVEST_PROMPT, typePrompt, WRITE_COMMON, WRITE_REVIEWER, WRITE_SELECTION, WRITE_WRITER } from "./config.ts";
 import { kitInstructions } from "./outreach/kit.ts";
 import { closeCity, closeSquare, crawlSquare, harvestCity, harvestStatus, splitSquare, submitLeads } from "./harvest/tools.ts";
 import type { ResearchType } from "./rules.ts";
+import {
+  formModel, formThinking, formTurns, harvestModel, harvestThinking, harvestTurns, researchModel, researchThinking, researchTurns,
+  writeModel, writeThinking, writeTurns,
+} from "./settings.ts";
 import {
   twentyAddChannel,
   twentyAddPerson,
@@ -15,62 +19,62 @@ import {
 
 export const profileResearcher = defineAgent({
   name: "researcher-profile",
-  model: RESEARCH_MODEL,
-  thinking: RESEARCH_THINKING,
+  model: researchModel,
+  thinking: researchThinking,
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("PROFILE")}`,
   tools: [twentyAddChannel, twentyAddPerson, twentyAddSignal, twentyRetractSignal, twentySetCompany, twentyUploadEvidence],
   environmentTools: ["read", "write", "bash"],
-  maxTurns: 120,
+  maxTurns: researchTurns,
 });
 
 export const businessFitResearcher = defineAgent({
   name: "researcher-business-fit",
-  model: RESEARCH_MODEL,
-  thinking: RESEARCH_THINKING,
+  model: researchModel,
+  thinking: researchThinking,
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("BUSINESS_FIT")}`,
   tools: [twentyAddSignal, twentyRetractSignal, twentySetCompany],
   environmentTools: ["read", "write", "bash"],
-  maxTurns: 120,
+  maxTurns: researchTurns,
 });
 
 export const technicalResearcher = defineAgent({
   name: "researcher-technical",
-  model: RESEARCH_MODEL,
-  thinking: RESEARCH_THINKING,
+  model: researchModel,
+  thinking: researchThinking,
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("TECHNICAL")}`,
   tools: [twentyAddSignal, twentyRetractSignal],
   environmentTools: ["read", "write", "bash"],
-  maxTurns: 120,
+  maxTurns: researchTurns,
 });
 
 export const contentResearcher = defineAgent({
   name: "researcher-content",
-  model: RESEARCH_MODEL,
-  thinking: RESEARCH_THINKING,
+  model: researchModel,
+  thinking: researchThinking,
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("CONTENT")}`,
   tools: [twentyAddSignal, twentyRetractSignal],
   environmentTools: ["read", "write", "bash"],
-  maxTurns: 120,
+  maxTurns: researchTurns,
 });
 
 export const designReviewResearcher = defineAgent({
   name: "researcher-design-review",
-  model: RESEARCH_MODEL,
-  thinking: RESEARCH_THINKING,
+  model: researchModel,
+  thinking: researchThinking,
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("DESIGN_REVIEW")}`,
   tools: [twentyAddSignal, twentyRetractSignal, twentyUploadEvidence],
   environmentTools: ["read", "write", "bash"],
-  maxTurns: 120,
+  maxTurns: researchTurns,
 });
 
 export const channelHuntResearcher = defineAgent({
   name: "researcher-channel-hunt",
-  model: RESEARCH_MODEL,
-  thinking: RESEARCH_THINKING,
+  model: researchModel,
+  thinking: researchThinking,
   instructions: `${COMMON_PROMPT}\n\n${typePrompt("CHANNEL_HUNT")}`,
   tools: [twentyAddChannel, twentyAddPerson, twentyAddSignal, twentyRetractSignal],
   environmentTools: ["read", "write", "bash"],
-  maxTurns: 120,
+  maxTurns: researchTurns,
 });
 
 export const RESEARCHER = {
@@ -93,7 +97,7 @@ export const RESEARCH_AGENTS: readonly AgentDefinition[] = [
 
 /** The model recorded in `foundBy`, after any per-agent override. */
 export function modelLabel(type: ResearchType): string {
-  const model = RESEARCHER[type].model ?? RESEARCH_MODEL;
+  const model = modelOf(RESEARCHER[type].model ?? researchModel);
   return `${model.provider}/${model.modelId}`;
 }
 
@@ -101,62 +105,62 @@ export function modelLabel(type: ResearchType): string {
 /** The form agent has no CRM tools: the trusted workflow records what it saw. */
 export const formFiller = defineAgent({
   name: "form-filler",
-  model: FORM_MODEL,
-  thinking: "high",
+  model: formModel,
+  thinking: formThinking,
   instructions: FORM_PROMPT,
   tools: [],
   environmentTools: ["read", "bash"],
-  maxTurns: 60,
+  maxTurns: formTurns,
 });
 
 
 /** The writer and reviewer have no tools and no environment: the task data is their whole world. */
 export const outreachWriter = defineAgent({
   name: "outreach-writer",
-  model: WRITE_MODEL,
-  thinking: "high",
+  model: writeModel,
+  thinking: writeThinking,
   instructions: `${WRITE_COMMON}\n\n${kitInstructions()}\n\n${WRITE_SELECTION}\n\n${WRITE_WRITER}`,
   tools: [],
   environmentTools: [],
-  maxTurns: 20,
+  maxTurns: writeTurns,
 });
 
 /** The first message to a lead: one recipe, one checkable finding, short instructions and a small task. */
 export const firstWriter = defineAgent({
   name: "outreach-first-writer",
-  model: WRITE_MODEL,
-  thinking: "high",
+  model: writeModel,
+  thinking: writeThinking,
   instructions: FIRST_WRITER,
   tools: [],
   environmentTools: [],
-  maxTurns: 20,
+  maxTurns: writeTurns,
 });
 
 export const firstReviewer = defineAgent({
   name: "outreach-first-reviewer",
-  model: WRITE_MODEL,
-  thinking: "high",
+  model: writeModel,
+  thinking: writeThinking,
   instructions: FIRST_REVIEWER,
   tools: [],
   environmentTools: [],
-  maxTurns: 20,
+  maxTurns: writeTurns,
 });
 
 export const outreachReviewer = defineAgent({
   name: "outreach-reviewer",
-  model: WRITE_MODEL,
-  thinking: "high",
+  model: writeModel,
+  thinking: writeThinking,
   instructions: `${WRITE_COMMON}\n\n${kitInstructions()}\n\n${WRITE_SELECTION}\n\n${WRITE_REVIEWER}`,
   tools: [],
   environmentTools: [],
-  maxTurns: 20,
+  maxTurns: writeTurns,
 });
 
 /** The harvester drives the Google Maps crawl; its tools hold the rules, so it needs no environment. */
 export const harvester = defineAgent({
   name: "harvester",
-  model: HARVEST_MODEL,
-  thinking: "high",
+  model: harvestModel,
+  thinking: harvestThinking,
   instructions: HARVEST_PROMPT,
   tools: [
     harvestStatus,
@@ -168,5 +172,5 @@ export const harvester = defineAgent({
     submitLeads,
   ],
   reminders: true,
-  maxTurns: 600,
+  maxTurns: harvestTurns,
 });

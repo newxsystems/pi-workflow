@@ -15,6 +15,7 @@ import {
   type SquareStatus,
 } from "./db.ts";
 import { centreOf, childIds, cities, gridOf, squareOf, type Bbox, type City, type LatLng } from "./geometry.ts";
+import { currentCity } from "./current-city.ts";
 import { centreSquare, isDense, nextSquare } from "./tools.ts";
 
 const HERE = import.meta.dirname;
@@ -164,7 +165,7 @@ function buildMapResponse() {
   const byCity = groupSquaresByCity(overviewRows);
   const placesByCity = placeCountsByCity();
   const placesBySquare = placeCountsByCitySquare();
-  const activeCity = cities().find((city) => closed.get(city.id)?.status !== "done");
+  const activeCity = currentCity(new Set([...closed].filter(([, city]) => city.status === "done").map(([id]) => id)));
   const activeCityId = activeCity?.id ?? null;
 
   let nextTarget: { readonly cityId: string; readonly squareId: string } | null = null;

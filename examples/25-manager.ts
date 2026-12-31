@@ -13,6 +13,7 @@ import {
 import { bool, obj, str } from "@earendil-works/pi-schema";
 import {
   defineAgent,
+  defineSchedule,
   defineWorkflow,
   manageTools,
   openHost,
@@ -48,6 +49,28 @@ const flaky = defineWorkflow({
       throw new Error("the second step never works");
     });
     return null;
+  },
+});
+
+/** Agents may look at it and stop it, but only a person makes it run. */
+const publish = defineWorkflow({
+  name: "publish",
+  version: 1,
+  peopleOnly: true,
+  input: obj({}),
+  async run(ctx) {
+    await ctx.waitFor("go");
+    throw new Error("the printer is out of paper");
+  },
+});
+let polls = 0;
+const weekly = defineSchedule({ name: "weekly", everyMs: 60_000, peopleOnly: true, poll: () => [] });
+const nightly = defineSchedule({
+  name: "nightly",
+  everyMs: 1_000,
+  poll: () => {
+    polls++;
+    return [];
   },
 });
 
@@ -103,7 +126,8 @@ faux.setResponses(Array.from({ length: 200 }, (): FauxResponseStep => (context: 
 
 const host = await openHost({
   database,
-  workflows: [deploy, flaky, chat],
+  workflows: [deploy, flaky, publish, chat],
+  schedules: [nightly, weekly],
   agents: [manager],
   models,
   defaultModel: { provider: "faux", modelId: faux.getModel().id },
@@ -189,7 +213,32 @@ try {
   check(gaveUp.includes("not my job"), gaveUp);
   console.log("a message it gave up on was answered with the reason, and the conversation goes on");
 
-  // 5. Two runs whose agents cancel each other at the same moment both end.
+  // 5. A run for people only: it can pause and read it, not start it or make it go on. A schedule it can pause and resume.
+  const issue = (await host.runs.start(publish, "issue", {})).id;
+  await status(issue, "waiting");
+  const held = await ask(
+    ["start_run", { workflow: "publish", input: "{}" }],
+    ["send_event", { run: issue, key: "go", value: "1" }],
+    ["pause_run", { run: issue }],
+    ["resume_run", { run: issue }],
+  );
+  check(held.split("REFUSED Only a person").length === 4 && held.includes(`Run ${issue} is paused`), held);
+  await host.runs.resume(issue);
+  await host.runs.deliver(issue, "go", 1);
+  await status(issue, "failed");
+  const failed = await ask(["retry_run", { run: issue }], ["branch_run", { run: issue, from: "go" }]);
+  check(failed.split("REFUSED Only a person").length === 3, failed);
+  const schedule = await ask(["pause_schedule", { name: "nightly" }], ["list_schedules", {}], ["pause_schedule", { name: "daily" }]);
+  check(schedule.includes(`"by":"agent manager, run ${own}"`) && schedule.includes('REFUSED There is no schedule "daily"'), schedule);
+  const before = polls;
+  await delay(1_300);
+  check(polls <= before + 1, "a paused schedule polls");
+  const resumed = await ask(["resume_schedule", { name: "nightly" }], ["pause_schedule", { name: "weekly" }], ["resume_schedule", { name: "weekly" }]);
+  check(resumed.includes('REFUSED Only a person may resume the schedule "weekly"'), resumed);
+  await until("the schedule to poll again", () => polls > before + 1);
+  console.log("it could not make a run for people only go on; it paused a schedule and let it go on");
+
+  // 6. Two runs whose agents cancel each other at the same moment both end.
   const left = (await host.runs.start(chat, "left", {})).id;
   const right = (await host.runs.start(chat, "right", {})).id;
   await Promise.all([

@@ -35,6 +35,7 @@ import { takeReply, type Reply, type ReplyHost, type ReplyResult } from "./repli
 import { initialRunDoc, RunDoc, type RunDocState, type Trigger } from "./run-doc.ts";
 import { schemaProblem } from "./schema.ts";
 import { SentMessage } from "./sent-messages.ts";
+import { modelOf, type ModelOption } from "./settings.ts";
 import { SessionDoc } from "./session-doc.ts";
 import {
   emptySnapshotRecord,
@@ -273,7 +274,7 @@ export type RunsOptions = {
   storage: Storage;
   harness: Harness;
   now: () => number;
-  defaultModel: ModelRef;
+  defaultModel: ModelOption;
   models: Models;
   workflows: readonly Workflow[];
   /** The host's environment kinds: a branch needs them to know which kind can restore a workspace. */
@@ -358,7 +359,7 @@ export function createRuns(options: RunsOptions): Runs {
     const { input: bounded, tags, trigger } = check.value;
     // One ownerless conversation per execution: the run, its children and its sessions live in it (D9).
     const conversation = await tx.createConversation({ ownership: { kind: "ownerless" } });
-    await configure(tx, conversation.id, { model: defaultModel });
+    await configure(tx, conversation.id, { model: modelOf(defaultModel) });
     const createdAt = now();
     const id = await tx.createTask(
       workflow.task,
@@ -867,7 +868,7 @@ export function createRuns(options: RunsOptions): Runs {
       const conversation = await harness.conversation(conversationId, BACKGROUND_CONTEXT);
       if (conversation === undefined) return undefined;
       const view = await conversation.context(BACKGROUND_CONTEXT);
-      const model = session.model ?? defaultModel;
+      const model = session.model ?? modelOf(defaultModel);
       return {
         used: estimateContextTokens(view.messages).tokens,
         limit: models.getModel(model.provider, model.modelId)?.contextWindow ?? null,

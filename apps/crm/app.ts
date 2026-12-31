@@ -3,24 +3,30 @@ import { mkdir } from "node:fs/promises";
 import { defineApp, dockerEnvironment } from "../../src/index.ts";
 import { webUi } from "../../ui/index.ts";
 import { firstReviewer, firstWriter, formFiller, harvester, outreachReviewer, outreachWriter, RESEARCH_AGENTS } from "./agents.ts";
-import { DATA_DIR, DATABASE, MAX_AGENTS, MODELS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL, SKIP_PEAK_HOURS } from "./config.ts";
+import { DATA_DIR, DATABASE, MAX_AGENTS, MODELS, PORT, RESEARCH_IMAGE } from "./config.ts";
 import { harvestMapRoute } from "./harvest/map.ts";
 import { harvest } from "./harvest/schedule.ts";
 import { crmHarvest } from "./harvest/workflow.ts";
 import { lead } from "./intake.ts";
+import { formIntake } from "./outreach/form-schedule.ts";
 import { outreachForm } from "./outreach/form.ts";
+import { writeIntake } from "./outreach/write-schedule.ts";
 import { outreachWrite } from "./outreach/write.ts";
 import { crmLead } from "./lead.ts";
 import { skipWhenLimited } from "./model-limit.ts";
 import { skipPeakHours } from "./peak-hours.ts";
+import { researchModel, SETTINGS } from "./settings.ts";
+import { supervisor } from "./supervisor.ts";
 import { crmResearch } from "./workflow.ts";
+
+const { workflows, agents, webhooks } = supervisor();
 
 await mkdir(DATA_DIR, { recursive: true });
 
 export default defineApp({
   database: DATABASE,
-  workflows: [crmLead, crmResearch, outreachForm, outreachWrite, crmHarvest],
-  agents: [...RESEARCH_AGENTS, formFiller, outreachWriter, outreachReviewer, firstWriter, firstReviewer, harvester],
+  workflows: [crmLead, crmResearch, outreachForm, outreachWrite, crmHarvest, ...workflows],
+  agents: [...RESEARCH_AGENTS, formFiller, outreachWriter, outreachReviewer, firstWriter, firstReviewer, harvester, ...agents],
   environments: {
     docker: dockerEnvironment({
       images: [RESEARCH_IMAGE],
@@ -33,17 +39,17 @@ export default defineApp({
       keepDays: 7,
     }),
   },
-  // Outreach is paused (owner, 2026-12-26): the schedules that submit contact forms (`outreach/form-schedule.ts`) and
-  // write messages, follow-ups included (`outreach/write-schedule.ts`), are left out, so neither starts by itself.
-  // Add `formIntake` and `writeIntake` back next to `lead` to resume them.
+  // The two outreach schedules start nothing while the setting `outreach.on` is off, as it is unless a person changes it.
   // The harvest always runs and ignores DeepSeek's peak prices; code mode is on for the whole host.
   schedules: [
-    ...[lead].map((schedule) => skipWhenLimited(skipPeakHours(schedule, SKIP_PEAK_HOURS))),
+    ...[lead, formIntake, writeIntake].map((schedule) => skipWhenLimited(skipPeakHours(schedule))),
     skipWhenLimited(harvest),
   ],
+  settings: SETTINGS,
+  webhooks,
   codemode: {},
   models: MODELS,
-  defaultModel: RESEARCH_MODEL,
+  defaultModel: researchModel,
   limits: { agents: MAX_AGENTS },
   http: { port: PORT, hostname: "0.0.0.0" },
   routes: [harvestMapRoute()],

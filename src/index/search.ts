@@ -146,9 +146,30 @@ export type SummaryQuery = { since?: number; until?: number };
 
 export type StatusCounts = Record<RunStatus, number>;
 
-export type SummaryRow = { workflow: string; counts: StatusCounts; tokens: number; cost: number };
+export type SummaryRow = {
+  workflow: string;
+  counts: StatusCounts;
+  tokens: number;
+  cost: number;
+  /** From start to end of the completed executions, waits included; null without one. */
+  averageMs: number | null;
+};
 
-export type SummaryAnswer = { workflows: SummaryRow[]; pending: number };
+/** The sessions of one agent with one model and thinking level, and how their agent steps ended. */
+export type AgentSummaryRow = {
+  agent: string | null;
+  /** `provider/model`, null for a session that never began. */
+  model: string | null;
+  thinking: string | null;
+  sessions: number;
+  steps: StatusCounts;
+  tokens: number;
+  cost: number;
+  averageStepMs: number | null;
+};
+
+/** Executions and sessions are counted by when they began. */
+export type SummaryAnswer = { workflows: SummaryRow[]; agents: AgentSummaryRow[]; pending: number };
 
 export type IndexState = "starting" | "ready" | "unavailable";
 

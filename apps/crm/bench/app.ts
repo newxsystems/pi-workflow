@@ -2,10 +2,11 @@
 import { defineApp, dockerEnvironment } from "../../../src/index.ts";
 import { webUi } from "../../../ui/index.ts";
 import { RESEARCH_AGENTS } from "../agents.ts";
-import { DATABASE, MAX_EXECUTIONS, MODELS, PORT, RESEARCH_IMAGE, RESEARCH_MODEL } from "../config.ts";
+import { DATABASE, MAX_AGENTS, MODELS, PORT, RESEARCH_IMAGE } from "../config.ts";
 import { lead } from "../intake.ts";
 import { crmLead } from "../lead.ts";
 import { skipWhenLimited } from "../model-limit.ts";
+import { researchModel, SETTINGS } from "../settings.ts";
 import { crmResearch } from "../workflow.ts";
 
 export default defineApp({
@@ -26,10 +27,11 @@ export default defineApp({
     }),
   },
   schedules: [skipWhenLimited(lead)],
+  settings: SETTINGS,
   codemode: {},
   models: MODELS,
-  defaultModel: RESEARCH_MODEL,
-  limits: { agents: MAX_EXECUTIONS },
+  defaultModel: researchModel,
+  limits: { agents: MAX_AGENTS },
   http: { port: PORT },
   ui: webUi(),
 });

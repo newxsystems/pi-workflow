@@ -53,6 +53,7 @@ services:
       TWENTY_API_KEY: ${TWENTY_API_KEY:?TWENTY_API_KEY is required}
       TWENTY_APP_URL: ${TWENTY_APP_URL:-${TWENTY_API_URL}}
       TWENTY_RATE_PER_MINUTE: ${TWENTY_RATE_PER_MINUTE:-300}
+      # Models, limits and hours below are only the defaults of settings; `pi-workflows settings` changes them while it runs.
       RESEARCH_MODEL: ${RESEARCH_MODEL:-opencode-go/deepseek-v4.1-flash}
       WRITE_MODEL: ${WRITE_MODEL:-opencode-go/deepseek-v4.1-flash}
       FORM_MODEL: ${FORM_MODEL:-opencode-go/deepseek-v4.1-flash}
@@ -74,6 +75,11 @@ services:
       # A placeholder from the fictional 555-0100..0199 range (owner, 2026-12-18) until a real number exists.
       SENDER_PHONE: ${SENDER_PHONE:-(310) 555-0142}
       PSI_API_KEY: ${PSI_API_KEY:-}
+      # The supervisor in Telegram (docs/guides/crm-supervisor.md); without the token there is none.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      TELEGRAM_ALLOW: ${TELEGRAM_ALLOW:-}
+      TELEGRAM_HOME: ${TELEGRAM_HOME:-}
     networks:
       - dokploy-network
 

@@ -142,6 +142,8 @@ export type Workflow<I = never, R extends JsonValue = JsonValue> = {
   readonly name: string;
   /** What the workflow does, in one line, for an agent that may start it. */
   readonly description?: string;
+  /** Agents may look at its runs, pause and cancel them, but not start one or make one go on. */
+  readonly peopleOnly?: true;
   readonly version: number;
   readonly input: Schema;
   /** Tags every run of this workflow starts with, before start tags and ctx.tag(). */

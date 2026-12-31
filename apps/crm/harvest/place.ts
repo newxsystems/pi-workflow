@@ -1,16 +1,6 @@
 // One Google row as the harvest stores it: its details, its address, and whether it passes the owner's strict filter.
 import type { CsvRow } from "../maps/csv.ts";
 
-/** Owner decision: only these categories, and only a place with a website. */
-export const STRICT_CATEGORIES: readonly string[] = [
-  "Carpet store",
-  "Rug store",
-  "Oriental rug store",
-  "Carpet cleaning service",
-  "Carpet installer",
-  "Carpet wholesaler",
-];
-
 /** The 50 states and DC by name, for the two-letter code Twenty stores. */
 const STATE_CODES: Record<string, string> = {
   alabama: "AL", alaska: "AK", arizona: "AZ", arkansas: "AR",
@@ -53,9 +43,9 @@ export function categoryOf(row: CsvRow): string {
   return text(row["category"]);
 }
 
-export function isStrict(category: string, details: PlaceDetails, siteKey: string | null): boolean {
+export function isStrict(categories: readonly string[], category: string, details: PlaceDetails, siteKey: string | null): boolean {
   // A place with no name could not become a company, so it is not strict either.
-  return STRICT_CATEGORIES.includes(category) && details.name !== "" && siteKey !== null;
+  return categories.includes(category) && details.name !== "" && siteKey !== null;
 }
 
 export function detailsOf(row: CsvRow): PlaceDetails {

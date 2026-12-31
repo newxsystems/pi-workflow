@@ -8,8 +8,8 @@ import {
   SENDER_POSTAL_ADDRESS,
   SENDER_WEBSITE,
   TWENTY,
-  WRITE_MAX_ROUNDS,
 } from "../config.ts";
+import { writeMinutes, writeModel, writeRounds } from "../settings.ts";
 import { DraftSchema, ReviewSchema, WriteInput, type Draft, type Review } from "../schemas.ts";
 import type { JsonObject } from "../twenty/json.ts";
 import { numbersIn, reviewKit, type LeadFact } from "./kit.ts";
@@ -371,6 +371,8 @@ function revisionPrompt(review: Review, round: number, maxRounds: number): strin
 
 export const outreachWrite = defineWorkflow({
   name: "outreach-write",
+  // It leads to real businesses: no agent starts it, retries it or makes it go on.
+  peopleOnly: true,
   version: 15,
   input: WriteInput,
   async run(ctx, input): Promise<JsonObject> {
@@ -401,6 +403,7 @@ export const outreachWrite = defineWorkflow({
       let draft: Draft | undefined;
       let review: Review | undefined;
       let rounds = 0;
+      let model: string | undefined;
       // Each agent keeps one session across rounds, so the task goes in its first message only; later rounds send
       // what changed. The reviewer's first call may come after round 1, when round 1 failed the code checks.
       let reviewerHasTask = false;
@@ -424,20 +427,26 @@ export const outreachWrite = defineWorkflow({
         const exit = await ctx.step("not-a-fit", () => markNotAFit(TWENTY, selector.companyId));
         return { touchId: written["id"] ?? null, status: "BLOCKED", rounds: 0, issues: review.issues, exit };
       }
-      for (let round = 1; round <= WRITE_MAX_ROUNDS; round++) {
+      // Both read once in a step, so a replay goes the same number of rounds.
+      const maxRounds = await ctx.step("max-rounds", () => writeRounds.get());
+      const timeoutMs = await ctx.step("time-limit", () => writeMinutes.get() * 60_000);
+      for (let round = 1; round <= maxRounds; round++) {
         rounds = round;
+        // The message names the model of its last draft, also when the setting changes before it is stored.
+        model = await ctx.step(`model-${round}`, () => writeModel.get());
         draft = await ctx.agent(`writer-${round}`, {
           agent: first ? "outreach-first-writer" : "outreach-writer",
           session: "writer",
+          timeoutMs,
           prompt: JSON.stringify(
             round === 1 || review === undefined
-              ? first ? { task: view, round, maxRounds: WRITE_MAX_ROUNDS } : { task, round, maxRounds: WRITE_MAX_ROUNDS }
+              ? first ? { task: view, round, maxRounds } : { task, round, maxRounds }
               : {
                   round,
-                  maxRounds: WRITE_MAX_ROUNDS,
+                  maxRounds,
                   note: "The task is the one in your first message of this session; it has not changed.",
                   previousReview: review,
-                  revisionRequest: revisionPrompt(review, round, WRITE_MAX_ROUNDS),
+                  revisionRequest: revisionPrompt(review, round, maxRounds),
                 },
           ),
           schema: DraftSchema,
@@ -460,20 +469,21 @@ export const outreachWrite = defineWorkflow({
         review = await ctx.agent(`reviewer-${round}`, {
           agent: first ? "outreach-first-reviewer" : "outreach-reviewer",
           session: "reviewer",
+          timeoutMs,
           prompt: JSON.stringify(
             view !== undefined
               ? reviewerHasTask
-                ? { round, maxRounds: WRITE_MAX_ROUNDS, note: "The task is the one in your first message of this session; it has not changed. Review this revised draft from scratch.", draft: shown }
-                : { task: view, draft: shown, round, maxRounds: WRITE_MAX_ROUNDS }
+                ? { round, maxRounds, note: "The task is the one in your first message of this session; it has not changed. Review this revised draft from scratch.", draft: shown }
+                : { task: view, draft: shown, round, maxRounds }
               : reviewerHasTask
               ? {
                   round,
-                  maxRounds: WRITE_MAX_ROUNDS,
+                  maxRounds,
                   note: "The task is the one in your first message of this session; it has not changed. Review this revised draft from scratch against it.",
                   kit: reviewKit(task.kit, draft.citedFact, draft.lossCard),
                   draft,
                 }
-              : { task: { ...task, kit: reviewKit(task.kit, draft.citedFact, draft.lossCard) }, draft, round, maxRounds: WRITE_MAX_ROUNDS },
+              : { task: { ...task, kit: reviewKit(task.kit, draft.citedFact, draft.lossCard) }, draft, round, maxRounds },
           ),
           schema: ReviewSchema,
           tags: { company: task.company.id, type: "outreach-write" },
@@ -497,6 +507,7 @@ export const outreachWrite = defineWorkflow({
           rounds,
           channelId: task?.channel.id ?? null,
           first,
+          ...(model === undefined ? {} : { model }),
         }),
       );
       return {

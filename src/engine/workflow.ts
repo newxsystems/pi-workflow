@@ -165,6 +165,8 @@ export function defineWorkflow<S extends Schema, R extends JsonValue>(definition
   name: string;
   /** One line for agents that may start this workflow. */
   description?: string;
+  /** Keeps the management tools of agents from starting its runs or making them go on. */
+  peopleOnly?: boolean;
   version: number;
   input: S;
   tags?: Record<string, string>;
@@ -239,6 +241,7 @@ export function defineWorkflow<S extends Schema, R extends JsonValue>(definition
   return {
     name: definition.name,
     ...(definition.description === undefined ? {} : { description: definition.description }),
+    ...(definition.peopleOnly === true ? { peopleOnly: true as const } : {}),
     version: definition.version,
     input: definition.input,
     tags: { ...definition.tags },

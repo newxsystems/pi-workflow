@@ -4,6 +4,7 @@ import type { ModelRef } from "@earendil-works/pi-durable";
 import type { AgentDefinition } from "../engine/agents.ts";
 import type { Workflow } from "../engine/context.ts";
 import type { EnvironmentDefinition } from "../engine/environments.ts";
+import { isSetting, type ModelOption, type Setting } from "../engine/settings.ts";
 import type { McpOptions } from "./mcp/runtime.ts";
 import type { CodemodeOptions } from "./codemode.ts";
 import type { ScheduleDefinition } from "../triggers/schedule.ts";
@@ -30,9 +31,11 @@ export type AppDefinition = {
   /** Custom app routes and internal dashboards mounted under `/app/...`. */
   readonly routes?: readonly AppRoute[];
   readonly schedules?: readonly ScheduleDefinition[];
+  /** What people can change while the host runs; every setting used anywhere in the app. */
+  readonly settings?: readonly Setting[];
   readonly models: Models;
-  readonly defaultModel: ModelRef;
-  readonly limits: { readonly agents: number };
+  readonly defaultModel: ModelOption;
+  readonly limits: { readonly agents: number | Setting<number> };
   readonly http: AppHttp;
   /** The web UI from `ui/index.ts`; absent means no UI and no login link. */
   readonly ui?: WebUi;
@@ -49,9 +52,10 @@ export type App = {
   readonly webhooks: readonly WebhookDefinition[];
   readonly routes: readonly AppRoute[];
   readonly schedules: readonly ScheduleDefinition[];
+  readonly settings: readonly Setting[];
   readonly models: Models;
-  readonly defaultModel: ModelRef;
-  readonly limits: { readonly agents: number };
+  readonly defaultModel: ModelOption;
+  readonly limits: { readonly agents: number | Setting<number> };
   readonly http: AppHttp;
   readonly ui?: WebUi;
 };
@@ -70,6 +74,7 @@ export function defineApp(definition: AppDefinition): App {
     webhooks: [...(definition.webhooks ?? [])],
     routes: [...(definition.routes ?? [])],
     schedules: [...(definition.schedules ?? [])],
+    settings: [...(definition.settings ?? [])],
     models: definition.models,
     defaultModel: definition.defaultModel,
     limits: { agents: definition.limits.agents },
@@ -97,11 +102,12 @@ export function isApp(value: unknown): value is App {
   if (app.codemode !== undefined && !isCodemodeOptions(app.codemode)) return false;
   if (!Array.isArray(app.webhooks) || !Array.isArray(app.routes) || !Array.isArray(app.schedules)) return false;
   if (!app.routes.every(isAppRoute)) return false;
+  if (!Array.isArray(app.settings) || !app.settings.every(isSetting)) return false;
   if (typeof app.models !== "object" || app.models === null) return false;
-  if (!isModelRef(app.defaultModel)) return false;
+  if (!isSetting(app.defaultModel) && !isModelRef(app.defaultModel)) return false;
   if (typeof app.limits !== "object" || app.limits === null) return false;
   const limits = app.limits as Record<string, unknown>; // checked just below
-  if (typeof limits.agents !== "number") return false;
+  if (!isSetting(limits.agents) && typeof limits.agents !== "number") return false;
   if (typeof app.http !== "object" || app.http === null) return false;
   const http = app.http as Record<string, unknown>; // checked just below
   if (typeof http.port !== "number") return false;

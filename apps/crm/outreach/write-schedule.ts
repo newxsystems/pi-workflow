@@ -1,16 +1,20 @@
 // One scheduled poll for the messages that are due: up to maxActive leads at once, one message per lead at a time.
 import { defineSchedule } from "../../../src/index.ts";
-import { MAX_WRITES, TWENTY } from "../config.ts";
+import { TWENTY } from "../config.ts";
+import { outreachOn, writeActive, writeEveryMs } from "../settings.ts";
 import { listOpenWrites } from "./write-data.ts";
 import { outreachWrite } from "./write.ts";
 
 export const writeIntake = defineSchedule({
   name: "outreach-write",
-  everyMs: 60_000,
+  // A person who paused it wants no messages sent: no agent lifts that.
+  peopleOnly: true,
+  everyMs: writeEveryMs,
   timeoutMs: 120_000,
-  maxActive: MAX_WRITES,
+  maxActive: writeActive,
   groupLimit: 1,
   poll: async ({ signal }) => {
+    if (!outreachOn.get()) return [];
     const writes = await listOpenWrites(TWENTY, signal);
     return writes.map((write) => ({
       workflow: outreachWrite,

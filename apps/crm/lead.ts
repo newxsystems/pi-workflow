@@ -1,6 +1,7 @@
 // The lead workflow: one execution per company, one research child at a time, ending when nothing more can run.
 import { defineWorkflow, StepFailed } from "../../src/index.ts";
-import { MAX_ATTEMPTS, RESEARCH_STAGES, TWENTY } from "./config.ts";
+import { RESEARCH_STAGES, TWENTY } from "./config.ts";
+import { researchAttempts } from "./settings.ts";
 import { RESEARCH_TYPES, researchPlan, type ResearchType } from "./rules.ts";
 import { LeadInput } from "./schemas.ts";
 import { loadChannels, loadCompany, loadRows, loadSignals } from "./twenty/load.ts";
@@ -28,6 +29,8 @@ type Round =
       readonly held: boolean;
       /** Types whose FAILED rows reached this run's attempt limit, so no open item is left for them. */
       readonly exhausted: ResearchType[];
+      /** The attempts each type had in this round; absent in a round stored before it was a setting. */
+      readonly attempts?: number;
       /** Per-type attempt limits snapshotted in round 0 on a manual retry (+1 for each already-exhausted type). */
       readonly limits: Record<string, number>;
     };
@@ -77,7 +80,7 @@ export const crmLead = defineWorkflow({
           `No work can run: ` +
             plan.reasons
               .map((entry) => (plan.exhausted.includes(entry.type)
-                ? `${entry.type} used all ${String(attemptLimit(entry.type, MAX_ATTEMPTS, limits))} attempts`
+                ? `${entry.type} used all ${String(attemptLimit(entry.type, plan.attempts ?? 2, limits))} attempts`
                 : `${entry.type} ${entry.reason}`))
               .join(", "),
         );
@@ -117,6 +120,7 @@ async function readRound(
   grantOneMore: boolean,
   overrides: Readonly<Record<string, number>> | undefined,
 ): Promise<Round> {
+  const maxAttempts = researchAttempts.get();
   const company = await loadCompany(TWENTY, companyId);
   if (!isEligible(company, RESEARCH_STAGES)) return { eligible: false };
   const [rows, signals, channels] = await Promise.all([
@@ -130,17 +134,17 @@ async function readRound(
     for (const type of RESEARCH_TYPES) {
       if (plan[type].state === "DONE") continue;
       const failed = failedCount(rows, type);
-      if (failed >= MAX_ATTEMPTS) limits[type] = failed + 1;
+      if (failed >= maxAttempts) limits[type] = failed + 1;
     }
   }
-  const open = openItems(rows, plan, MAX_ATTEMPTS, limits);
+  const open = openItems(rows, plan, maxAttempts, limits);
   const openTypes = new Set(open.map((item) => item.type));
   const reasons: Reason[] = [];
   const exhausted: ResearchType[] = [];
   for (const type of RESEARCH_TYPES) {
     if (plan[type].state === "DONE" || openTypes.has(type)) continue;
     reasons.push({ type, reason: plan[type].reason });
-    if (failedCount(rows, type) >= attemptLimit(type, MAX_ATTEMPTS, limits)) exhausted.push(type);
+    if (failedCount(rows, type) >= attemptLimit(type, maxAttempts, limits)) exhausted.push(type);
   }
-  return { eligible: true, open, reasons, held: stopWaits(signals), exhausted, limits };
+  return { eligible: true, open, reasons, held: stopWaits(signals), exhausted, limits, attempts: maxAttempts };
 }

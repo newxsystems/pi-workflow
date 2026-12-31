@@ -3,9 +3,11 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { defineTool, sessionOf } from "../../../src/index.ts";
-import { HARVEST_KEYWORDS_FIRST, HARVEST_KEYWORDS_MORE, HARVEST_PROBES, TWENTY } from "../config.ts";
+import { TWENTY } from "../config.ts";
 import { toListing } from "../maps/listing.ts";
+import { harvestCategories, harvestKeywords, harvestMoreKeywords, harvestProbes, harvestStopMinutes } from "../settings.ts";
 import type { JsonObject } from "../twenty/json.ts";
+import { currentCity } from "./current-city.ts";
 import { submitAccepted } from "./create.ts";
 import {
   addSearch,
@@ -36,32 +38,31 @@ import {
   squareOf,
   type City,
 } from "./geometry.ts";
-import { categoryOf, detailsOf, isStrict, STRICT_CATEGORIES } from "./place.ts";
+import { categoryOf, detailsOf, isStrict } from "./place.ts";
 import { searchSquare } from "./search.ts";
 import { siteKeyOf } from "./site.ts";
-
-/** The tools stop searching 15 minutes before the next run starts. */
-const STOP_BY_MS = 15 * 60_000;
-/** The probes and the ten keywords a crawl may search. */
-const KEYWORDS = [...HARVEST_PROBES, ...HARVEST_KEYWORDS_FIRST, ...HARVEST_KEYWORDS_MORE];
 
 const SquareId = str({ minLength: 1, maxLength: 40, description: "A square id of the current city, such as r3c5 or r3c5/2/0." });
 const Reason = str({ minLength: 1, maxLength: 500, description: "Why, in one or two sentences." });
 
+const CityId = str({ minLength: 1, maxLength: 20, description: "The city id harvest_city returned." });
+
 const NoInput = obj({});
 const CrawlSquare = obj({
+  cityId: CityId,
   square: SquareId,
-  keyword: oneOf([...KEYWORDS]),
+  keyword: str({ minLength: 1, maxLength: 60, description: "One of the keywords harvest_city returned." }),
   depth: opt(int({ minimum: 1, maximum: 3, description: "Pages of about 20 places to load; 1 when omitted." })),
 });
-const SplitSquare = obj({ square: SquareId, reason: Reason });
+const SplitSquare = obj({ cityId: CityId, square: SquareId, reason: Reason });
 const CloseSquare = obj({
+  cityId: CityId,
   square: SquareId,
   outcome: oneOf(["done", "empty"]),
   note: str({ minLength: 1, maxLength: 500, description: "What the square's searches showed." }),
 });
 const CloseCity = obj({
-  cityId: str({ minLength: 1, maxLength: 20, description: "The city id harvest_city returned." }),
+  cityId: CityId,
   note: str({ minLength: 1, maxLength: 500 }),
 });
 
@@ -81,18 +82,19 @@ async function scopeOf(api: ToolExecutionApi, context: Context): Promise<Scope> 
   if (runKey === "" || !Number.isInteger(goal) || goal < 1 || !Number.isFinite(next) || next <= 0) {
     throw new Error("This tool call has no harvest scope.");
   }
-  return { runKey, goal, nextRunAt: next, stopBy: next - STOP_BY_MS };
-}
-
-/** The first city of the file the database has not marked done. */
-function currentCity(): City | undefined {
-  const done = doneCityIds();
-  return cities().find((city) => !done.has(city.id));
+  return { runKey, goal, nextRunAt: next, stopBy: next - harvestStopMinutes.get() * 60_000 };
 }
 
 function currentCityOrThrow(): City {
-  const city = currentCity();
+  const city = currentCity(doneCityIds());
   if (city === undefined) throw new Error("Every city in the list is done; call submit_leads and end the run.");
+  return city;
+}
+
+/** The current city, if the call means it: square ids repeat in every city, and `harvest.cities` can change during a run. */
+function askedCity(cityId: string): City {
+  const city = currentCityOrThrow();
+  if (city.id !== cityId) throw new Error(`The current city is ${city.name} (${city.id}) now, not ${cityId}; call harvest_city and go on with its square.`);
   return city;
 }
 
@@ -169,7 +171,7 @@ export const harvestStatus = defineTool({
   async execute(_input, api, context) {
     const scope = await scopeOf(api, context);
     const counts = runCounts(scope.runKey);
-    const city = currentCity();
+    const city = currentCity(doneCityIds());
     return text({
       run: scope.runKey,
       goal: scope.goal,
@@ -187,7 +189,8 @@ export const harvestCity = defineTool({
   name: "harvest_city",
   description:
     "The current city: name, bbox, grid size, the city's square counts by status, and nextSquare with that one " +
-    "square's record (status, note, searches with keyword, depth, inside and dense, counts); never every square.",
+    "square's record (status, note, searches with keyword, depth, inside and dense, counts); never every square. " +
+    "`keywords` holds the lists to search with: probes, first and more.",
   parameters: NoInput,
   replay: "safe",
   executionMode: "sequential",
@@ -205,6 +208,7 @@ export const harvestCity = defineTool({
       grid: { rows: grid.rows, cols: grid.cols },
       centreSquare: centreSquare(city, squares) ?? null,
       nextSquare: next,
+      keywords: { probes: harvestProbes.get(), first: harvestKeywords.get(), more: harvestMoreKeywords.get() },
       square: record === undefined ? null : {
         id: record.id,
         status: record.status,
@@ -238,7 +242,7 @@ export const closeCity = defineTool({
     if (city === undefined) throw new Error(`${input.cityId} is not a city of cities-ca.json.`);
     // Done first: a replay of this call after its write gets the same answer instead of closing the next city.
     if (doneCityIds().has(city.id)) return text({ city: city.id, name: city.name, status: "done" });
-    const current = currentCity();
+    const current = currentCity(doneCityIds());
     if (current === undefined || current.id !== city.id) {
       throw new Error(`${city.name} is not the current city; ${current === undefined ? "every city is done" : `${current.name} is`}.`);
     }
@@ -271,7 +275,7 @@ export const crawlSquare = defineTool({
     if (total >= scope.goal) {
       throw new Error(`The goal of ${String(scope.goal)} is reached (${String(total)} accepted or submitted); call submit_leads and end with done.`);
     }
-    const city = currentCityOrThrow();
+    const city = askedCity(input.cityId);
     const square = squareOf(city, input.square);
     if (square === undefined) throw new Error(`${input.square} is not a square of ${city.name}'s grid.`);
     const recorded = squareRow(city.id, square.id);
@@ -279,8 +283,10 @@ export const crawlSquare = defineTool({
     if (next === null) throw new Error("The current city has no next square; call close_city.");
     if (square.id !== next) throw new Error(`Square ${square.id} is not next; crawl_square accepts only ${next}.`);
     const keyword = input.keyword.trim().toLowerCase();
-    if (!KEYWORDS.includes(keyword)) {
-      throw new Error(`${input.keyword} is not a harvest probe or keyword: ${KEYWORDS.join(", ")}.`);
+    const keywords = [...harvestProbes.get(), ...harvestKeywords.get(), ...harvestMoreKeywords.get()];
+    // A keyword taken off the lists stays allowed where it was already searched, or a dense square could not be finished.
+    if (!keywords.includes(keyword) && !(recorded?.searches ?? []).some((search) => search.keyword === keyword)) {
+      throw new Error(`${input.keyword} is not a harvest probe or keyword: ${keywords.join(", ")}.`);
     }
     const depth = input.depth ?? 1;
     if ((recorded?.searches ?? []).some((search) => search.keyword === keyword && search.depth === depth)) {
@@ -303,9 +309,10 @@ export const crawlSquare = defineTool({
     if (found.kind === "failed") throw new Error(found.reason);
     // Research reads these instead of opening Google again: every strict-category place's listing, inside the square or not.
     const readAt = new Date().toISOString();
+    const categories = harvestCategories.get();
     for (const row of found.rows) {
       const listing = toListing(row);
-      if (listing.placeId !== "" && STRICT_CATEGORIES.includes(listing.category)) storeListing(listing, readAt);
+      if (listing.placeId !== "" && categories.includes(listing.category)) storeListing(listing, readAt);
     }
 
     const leads: string[] = [];
@@ -328,7 +335,7 @@ export const crawlSquare = defineTool({
       }
       const category = categoryOf(row);
       const siteKey = siteKeyOf(details.website);
-      if (!isStrict(category, details, siteKey)) {
+      if (!isStrict(categories, category, details, siteKey)) {
         nonStrict++;
         continue;
       }
@@ -381,7 +388,7 @@ export const splitSquare = defineTool({
   executionMode: "sequential",
   async execute(input, api, context) {
     await scopeOf(api, context);
-    const city = currentCityOrThrow();
+    const city = askedCity(input.cityId);
     const square = squareOf(city, input.square);
     if (square === undefined) throw new Error(`${input.square} is not a square of ${city.name}'s grid.`);
     if (square.depth >= MAX_DEPTH) throw new Error(`${square.id} is already 500 m, the smallest square; it cannot be split.`);
@@ -405,7 +412,7 @@ export const closeSquare = defineTool({
   executionMode: "sequential",
   async execute(input, api, context) {
     await scopeOf(api, context);
-    const city = currentCityOrThrow();
+    const city = askedCity(input.cityId);
     const square = squareOf(city, input.square);
     if (square === undefined) throw new Error(`${input.square} is not a square of ${city.name}'s grid.`);
     const recorded = squareRow(city.id, square.id);

@@ -1,5 +1,7 @@
 // One due outreach message: what the writer sees, how a Touch is written, and what the schedule offers.
-import { WRITE_ATTEMPTS, WRITE_MODEL_NAME } from "../config.ts";
+import {
+  emailGapDays, formEmailGapDays, formGapDays, maxForms, maxPerPerson, secondContactDays, writeAttempts, writeModel,
+} from "../settings.ts";
 import { byOutreachWeight, RULES_VERSION, SIGNAL_RULES } from "../rules.ts";
 import type { TwentyClient } from "../twenty/client.ts";
 import type { JsonObject } from "../twenty/json.ts";
@@ -7,7 +9,7 @@ import { loadChannels, loadChannelsFor, loadCompany, loadOutreachCompanies, load
 import type { Company, ResearchRow, Signal, Touch } from "../twenty/types.ts";
 import type { Draft, Review } from "../schemas.ts";
 import { KIT, kitFor, momentOf, type BusinessType, type HarmLevel, type LeadKit, type Moment } from "./kit.ts";
-import { chooseChannel, dueMessages, formChannel, mayWrite, outreachReady, transportOf } from "./rules.ts";
+import { chooseChannel, dueMessages, formChannel, mayWrite, outreachReady, transportOf, type SendLimits } from "./rules.ts";
 
 const KIT_VERSION = `${KIT.version} (${KIT.kitUpdated})`;
 
@@ -359,6 +361,8 @@ export type WriteTouchInput = WriteSelector & {
   readonly review: Review | null;
   readonly rounds: number;
   readonly channelId: string | null;
+  /** The model that wrote the draft; without a draft the one in force. */
+  readonly model?: string;
   /** True when the first-message writer wrote it. */
   readonly first?: boolean;
 };
@@ -404,7 +408,7 @@ export async function writeTouch(client: TwentyClient, input: WriteTouchInput): 
           give: fields.give,
         }),
     ...(status === "DRAFT" ? {} : { blockedReason: detail }),
-    model: WRITE_MODEL_NAME,
+    model: input.model ?? writeModel.get(),
     promptVersion: input.first === true ? "outreach-first@3" : "outreach-write@3",
   });
   return { id: String(created["id"] ?? ""), created: true, status };
@@ -441,13 +445,22 @@ export async function listOpenWrites(client: TwentyClient, signal?: AbortSignal)
   ]);
   signal?.throwIfAborted();
   const day = today();
+  const maxAttempts = writeAttempts.get();
+  const limits: SendLimits = {
+    formFormDays: formGapDays.get(),
+    formEmailDays: formEmailGapDays.get(),
+    emailEmailDays: emailGapDays.get(),
+    secondContactDays: secondContactDays.get(),
+    maxForms: maxForms.get(),
+    maxPerPerson: maxPerPerson.get(),
+  };
   const starts: WriteStart[] = [];
   for (const company of companies) {
     const companyPeople = people.filter((person) => person.companyId === company.id);
     const companyChannels = channels.filter((channel) => channel.companyId === company.id);
     const companyTouches = touches.filter((touch) => touch.companyId === company.id);
     if (!mayWrite(company, companyTouches)) continue;
-    const due = dueMessages({ company, people: companyPeople, channels: companyChannels, touches: companyTouches, today: day });
+    const due = dueMessages({ company, people: companyPeople, channels: companyChannels, touches: companyTouches, today: day, limits });
     if (due === null) continue;
     const selector: WriteSelector = {
       companyId: company.id,
@@ -465,7 +478,7 @@ export async function listOpenWrites(client: TwentyClient, signal?: AbortSignal)
         Number(touch.messageNumber ?? 1) === due.messageNumber &&
         String(touch.status ?? "") === "CANCELLED",
     ).length;
-    if (attempt >= WRITE_ATTEMPTS) continue;
+    if (attempt >= maxAttempts) continue;
     starts.push({ ...selector, companyName: company.name ?? "Unnamed company", attempt, dueAt: time(company.updatedAt) });
   }
   return starts.sort((left, right) => left.dueAt - right.dueAt || left.companyId.localeCompare(right.companyId));

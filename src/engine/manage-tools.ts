@@ -1,4 +1,4 @@
-// Tools that let an agent look at the runs of its host and change them. An app gives an agent the ones it wants (D14).
+// Tools that let an agent look at the runs and settings of its host and change them. An app gives an agent the ones it wants (D14).
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
@@ -12,13 +12,16 @@ import { int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { agentHost } from "./agents.ts";
 import type { Workflow } from "./context.ts";
 import { findWorkflow } from "./find-workflow.ts";
-import { clip, clipResult, executionText, messagesText, runLine } from "./manage-text.ts";
+import { clip, clipResult, executionText, measureText, messagesText, runLine, settingLine, workLines } from "./manage-text.ts";
+import type { Search } from "../index/search.ts";
 import type { RunId, Runs } from "./runs.ts";
+import type { HostSettings, SettingResult } from "./setting-changes.ts";
+import type { Schedules } from "../triggers/schedule-pause.ts";
 import { sessionOf } from "./session-doc.ts";
 import { HostLimits } from "./slots.ts";
 
 /** What a management tool works with: the host's runs, and who calls it from which execution. */
-type Desk = { runs: Runs; workflows: readonly Workflow[]; by: string; own: number };
+type Desk = { runs: Runs; settings: HostSettings; schedules: Schedules; search: Search; workflows: readonly Workflow[]; by: string; own: number };
 
 const RUN = int({ minimum: 1, description: "The number of a top-level run, as list_runs gives it" });
 
@@ -29,6 +32,9 @@ async function deskOf(api: ToolExecutionApi, context: Context): Promise<Desk> {
   if (host === undefined || session === undefined) throw new Error("This tool needs an open agent session");
   return {
     runs: host.runs,
+    settings: host.settings,
+    schedules: host.schedules,
+    search: host.search,
     workflows: host.workflows,
     by: `agent ${session.agent ?? "default"}, run ${session.runId}`,
     own: session.executionId,
@@ -50,6 +56,15 @@ function ownRun(desk: Desk, run: number): ToolExecutionResult | undefined {
   return run === desk.own ? refuse(`Run ${run} is the run you work in; you cannot change it`) : undefined;
 }
 
+/** Why a run may not be made to go on from here: it is the own run, or its workflow is for people only. */
+async function heldRun(desk: Desk, run: number): Promise<ToolExecutionResult | undefined> {
+  const own = ownRun(desk, run);
+  if (own !== undefined) return own;
+  const info = await desk.runs.get(run as RunId); // answers undefined for anything that is no run
+  const held = desk.workflows.some((workflow) => workflow.peopleOnly === true && workflow.name === info?.workflow);
+  return held ? refuse(`Only a person may make run ${run} of ${info?.workflow} go on`) : undefined;
+}
+
 /** The value of a JSON text, or why it is none. */
 function parse(text: string, what: string): { value: JsonValue } | { problem: string } {
   try {
@@ -66,8 +81,8 @@ const listWorkflows = defineTool({
   replay: "safe",
   async execute(_args, api, context) {
     const { workflows } = await deskOf(api, context);
-    const lines = workflows.map(({ name, version, description, input }) =>
-      JSON.stringify({ workflow: `${name}@${version}`, description, input }));
+    const lines = workflows.map(({ name, version, description, peopleOnly, input }) =>
+      JSON.stringify({ workflow: `${name}@${version}`, description, onlyPeopleStartIt: peopleOnly, input }));
     return answer(lines.join("\n"));
   },
 });
@@ -151,6 +166,7 @@ const startRun = defineTool({
     const workflow = findWorkflow(workflows, args.workflow);
     if (workflow === undefined) return refuse(`No workflow is named "${args.workflow}"`);
     if (workflow === "ambiguous") return refuse(`"${args.workflow}" has more than one version; name one, as in name@version`);
+    if (workflow.peopleOnly === true) return refuse(`Only a person may start ${workflow.name}`);
     const input = parse(args.input, "The input");
     if ("problem" in input) return refuse(input.problem);
     const options = { trigger: { kind: "manual", name: by } } as const;
@@ -172,8 +188,8 @@ const sendEvent = defineTool({
   replay: "safe",
   async execute(args, api, context) {
     const desk = await deskOf(api, context);
-    const own = ownRun(desk, args.run);
-    if (own !== undefined) return own;
+    const held = await heldRun(desk, args.run);
+    if (held !== undefined) return held;
     const value = parse(args.value, "The value");
     if ("problem" in value) return refuse(value.problem);
     const sent = await desk.runs.deliver(args.run as RunId, args.key, value.value, { by: desk.by }); // deliver checks the run
@@ -207,8 +223,8 @@ const resumeRun = defineTool({
   replay: "safe",
   async execute({ run }, api, context) {
     const desk = await deskOf(api, context);
-    const own = ownRun(desk, run);
-    if (own !== undefined) return own;
+    const held = await heldRun(desk, run);
+    if (held !== undefined) return held;
     const done = await desk.runs.resume(run as RunId, { by: desk.by }); // resume checks the run
     if (done.result === "not_found") return noRun(run);
     return done.result === "refused" ? refuse(done.message) : answer(`Run ${run} is not paused any more`);
@@ -246,6 +262,8 @@ const retryRun = defineTool({
   replay: "safe",
   async execute({ run }, api, context) {
     const desk = await deskOf(api, context);
+    const held = await heldRun(desk, run);
+    if (held !== undefined) return held;
     const done = await desk.runs.retry(run as RunId, { by: desk.by }); // retry checks the run
     if (done.result === "not_found") return noRun(run);
     return done.result === "refused" ? refuse(done.message) : answer(`Run ${done.id} is the retry of run ${run}`);
@@ -262,9 +280,129 @@ const branchRun = defineTool({
   async execute({ run, from }, api, context) {
     const desk = await deskOf(api, context);
     if (from === "") return refuse("branch_run needs the key of an operation");
+    const held = await heldRun(desk, run);
+    if (held !== undefined) return held;
     const done = await desk.runs.branch(run as RunId, { from, by: desk.by }); // branch checks the run
     if (done.result === "not_found") return noRun(run);
     return done.result === "refused" ? refuse(done.message) : answer(`Run ${done.id} continues run ${run} from "${from}"`);
+  },
+});
+
+const listSchedules = defineTool({
+  name: "list_schedules",
+  description: "List the schedules that start runs by themselves, how often they look for work, and which are paused.",
+  parameters: obj({}),
+  replay: "safe",
+  async execute(_args, api, context) {
+    const rows = await (await deskOf(api, context)).schedules.list();
+    return answer(rows.length === 0 ? "There are no schedules." : rows.map((row) => JSON.stringify(row)).join("\n"));
+  },
+});
+
+const pauseSchedule = defineTool({
+  name: "pause_schedule",
+  description: "Keep a schedule from starting runs until resume_schedule. The runs it started go on.",
+  parameters: obj({ name: str() }),
+  replay: "safe",
+  async execute({ name }, api, context) {
+    const { schedules, by } = await deskOf(api, context);
+    const { result } = await schedules.pause(name, { by });
+    return result === "not_found" ? refuse(`There is no schedule "${name}"`) : answer(`Schedule "${name}" is paused`);
+  },
+});
+
+const resumeSchedule = defineTool({
+  name: "resume_schedule",
+  description: "Let a paused schedule start runs again.",
+  parameters: obj({ name: str() }),
+  replay: "safe",
+  async execute({ name }, api, context) {
+    const { schedules, by } = await deskOf(api, context);
+    if ((await schedules.list()).some((row) => row.name === name && row.peopleOnly === true)) {
+      return refuse(`Only a person may resume the schedule "${name}"`);
+    }
+    const { result } = await schedules.resume(name, { by });
+    return result === "not_found" ? refuse(`There is no schedule "${name}"`) : answer(`Schedule "${name}" is not paused any more`);
+  },
+});
+
+const measureWork = defineTool({
+  name: "measure_work",
+  description:
+    "Figures of the last hours: per workflow the runs begun in that time by status, tokens, cost and average time to " +
+    "completion; per agent, model and thinking level the sessions, how their steps ended, tokens, cost and average step time.",
+  parameters: obj({ hours: int({ minimum: 1, maximum: 8_760 }) }),
+  replay: "safe",
+  async execute({ hours }, api, context) {
+    const { search } = await deskOf(api, context);
+    const { workflows, agents, pending } = await search.summary({ since: Date.now() - hours * 3_600_000 });
+    return answer(workLines({ workflows, agents }, pending).join("\n"));
+  },
+});
+
+const listSettings = defineTool({
+  name: "list_settings",
+  description:
+    "List the settings of this system: the value in force, the default, the last change, and which values agents may set " +
+    "how long after a change. Only settings that say so can be changed with change_setting.",
+  parameters: obj({}),
+  replay: "safe",
+  async execute(_args, api, context) {
+    const rows = await (await deskOf(api, context)).settings.list();
+    return answer(rows.length === 0 ? "There are no settings." : rows.map(settingLine).join("\n"));
+  },
+});
+
+const changeSetting = defineTool({
+  name: "change_setting",
+  description:
+    "Change a setting. It counts for all later work of the system, and people see the change with your reason. Change one " +
+    "thing at a time, and look at measure_setting before you change it again.",
+  parameters: obj({
+    name: str(),
+    current: str({ description: "The value in force as JSON text, as list_settings gave it" }),
+    value: str({ description: "The new value as JSON text; a text needs its quotes" }),
+    reason: str({ description: "Why, with the figures you decided from" }),
+  }),
+  replay: "safe",
+  async execute(args, api, context) {
+    const { settings, by } = await deskOf(api, context);
+    const seen = parse(args.current, "current");
+    if ("problem" in seen) return refuse(seen.problem);
+    const value = parse(args.value, "value");
+    if ("problem" in value) return refuse(value.problem);
+    return settingAnswer(args.name, await settings.changeAsAgent(args.name, {
+      kind: "set", value: value.value, seen: seen.value, reason: args.reason, by, call: api.taskId,
+    }));
+  },
+});
+
+const undoSetting = defineTool({
+  name: "undo_setting",
+  description: "Take back the last change of a setting, if an agent made it. Do this when measure_setting shows that it did harm.",
+  parameters: obj({ name: str(), reason: str() }),
+  replay: "safe",
+  async execute({ name, reason }, api, context) {
+    const { settings, by } = await deskOf(api, context);
+    return settingAnswer(name, await settings.changeAsAgent(name, { kind: "undo", reason, by, call: api.taskId }));
+  },
+});
+
+function settingAnswer(name: string, done: SettingResult): ToolExecutionResult {
+  if (done.result === "not_found") return refuse(`There is no setting "${name}"`);
+  return done.result === "refused" ? refuse(done.message) : answer(settingLine(done.setting));
+}
+
+const measureSetting = defineTool({
+  name: "measure_setting",
+  description:
+    "Compare the work before and after a change of a setting, the last one or the one with the number n. A run begun before " +
+    "the change may have done its later steps with the new value, and few runs prove little.",
+  parameters: obj({ name: str(), n: opt(int({ minimum: 1 })) }),
+  replay: "safe",
+  async execute({ name, n }, api, context) {
+    const measure = await (await deskOf(api, context)).settings.measure(name, n);
+    return measure === undefined ? refuse(`Setting "${name}" has no such change`) : answer(measureText(measure));
   },
 });
 
@@ -281,4 +419,12 @@ export const manageTools = {
   cancelRun,
   retryRun,
   branchRun,
+  listSchedules,
+  pauseSchedule,
+  resumeSchedule,
+  measureWork,
+  listSettings,
+  changeSetting,
+  undoSetting,
+  measureSetting,
 } as const;

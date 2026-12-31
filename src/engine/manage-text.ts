@@ -1,7 +1,9 @@
 // What a management tool shows a model of runs and sessions: short lines and compact JSON, never above a fixed size.
 import type { JsonValue } from "@earendil-works/chord/json";
 import { contentText, type Message } from "@earendil-works/pi-ai";
+import type { AgentSummaryRow, SummaryRow } from "../index/search.ts";
 import type { ExecutionOperation, ExecutionRun, RunInfo, SessionInfo } from "./runs.ts";
+import type { Measured, SettingChange, SettingMeasure, SettingRow } from "./setting-changes.ts";
 
 const MAX_RESULT = 30_000;
 const MAX_TEXT = 2_000;
@@ -115,4 +117,55 @@ function messageText(message: Message): string {
     return part.type === "toolCall" ? [`calls ${part.name}(${clip(JSON.stringify(part.arguments))})`] : [];
   });
   return `assistant: ${parts.join("\n")}`;
+}
+
+/** One setting, as an agent has to know it before it changes it. */
+export function settingLine(row: SettingRow): string {
+  return JSON.stringify({
+    name: row.name,
+    description: row.description,
+    value: row.value,
+    default: row.isDefault ? undefined : row.default,
+    problem: row.problem ?? undefined,
+    changed: row.changed === null ? undefined : changeOf(row.changed),
+    agents: row.agents === null
+      ? "only people may change it"
+      : { mayChange: row.locked === null, locked: row.locked === null ? undefined : true, values: row.agents.schema, waitMinutes: row.agents.waitMs / 60_000 },
+  });
+}
+
+function changeOf(change: SettingChange): Record<string, JsonValue | undefined> {
+  return {
+    n: change.n,
+    at: time(change.at),
+    by: change.by ?? undefined,
+    agent: change.agent ? true : undefined,
+    reason: change.reason === null ? undefined : clip(change.reason, 500),
+    kind: change.kind,
+    from: change.from,
+    to: change.to,
+  };
+}
+
+/** The figures of some stretch of time, a line for each workflow and each agent with its model. */
+export function workLines(work: { workflows: readonly SummaryRow[]; agents: readonly AgentSummaryRow[] }, pending: number): string[] {
+  const lines = [...work.workflows, ...work.agents].map((row) => JSON.stringify(row));
+  if (lines.length === 0) lines.push("no runs");
+  if (pending > 0) lines.push(`${pending} runs are not counted up to date yet`);
+  return lines;
+}
+
+export function measureText({ change, before, after, others, pending }: SettingMeasure): string {
+  const part = (title: string, work: Measured): string[] => [
+    `${title}: ${((work.until - work.from) / 3_600_000).toFixed(2)} hours from ${time(work.from)}`,
+    ...workLines(work, 0),
+  ];
+  return [
+    `change: ${JSON.stringify(changeOf(change))}`,
+    ...part("before", before),
+    ...part("after", after),
+    ...(pending > 0 ? [`${pending} runs are not counted up to date yet`] : []),
+    ...(others.length > 0 ? ["other settings changed in this time:"] : []),
+    ...others.map((other) => JSON.stringify({ name: other.name, ...changeOf(other.change) })),
+  ].join("\n");
 }
