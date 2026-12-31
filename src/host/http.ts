@@ -3,6 +3,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type {
@@ -13,7 +14,9 @@ import type {
   EntryQuery,
 } from "@earendil-works/pi-durable";
 import type { Workflow } from "../engine/context.ts";
+import { findWorkflow } from "../engine/find-workflow.ts";
 import { tagProblem } from "../engine/tags.ts";
+import type { PauseResult } from "../engine/pause-runs.ts";
 import type { RunId, RunStatus } from "../engine/runs.ts";
 import { BadFilter, IndexUnavailable, type ExecutionQuery, type SessionGroupsQuery, type SummaryQuery, type SessionQuery, type TriggerKind } from "../index/search.ts";
 import { constantTimeTextEqual } from "../triggers/compare.ts";
@@ -27,6 +30,9 @@ const MAX_BODY_BYTES = 1024 * 1024;
 /** A webhook handler's time limit. */
 const HANDLER_TIMEOUT_MS = 10_000;
 const REQUEST_TIMEOUT_MS = 30_000;
+/** How long a person's reply waits for a session that is ending, and how often it looks. */
+const REPLY_WAIT_MS = 8_000;
+const REPLY_RETRY_MS = 100;
 const HEADERS_TIMEOUT_MS = 10_000;
 /** One SSE write at most this often; a slower reader's pending views are folded into the next one. */
 const VIEW_EVENT_MS = 250;
@@ -728,6 +734,10 @@ async function serveApi(
     await searchAnswer(response, () => host.search.agents());
     return;
   }
+  if (segments[0] === "schedules") {
+    await serveSchedules(host, request, response, segments);
+    return;
+  }
   if (segments[0] === "runs") {
     if (segments.length === 1) {
       if (request.method === "POST") {
@@ -770,6 +780,14 @@ async function serveApi(
       const status = await host.runs.cancel(id);
       if (status === undefined) sendError(response, 404, "Not found");
       else sendJson(response, 200, { id, status });
+      return;
+    }
+    if (segments.length === 3 && (segments[2] === "pause" || segments[2] === "resume")) {
+      if (!method(request, response, "POST")) return;
+      const action = segments[2];
+      const body = await readRunBody(request, response, action);
+      if (!body.ok) return;
+      sendPause(response, { id }, await host.runs[action](id, body.by === undefined ? undefined : { by: body.by }));
       return;
     }
     if (segments.length === 3 && segments[2] === "retry") {
@@ -1296,6 +1314,10 @@ async function perform(
     sendEmpty(response, 204);
     return;
   }
+  if (action.kind === "reply") {
+    await performReply(host, webhook, action, response);
+    return;
+  }
   if (!isWorkflow(action.workflow)) {
     throw new Error(`Webhook "${webhook.path}" returned an action without a workflow`);
   }
@@ -1358,6 +1380,29 @@ async function perform(
   throw new Error(`Webhook "${webhook.path}" returned an unknown action`);
 }
 
+/** A session is ending only for a moment: the reply waits for it, or the sender is asked to send it again. */
+async function performReply(
+  host: Host,
+  webhook: WebhookDefinition,
+  action: Extract<WebhookAction, { kind: "reply" }>,
+  response: ServerResponse,
+): Promise<void> {
+  const until = Date.now() + REPLY_WAIT_MS;
+  for (;;) {
+    const result = await host.runs.reply(action, { trigger: { kind: "webhook", name: webhook.path } });
+    if (result.result !== "ending") {
+      sendJson(response, 202, result);
+      await action.done?.(result).catch((error: unknown) => host.report(error, { kind: "webhook", path: webhook.path }));
+      return;
+    }
+    if (Date.now() > until) {
+      sendError(response, 503, "The session is ending; send the message again");
+      return;
+    }
+    await delay(REPLY_RETRY_MS);
+  }
+}
+
 /** A workflow object from a webhook action, checked at runtime because the action comes from user code. */
 function isWorkflow(value: unknown): value is Workflow {
   return (
@@ -1371,20 +1416,6 @@ function isWorkflow(value: unknown): value is Workflow {
     typeof value.task === "object" &&
     value.task !== null
   );
-}
-
-/** A registered workflow by `name@version`, or by name when only one version of it exists. */
-function findWorkflow(workflows: readonly Workflow[], name: string): Workflow | "ambiguous" | undefined {
-  const at = name.lastIndexOf("@");
-  if (at > 0) {
-    const base = name.slice(0, at);
-    const version = Number(name.slice(at + 1));
-    if (!Number.isInteger(version)) return undefined;
-    return workflows.find((workflow) => workflow.name === base && workflow.version === version);
-  }
-  const matches = workflows.filter((workflow) => workflow.name === name);
-  if (matches.length === 0) return undefined;
-  return matches.length === 1 ? matches[0] : "ambiguous";
 }
 
 function isRunStatus(value: string): value is RunStatus {
@@ -1493,6 +1524,10 @@ function executionQuery(url: URL): { value: ExecutionQuery } | { problem: string
     if (name !== undefined && name === "") return { problem: `Invalid trigger name: ${triggerText}` };
     trigger = { kind, ...(name === undefined ? {} : { name }) };
   }
+  const paused = url.searchParams.get("paused");
+  if (paused !== null && paused !== "true" && paused !== "false") {
+    return { problem: `Invalid paused: ${paused} must be true or false` };
+  }
   const startKey = url.searchParams.get("startKey");
   if (startKey !== null && startKey === "") return { problem: "Invalid startKey: it must not be empty" };
   const since = timeParam(url, "since");
@@ -1506,6 +1541,7 @@ function executionQuery(url: URL): { value: ExecutionQuery } | { problem: string
       ...(workflow === null ? {} : { workflow }),
       ...(version === undefined ? {} : { version }),
       ...(status === null ? {} : { status }),
+      ...(paused === null ? {} : { paused: paused === "true" }),
       ...(tags === undefined ? {} : { tags }),
       ...(trigger === undefined ? {} : { trigger }),
       ...(startKey === null ? {} : { startKey }),
@@ -1635,11 +1671,41 @@ function isTriggerKind(value: string): value is TriggerKind {
 
 type RunBody = { ok: true; from?: string; by?: string } | { ok: false };
 
-/** The body of a retry or a branch: an optional `by`, and for a branch the `from` operation key. */
+/** `GET /schedules` and `POST /schedules/:name/pause|resume`. */
+async function serveSchedules(
+  host: Host,
+  request: IncomingMessage,
+  response: ServerResponse,
+  segments: readonly string[],
+): Promise<void> {
+  const [, name, action] = segments;
+  if (name === undefined) {
+    if (!method(request, response, "GET")) return;
+    sendJson(response, 200, { schedules: await host.schedules.list() });
+    return;
+  }
+  if (segments.length !== 3 || (action !== "pause" && action !== "resume")) {
+    sendError(response, 404, "Not found");
+    return;
+  }
+  if (!method(request, response, "POST")) return;
+  const body = await readRunBody(request, response, action);
+  if (!body.ok) return;
+  sendPause(response, { name }, await host.schedules[action](name, body.by === undefined ? undefined : { by: body.by }));
+}
+
+/** The answer of a pause or a resume, with what was paused in front. */
+function sendPause(response: ServerResponse, what: { id: RunId } | { name: string }, result: PauseResult): void {
+  if (result.result === "not_found") sendError(response, 404, "Not found");
+  else if (result.result === "refused") sendError(response, 422, result.message);
+  else sendJson(response, 200, { ...what, result: result.result, changed: result.changed });
+}
+
+/** The body of these requests: an optional `by`, and for a branch the `from` operation key. */
 async function readRunBody(
   request: IncomingMessage,
   response: ServerResponse,
-  kind: "retry" | "branch",
+  kind: "retry" | "branch" | "pause" | "resume",
 ): Promise<RunBody> {
   const body = await readBody(request);
   if (body.kind === "too_large") {
@@ -1651,7 +1717,7 @@ async function readRunBody(
     return { ok: false };
   }
   if (body.bytes.length === 0) {
-    if (kind === "retry") return { ok: true };
+    if (kind !== "branch") return { ok: true };
     sendError(response, 400, "A branch needs the operation key it starts from");
     return { ok: false };
   }

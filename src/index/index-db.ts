@@ -22,7 +22,7 @@ import {
 } from "./search.ts";
 
 /** The index schema version; another one deletes and rebuilds the file. */
-export const INDEX_SCHEMA_VERSION = "5";
+export const INDEX_SCHEMA_VERSION = "6";
 
 const META_SCHEMA = "schema";
 const META_DATABASE = "database";
@@ -44,6 +44,7 @@ export type IndexExecution = {
   workflow: string;
   version: number;
   status: RunStatus;
+  pausedAt: number | null;
   startKey: string;
   trigger: Trigger;
   created: number;
@@ -146,6 +147,7 @@ CREATE TABLE IF NOT EXISTS executions (
   workflow TEXT NOT NULL,
   version INTEGER NOT NULL,
   status TEXT NOT NULL,
+  paused_at INTEGER,
   start_key TEXT NOT NULL,
   workflow_lower TEXT NOT NULL,
   start_key_lower TEXT NOT NULL,
@@ -345,15 +347,16 @@ export class IndexDb {
       db.prepare("DELETE FROM executions WHERE id = ?").run(executionId);
       const execution = write.execution;
       db.prepare(
-        "INSERT INTO executions (id, workflow, version, status, start_key, workflow_lower, start_key_lower, " +
+        "INSERT INTO executions (id, workflow, version, status, paused_at, start_key, workflow_lower, start_key_lower, " +
           "trigger_kind, trigger_name, created, ended, error, run_count, operation_count, session_count, tokens, cost, " +
           "retry_of, branch_of, branch_at, final) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       ).run(
         execution.id,
         execution.workflow,
         execution.version,
         execution.status,
+        execution.pausedAt,
         execution.startKey,
         execution.workflow.toLowerCase(),
         execution.startKey.toLowerCase(),
@@ -490,6 +493,9 @@ export class IndexDb {
       if (!RUN_STATUSES.includes(query.status)) throw new BadFilter(`Invalid status: ${String(query.status)}`);
       conditions.push("e.status = ?");
       params.push(query.status);
+    }
+    if (query.paused !== undefined) {
+      conditions.push(query.paused ? "e.paused_at IS NOT NULL" : "e.paused_at IS NULL");
     }
     if (query.startKey !== undefined) {
       conditions.push("e.start_key = ?");
@@ -658,7 +664,7 @@ export class IndexDb {
     const where = conditions.length === 0 ? "" : ` WHERE ${conditions.join(" AND ")}`;
     const found = this.#db
       .prepare(
-        "SELECT e.id, e.workflow, e.version, e.status, e.start_key, e.created, e.tokens, e.cost, " +
+        "SELECT e.id, e.workflow, e.version, e.status, e.paused_at, e.start_key, e.created, e.tokens, e.cost, " +
           "(SELECT value FROM tags WHERE execution_id = e.id AND key = 'lead') AS lead, " +
           "(SELECT MAX(n.id) FROM executions n WHERE n.retry_of = e.id) AS retried_by " +
           `FROM executions e${where} ORDER BY e.created DESC, e.id DESC LIMIT ?`,
@@ -688,6 +694,7 @@ export class IndexDb {
         workflow: textAt(row, "workflow"),
         version: numberAt(row, "version"),
         status: statusAt(textAt(row, "status")) ?? "running",
+        pausedAt: optionalNumberAt(row, "paused_at"),
         startKey: textAt(row, "start_key"),
         lead: optionalTextAt(row, "lead"),
         retriedBy: optionalNumberAt(row, "retried_by"),
@@ -767,6 +774,7 @@ export class IndexDb {
       workflow: textAt(row, "workflow"),
       version: numberAt(row, "version"),
       status: statusAt(textAt(row, "status")) ?? "running",
+      pausedAt: optionalNumberAt(row, "paused_at"),
       startKey: textAt(row, "start_key"),
       trigger,
       tags,

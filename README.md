@@ -259,6 +259,157 @@ a failed or cancelled run cancels them. Limits: 20 pending and 200 in all per ru
 export const followUp = defineAgent({ name: "follow-up", reminders: true, tools: [sendEmail] });
 ```
 
+## Subagents
+
+An agent can hand parts of its work to other agents of the app, if its definition says so:
+
+```ts
+defineAgent({ name: "scout", description: "Finds where something is in the code", tools: [search] });
+defineAgent({ name: "coder", tools: [edit], subagents: { agents: ["scout"], atOnce: 3, total: 10 } });
+```
+
+`coder` then has the tool `subagent({ agent, task, name? })`. A subagent starts with the task text only, in its own session,
+with its own agent's model, instructions and tools, and in the parent's workspace. The parent gets back one text. Several calls
+in one answer run at the same time: `atOnce` of them work, the rest queue. `total` is what one step may call in all. The answer
+tells the subagent's name; calling that name again in the same step continues its conversation.
+
+A subagent takes no agent slot, so `atOnce` is what limits its load. It has its own time limit, as long as the parent's
+`timeoutMs`, and the parent's own limit stands still while it waits. A failed subagent is an error result for the parent and
+does not stop the others. Restarts, pause and cancel work as for every agent step. A subagent gets no subagents and no
+reminders. `show` lists it under its parent, and its session, tokens and cost count like any other. Example 24 shows all of it.
+
+## Continuing sessions
+
+A run can go on with the conversation of another one, also after that run ended:
+
+```ts
+await ctx.agent("answer", { agent: "clerk", session: "talk", continues: input.session, prompt: input.text, schema: Text });
+```
+
+`continues` is the number of a session, as `pi-workflows show <run-id>` lists it. The step's session starts as a copy: the agent
+remembers everything said there, and the old session stays as it was, so several runs can go on from the same point. The option
+counts for the step that creates the session. The step names the same agent. It keeps the old session's environment, except a
+Docker workspace, which belongs to its own run: then the step must name an environment. A session that is working right now, or
+does not exist, fails the step with the reason. A copy costs no space, and a chain of 400 of them took 10 ms more per run.
+See example 26.
+
+## Telegram
+
+A bot that starts runs and hears replies. Its webhook is served by the host, and it posts what agents and workflows send:
+
+```ts
+const chat = defineWorkflow({
+  name: "chat", version: 1, input: TelegramMessage,
+  async run(ctx, message) {
+    const answer = await ctx.agent("answer", {
+      agent: message.agent ?? "operator", session: "chat", prompt: message.text, schema: obj({ text: str() }),
+      ...(message.session === undefined ? {} : { continues: message.session }),
+    });
+    await ctx.send("reply", { via: bot, text: answer.text, session: "chat" });
+    return answer;
+  },
+});
+const bot: Telegram = telegram({
+  path: "/hooks/telegram",
+  token: () => process.env.TELEGRAM_TOKEN,
+  secret: () => process.env.TELEGRAM_SECRET,
+  allow: [123456789],   // the Telegram user IDs that may use it
+  home: 123456789,      // where runs write that nobody asked for in Telegram
+  onMention: chat,
+});
+export default defineApp({ webhooks: [bot.webhook], agents: [defineAgent({ name: "operator", tools: [bot.sendMessage] })], … });
+```
+
+| What a person on the list does | What happens |
+|---|---|
+| Mentions the bot | A run of `onMention` starts, in a new session. Inside a reply, that message goes along as a quote |
+| Replies to a message of a session at rest | A run of `onMention` starts and continues that session |
+| Replies while the agent works | The agent reads the reply after the tools it runs now, and before it may finish |
+| Replies before the agent's next prompt went out | The reply goes along with that prompt |
+| Presses a button of a question, or replies to it | The answer goes to the agent or workflow that waits (see "Asking a person") |
+| Replies to a notice: a `ctx.send` without `session` | A run starts in a new session, with the notice as a quote |
+| Writes anything else | Nothing, and nothing is stored. The same for everybody who is not on the list |
+
+Several replies stay one conversation, also when they answer an older message. A reply whose run ends before the agent read it, for
+example by a cancel, goes along with the next prompt or reply of that conversation. The workflow must pass on `session` as `continues`
+and `agent` as shown, because a session keeps its agent. Agents write with the tool `send_message`, workflows with `ctx.send`; both answer
+the message that asked for the run, or write to `home`. Runs carry the tags `asked-by` and `telegram`. The text is sent as it is,
+without formatting. When a send step or its host stops at the moment of sending, a message can arrive twice.
+
+Setting it up:
+
+1. Create the bot with @BotFather. For mentions in groups, turn its privacy mode off (`/setprivacy`) or make it an admin.
+2. Publish only the webhook's path. The API and the UI stay private. With Caddy: `handle /hooks/telegram { reverse_proxy 127.0.0.1:8787 }`
+   and `handle { respond 404 }`.
+3. Register the webhook once, with a secret of your own (letters, digits, `_` and `-`):
+
+```sh
+curl "https://api.telegram.org/bot$TELEGRAM_TOKEN/setWebhook" -d url=https://example.com/hooks/telegram \
+  -d secret_token="$TELEGRAM_SECRET" -d 'allowed_updates=["message","callback_query"]'
+```
+
+While the host is down Telegram keeps messages for up to 24 hours. Another connection needs a webhook that returns the action
+`reply`, and an object with `post` for `ctx.send` and `sendMessageTool`. See example 27.
+
+## Asking a person
+
+An agent with the tool `bot.ask` can ask the person its work is for, and workflow code asks with `ctx.ask`:
+
+```ts
+const answer = await ctx.ask("publish", { via: bot, question: "Publish version 3?", choices: ["yes", "no"], timeoutMs: DAY });
+if (answer.kind === "value" && answer.value.choice === "yes") await ctx.step("publish", publish);
+```
+
+The choices become buttons. A person can also reply in their own words: `text` holds them, and `choice` is null unless they are one of
+the choices. `by` says who answered, and only people on `allow` can. The first answer counts. Waiting costs nothing: the agent gives its
+slot back, its time limit stands still, and restarts and pauses do not matter. A subagent can ask too, and then its parent gives its
+slot back as well. Without `timeoutMs` a workflow waits until somebody answers; an agent always does. A reply to another message of a
+waiting agent ends its question, and the agent reads that instead. See example 28.
+
+## Management tools
+
+An agent can look at the runs of its host and change them, if you give it the tools:
+
+```ts
+import { defineAgent, manageTools } from "pi-workflows";
+
+defineAgent({ name: "manager", tools: [manageTools.listRuns, manageTools.readRun, manageTools.pauseRun, manageTools.resumeRun] });
+```
+
+There are `listWorkflows`, `listRuns`, `readRun`, `readSession`, `startRun`, `sendEvent`, `pauseRun`, `resumeRun`, `cancelRun`,
+`retryRun` and `branchRun`; `Object.values(manageTools)` is all of them. **The list is the permission:** a tool works on every run
+of the database and asks nobody. Only the run the agent works in is safe from it: it cannot pause, resume, cancel or answer that
+one, so it can neither lift your pause nor give the approval it waits for. Changes record `agent <name>, run <id>`.
+
+A `description` in `defineWorkflow` tells such an agent what the workflow is for. Example 25 is a workflow you talk to:
+`pi-workflows send <run-id> message-1 '{"text":"what failed today?"}'`, and the answers are notes in `pi-workflows events <run-id>`.
+
+## Pause and resume
+
+A pause stops a run where it is, with its child runs and agent sessions, and a resume continues it from the same point:
+
+```
+pi-workflows pause <run-id> [--by NAME]
+pi-workflows resume <run-id> [--by NAME]
+pi-workflows schedules
+pi-workflows schedules pause|resume <name> [--by NAME]
+```
+
+`POST /runs/:id/pause`, `POST /runs/:id/resume`, `GET /schedules` and `POST /schedules/:name/pause|resume` do the same, and
+so do `host.runs` and `host.schedules`. `pi-workflows search --paused` lists what is paused.
+
+What is running at the pause finishes and is stored: a model answer, a tool call, an inline step. After a running tool the
+model may write one more answer. Everything after that waits, without an agent slot, also across restarts. No tool call or
+prompt is repeated. Sleeps, event deadlines and reminders keep their clock, and what they lead to happens after the resume.
+An event delivered meanwhile is kept. `cancel` ends a paused run for good. A paused schedule does not poll; the ticks it
+missed become one tick at the resume.
+
+An agent step's `timeoutMs` counts only while the step holds an agent slot and the host is up. For this the host writes
+the time to `<database>.alive` every 5 seconds.
+
+Two limits: a code mode script that waits for a held call stays in memory, so its own `timeout_ms` keeps running. A model
+request that is being retried after a provider error is not held.
+
 ## Checkpoints, branching and workspace snapshots
 
 A run that ended can be continued from a point as a new run, without changing the old one. Operations that completed

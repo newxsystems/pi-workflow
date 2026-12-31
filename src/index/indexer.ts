@@ -305,6 +305,7 @@ export function createIndexer(options: IndexerOptions): Indexer {
           workflow: top.workflow,
           version: top.version,
           status: top.status,
+          pausedAt: top.paused?.at ?? null,
           startKey: top.startKey,
           trigger,
           created: top.createdAt,
@@ -645,7 +646,8 @@ function eventRow(record: EntryRecord & { readonly data: WorkflowEvent }, execut
   const event = record.data;
   const key =
     event.type === "run.started" || event.type === "run.ended" || event.type === "run.cancel-requested" ||
-        event.type === "workspace.restored" || event.type === "snapshots.removed"
+        event.type === "run.paused" || event.type === "run.resumed" || event.type === "workspace.restored" ||
+        event.type === "snapshots.removed"
       ? null
       : event.key;
   const status =
@@ -718,7 +720,7 @@ function sessionStates(nodes: readonly ExecutionRun[]): Map<string, SessionState
   const states = new Map<string, SessionState>();
   for (const node of nodes) {
     for (const operation of node.operations) {
-      if (operation.kind !== "agent" || operation.session === null) continue;
+      if ((operation.kind !== "agent" && operation.kind !== "subagent") || operation.session === null) continue;
       const key = sessionKey(node.id, operation.session);
       states.set(key, strongerState(states.get(key), sessionStateOf(operation.status, node)));
     }

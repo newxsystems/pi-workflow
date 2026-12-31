@@ -1,11 +1,12 @@
 // Starting, reading, listing, cancelling and delivering events to workflow runs.
 import type { JsonValue } from "@earendil-works/chord/json";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { Models } from "@earendil-works/pi-ai";
+import type { Message, Models } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import {
   configure,
   defineDocFamily,
+  type ConversationHandle,
   type ConversationId,
   type Cursor,
   type EntryId,
@@ -21,14 +22,19 @@ import {
   UsageDoc,
   type UsageState,
 } from "@earendil-works/pi-durable";
+import type { AgentInput } from "./agent-step.ts";
 import { boundValue } from "./bounds.ts";
 import { branchSeed, type BranchSeed } from "./branch.ts";
 import type { Workflow } from "./context.ts";
 import type { EnvironmentDefinition } from "./environments.ts";
 import { appendEvents, EventEntry, type WorkflowEvent } from "./events.ts";
+import { ExecutionPause, pauseInfo, type PauseInfo } from "./pause.ts";
+import { pausedBy, pauseExecution, resumeExecution, type PauseOptions, type PauseResult } from "./pause-runs.ts";
 import { RunReminders, type ReminderRecord } from "./reminders.ts";
+import { takeReply, type Reply, type ReplyHost, type ReplyResult } from "./replies.ts";
 import { initialRunDoc, RunDoc, type RunDocState, type Trigger } from "./run-doc.ts";
 import { schemaProblem } from "./schema.ts";
+import { SentMessage } from "./sent-messages.ts";
 import { SessionDoc } from "./session-doc.ts";
 import {
   emptySnapshotRecord,
@@ -39,6 +45,7 @@ import {
   type SnapshotStore,
 } from "./snapshots.ts";
 import type { OpKind, RunTaskInput } from "./state.ts";
+import { RunSubagents } from "./subagents.ts";
 import { mergeTags, tagsProblem } from "./tags.ts";
 import type { ToolFilterRecord } from "./tool-filter.ts";
 import { emptyInbox, EventInbox, EventSignal, type WaitTaskInput } from "./waits.ts";
@@ -59,6 +66,8 @@ export type RunInfo = {
   version: number;
   startKey: string;
   status: RunStatus;
+  /** Set while the execution is paused; a paused run that has not ended keeps its status. */
+  paused: PauseInfo | null;
   input: JsonValue;
   result?: JsonValue;
   error?: string;
@@ -130,8 +139,10 @@ export type OperationStatus =
 
 /** One operation of a run, from the run document and the task record that carries its result. */
 export type ExecutionOperation = {
-  kind: OpKind | "step" | "checkpoint" | "restore";
+  kind: OpKind | "step" | "checkpoint" | "restore" | "subagent";
   key: string;
+  /** The key of the agent step that called this subagent; null for everything else. */
+  parent: string | null;
   taskId: number | null;
   session: string | null;
   agent: string | null;
@@ -161,6 +172,8 @@ export type ExecutionRun = {
   createdAt: number;
   endedAt: number | null;
   status: RunStatus;
+  /** Set while the execution is paused and this run has not ended. */
+  paused: PauseInfo | null;
   error: string | null;
   /** The execution that retried this top-level run, or null; children always carry null. */
   retriedBy: RunId | null;
@@ -195,6 +208,8 @@ export type SessionInfo = {
   tools: string[];
   environment: JsonValue;
   tags: Record<string, string>;
+  /** The session this one began as a copy of, or null. */
+  continues: ConversationId | null;
   usage: SessionUsage;
 };
 
@@ -220,16 +235,24 @@ export type Runs = {
   find(workflow: Workflow, startKey: string): Promise<RunId | undefined>;
   /** Why this start would be refused, or undefined when it is ready. Writes nothing and reads no table. */
   startProblem(workflow: Workflow, key: string, input: JsonValue, options?: StartOptions): string | undefined;
-  cancel(id: RunId): Promise<RunStatus | undefined>;
+  cancel(id: RunId, options?: { by?: string }): Promise<RunStatus | undefined>;
+  /** Holds a top-level run with its children and sessions where they are, until resume() or cancel(). */
+  pause(id: RunId, options?: PauseOptions): Promise<PauseResult>;
+  /** Lets a paused run go on from where it stopped. */
+  resume(id: RunId, options?: PauseOptions): Promise<PauseResult>;
   /** Starts a new top-level run of the same workflow and input for a failed or cancelled run. */
   retry(id: RunId, options?: RetryOptions): Promise<RetryResult>;
   /** Starts a new top-level run of an ended run, reusing what completed before `from` and running from it on. */
   branch(id: RunId, options: BranchOptions): Promise<BranchResult>;
   deliver(id: RunId, stepKey: string, value: JsonValue, options?: DeliverOptions): Promise<DeliverResult>;
+  /** Hands a person's reply to the session whose message it answers, or starts a run for it. */
+  reply(reply: Reply, options?: { trigger?: Trigger }): Promise<ReplyResult>;
   get(id: RunId): Promise<RunInfo | undefined>;
   list(query?: ListQuery): Promise<ListResult>;
   execution(id: RunId): Promise<Execution | undefined>;
   sessions(id: RunId): Promise<SessionsResult | undefined>;
+  /** What the model of one session sees now, forks and compaction included; undefined when it is no session. */
+  messages(conversationId: ConversationId): Promise<readonly Message[] | undefined>;
   /** The estimated active context of one session, for the viewer footer. */
   sessionContext(conversationId: ConversationId): Promise<SessionContext | undefined>;
   events(id: RunId, query?: PageQuery): Promise<EventPage | undefined>;
@@ -480,6 +503,79 @@ export function createRuns(options: RunsOptions): Runs {
     return { result: "started", id: started.id, started: started.started };
   };
 
+  /** Delivers a value to a wait of this run, or keeps it for a wait that is still to come. */
+  const deliverIn = async (
+    tx: Tx,
+    run: AnyTaskRecord,
+    stepKey: string,
+    value: JsonValue,
+    by: string | null,
+  ): Promise<DeliverResult> => {
+    if (run.state.status === "terminal" || run.state.status === "completing") return { result: "closed" };
+    const runDoc = await tx.doc(RunDoc, run.conversationId, String(run.id), runDocSeed(run));
+    const op = runDoc.ops[stepKey];
+    if (op !== undefined && op.kind !== "wait") return { result: "not_found" };
+    // The delivered flag answers a repeated delivery even after the wait task has ended.
+    const inbox = await tx.doc(EventInbox, `${run.id}:${stepKey}`, emptyInbox());
+    if (inbox.delivered) return { result: "duplicate" };
+    if (op !== undefined) {
+      const wait = await tx.task(op.taskId);
+      if (wait === undefined) return { result: "closed" };
+      if (wait.state.status === "terminal") return { result: "closed" };
+      const input = wait.input as WaitTaskInput; // this task was created by createWaitTask
+      const schema = input.schema;
+      const isSchema = typeof schema === "boolean" || (typeof schema === "object" && schema !== null);
+      if (!isSchema) return { result: "invalid", message: "The wait schema is not a JSON Schema" };
+      const problem = schemaProblem(schema, value);
+      if (problem !== undefined) return { result: "invalid", message: problem };
+      const delivered = await tx.signal(op.taskId, EventSignal, "event", { value });
+      if (delivered === "delivered" || delivered === "duplicate") {
+        inbox.delivered = true;
+        inbox.empty = true;
+        inbox.value = null;
+        inbox.by = by;
+        if (delivered === "delivered") {
+          await appendEvents(tx, run.conversationId, [
+            { at: now(), runId: run.id, type: "event.delivered", key: stepKey, by },
+          ]);
+        }
+        return { result: delivered };
+      }
+      if (delivered === "invalid") return { result: "invalid", message: "The wait task refused the value" };
+      return { result: delivered };
+    }
+    if (!inbox.empty) return { result: "duplicate" };
+    inbox.empty = false;
+    inbox.value = value;
+    inbox.delivered = true;
+    inbox.by = by;
+    await appendEvents(tx, run.conversationId, [
+      { at: now(), runId: run.id, type: "event.delivered", key: stepKey, by },
+    ]);
+    return { result: "delivered" };
+  };
+
+  /** The newest continuation of a session: where a reply to one of its messages goes. */
+  const newestOf = async (from: ConversationId | null): Promise<ConversationHandle | undefined> => {
+    if (from === null) return undefined;
+    let newest = from;
+    for (;;) {
+      const next = (await harness.snapshot(SessionDoc, newest, BACKGROUND_CONTEXT))?.next?.session ?? null;
+      if (next === null) break;
+      newest = next;
+    }
+    const conversation = await harness.conversation(newest, BACKGROUND_CONTEXT);
+    if (conversation === undefined) throw new Error(`Session ${newest} is gone`);
+    return conversation;
+  };
+
+  const pauseOf = async (executionId: RunId): Promise<PauseInfo | null> =>
+    pauseInfo(await harness.snapshot(ExecutionPause, String(executionId), BACKGROUND_CONTEXT));
+
+  /** Run records do not say that they are paused; an ended run never is. */
+  const withPause = async (info: RunInfo): Promise<RunInfo> =>
+    hasEnded(info.status) ? info : { ...info, paused: await pauseOf(info.id) };
+
   return {
     async start(workflow, key, input, startOptions) {
       return harness.commit((tx) => startIn(tx, workflow, key, input, startOptions), BACKGROUND_CONTEXT);
@@ -499,13 +595,31 @@ export function createRuns(options: RunsOptions): Runs {
       return check.ok ? undefined : check.message;
     },
 
-    async cancel(id) {
+    async cancel(id, cancelOptions) {
+      const by = cancelOptions?.by;
+      if (by !== undefined && (typeof by !== "string" || by === "")) {
+        throw new Error("A cancel's by must be a non-empty string");
+      }
       const record = await harness.getTask(id, BACKGROUND_CONTEXT);
       if (record === undefined || !isRunRecord(record)) return undefined;
+      // Durable's abort carries no text, so the run's own end finds the name in its document.
+      if (by !== undefined && !hasEnded(statusOf(record))) {
+        await harness.commit(async (tx) => {
+          (await tx.doc(RunDoc, record.conversationId, String(id), runDocSeed(record))).cancelledBy = by;
+        }, BACKGROUND_CONTEXT);
+      }
       await harness.abortTask(id, BACKGROUND_CONTEXT);
       await harness.waitForTask(id, BACKGROUND_CONTEXT);
       const after = await harness.getTask(id, BACKGROUND_CONTEXT);
       return after === undefined ? undefined : statusOf(after);
+    },
+
+    async pause(id, pauseOptions) {
+      return pauseExecution({ harness, now, problem: pauseProblem(id, "paused") }, id, pausedBy(pauseOptions));
+    },
+
+    async resume(id, pauseOptions) {
+      return resumeExecution({ harness, now, problem: pauseProblem(id, "resumed") }, id, pausedBy(pauseOptions));
     },
 
     async retry(id, retryOptions) {
@@ -564,6 +678,29 @@ export function createRuns(options: RunsOptions): Runs {
       return options.snapshotLock === undefined ? startBranch() : options.snapshotLock(startBranch);
     },
 
+    async reply(reply, replyOptions) {
+      const host: ReplyHost = {
+        now,
+        async start(tx, written, session, text) {
+          const { workflow, input } = written.start(session, text);
+          const { id } = await startIn(tx, workflow, written.key, input, { ...replyOptions, tags: written.tags ?? {} });
+          return id;
+        },
+        async deliver(tx, run, key, answer) {
+          const record = await tx.task(run);
+          if (record === undefined || !isRunTask(record)) return false;
+          return (await deliverIn(tx, record, key, answer, answer.by)).result === "delivered";
+        },
+      };
+      const sent = await harness.snapshot(SentMessage, reply.to, BACKGROUND_CONTEXT);
+      for (;;) {
+        const newest = await newestOf(sent?.conversationId ?? null);
+        const result = await harness.commit((tx) => takeReply(tx, host, reply, sent, newest), BACKGROUND_CONTEXT);
+        // Undefined: a copy of that session was made meanwhile, and the reply goes there.
+        if (result !== undefined) return result;
+      }
+    },
+
     async deliver(id, stepKey, value, deliverOptions) {
       if (typeof stepKey !== "string") return { result: "not_found" };
       const by = deliverOptions?.by ?? null;
@@ -578,55 +715,14 @@ export function createRuns(options: RunsOptions): Runs {
       return harness.commit(async (tx) => {
         const run = await tx.task(id);
         if (run === undefined || !isRunRecord(run)) return { result: "not_found" };
-        if (run.state.status === "terminal" || run.state.status === "completing") return { result: "closed" };
-        const runDoc = await tx.doc(RunDoc, run.conversationId, String(id), runDocSeed(run));
-        const op = runDoc.ops[stepKey];
-        if (op !== undefined && op.kind !== "wait") return { result: "not_found" };
-        // The delivered flag answers a repeated delivery even after the wait task has ended.
-        const inbox = await tx.doc(EventInbox, `${id}:${stepKey}`, emptyInbox());
-        if (inbox.delivered) return { result: "duplicate" };
-        if (op !== undefined) {
-          const wait = await tx.task(op.taskId);
-          if (wait === undefined) return { result: "closed" };
-          if (wait.state.status === "terminal") return { result: "closed" };
-          const input = wait.input as WaitTaskInput; // this task was created by createWaitTask
-          const schema = input.schema;
-          const isSchema = typeof schema === "boolean" || (typeof schema === "object" && schema !== null);
-          if (!isSchema) return { result: "invalid", message: "The wait schema is not a JSON Schema" };
-          const problem = schemaProblem(schema, bounded.value);
-          if (problem !== undefined) return { result: "invalid", message: problem };
-          const delivered = await tx.signal(op.taskId, EventSignal, "event", { value: bounded.value });
-          if (delivered === "delivered" || delivered === "duplicate") {
-            inbox.delivered = true;
-            inbox.empty = true;
-            inbox.value = null;
-            inbox.by = by;
-            if (delivered === "delivered") {
-              await appendEvents(tx, run.conversationId, [
-                { at: now(), runId: id, type: "event.delivered", key: stepKey, by },
-              ]);
-            }
-            return { result: delivered };
-          }
-          if (delivered === "invalid") return { result: "invalid", message: "The wait task refused the value" };
-          return { result: delivered };
-        }
-        if (!inbox.empty) return { result: "duplicate" };
-        inbox.empty = false;
-        inbox.value = bounded.value;
-        inbox.delivered = true;
-        inbox.by = by;
-        await appendEvents(tx, run.conversationId, [
-          { at: now(), runId: id, type: "event.delivered", key: stepKey, by },
-        ]);
-        return { result: "delivered" };
+        return deliverIn(tx, run, stepKey, bounded.value, by);
       }, BACKGROUND_CONTEXT);
     },
 
     async get(id) {
       const record = await harness.getTask(id, BACKGROUND_CONTEXT);
       if (record === undefined || !isRunRecord(record)) return undefined;
-      return runInfo(record);
+      return withPause(runInfo(record));
     },
 
     async list(query = {}) {
@@ -643,7 +739,10 @@ export function createRuns(options: RunsOptions): Runs {
       const all = perKind.flat().sort((left, right) => right.id - left.id);
       const runs = all.slice(0, limit);
       const last = runs.at(-1);
-      return { runs, ...(all.length > limit && last !== undefined ? { cursor: String(last.id) } : {}) };
+      return {
+        runs: await Promise.all(runs.map(withPause)),
+        ...(all.length > limit && last !== undefined ? { cursor: String(last.id) } : {}),
+      };
     },
 
     async execution(id) {
@@ -670,6 +769,7 @@ export function createRuns(options: RunsOptions): Runs {
       }
       // The retention record is per execution, which is this top-level run.
       const retention = await harness.snapshot(SnapshotRecord, String(id), BACKGROUND_CONTEXT) ?? emptySnapshotRecord();
+      const paused = await pauseOf(id);
       for (const record of runTasks) {
         const doc = docs.get(record.id);
         if (doc === undefined) continue;
@@ -687,7 +787,16 @@ export function createRuns(options: RunsOptions): Runs {
             retriedBy = retryIndex.runId as RunId;
           }
         }
-        nodes.set(record.id, executionRun(record, doc, opTasks, reminders?.reminders ?? {}, snapshots, retriedBy));
+        const subagents: AnyTaskRecord[] = [];
+        const listed = await harness.snapshot(RunSubagents, conversationId, String(record.id), BACKGROUND_CONTEXT);
+        for (const step of listed?.steps ?? []) {
+          const subagent = await harness.getTask(step, BACKGROUND_CONTEXT);
+          if (subagent !== undefined) subagents.push(subagent);
+        }
+        nodes.set(
+          record.id,
+          executionRun(record, doc, opTasks, subagents, reminders?.reminders ?? {}, snapshots, retriedBy, paused),
+        );
       }
       const roots: ExecutionRun[] = [];
       for (const node of nodes.values()) {
@@ -728,6 +837,7 @@ export function createRuns(options: RunsOptions): Runs {
             tools: [...doc.tools],
             environment: structuredClone(doc.environment),
             tags: { ...doc.tags },
+            continues: doc.continues ?? null,
             usage: sumUsage(usage),
           });
         }
@@ -743,6 +853,12 @@ export function createRuns(options: RunsOptions): Runs {
         .sort((left, right) => left[0] - right[0])
         .map(([runId, runSessions]) => ({ runId, sessions: runSessions }));
       return { groups };
+    },
+
+    async messages(conversationId) {
+      if (await harness.snapshot(SessionDoc, conversationId, BACKGROUND_CONTEXT) === undefined) return undefined;
+      const conversation = await harness.conversation(conversationId, BACKGROUND_CONTEXT);
+      return (await conversation?.context(BACKGROUND_CONTEXT))?.messages;
     },
 
     async sessionContext(conversationId) {
@@ -897,6 +1013,26 @@ function startTrigger(trigger: Trigger | undefined): Trigger {
   return trigger;
 }
 
+function hasEnded(status: RunStatus): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled";
+}
+
+/** Why a pause or resume of this run is refused: only a live top-level run can be paused, with all below it. */
+function pauseProblem(id: RunId, verb: "paused" | "resumed") {
+  return (record: AnyTaskRecord | undefined): Exclude<PauseResult, { changed: boolean }> | undefined => {
+    if (record === undefined || !isRunTask(record)) return { result: "not_found" };
+    if (record.owner !== undefined) {
+      const top = parseInput(record.input)?.executionId;
+      return { result: "refused", message: `Run ${id} is a child run; only its top-level run ${String(top)} can be ${verb}` };
+    }
+    const status = statusOf(record);
+    if (hasEnded(status) || record.state.status === "completing" || record.abortRequested) {
+      return { result: "refused", message: `Run ${id} has ended or is ending (${status}); it cannot be ${verb}` };
+    }
+    return undefined;
+  };
+}
+
 function statusOf(record: AnyTaskRecord): RunStatus {
   return statusFromState(record.state);
 }
@@ -924,6 +1060,7 @@ function runInfo(record: AnyTaskRecord): RunInfo {
     version: input.version,
     startKey: input.startKey,
     status,
+    paused: null,
     input: structuredClone(input.input),
     ...(status === "completed" && outcome?.status === "completed"
       ? { result: structuredClone(outcome.result) }
@@ -991,10 +1128,13 @@ function executionRun(
   record: AnyTaskRecord,
   doc: Readonly<RunDocState>,
   tasks: Map<number, AnyTaskRecord>,
+  subagents: readonly AnyTaskRecord[],
   reminders: Readonly<Record<string, ReminderRecord>>,
   snapshots: SnapshotRecordState,
   retriedBy: RunId | null,
+  paused: PauseInfo | null,
 ): ExecutionRun {
+  const status = statusOf(record);
   return {
     id: record.id,
     executionId: doc.executionId,
@@ -1007,14 +1147,15 @@ function executionRun(
     tags: { ...doc.tags },
     createdAt: doc.createdAt,
     endedAt: record.endedAt ?? doc.endedAt,
-    status: statusOf(record),
+    status,
+    paused: hasEnded(status) ? null : paused,
     error: runError(record) ?? doc.error,
     retriedBy,
     reminders: Object.values(reminders)
       .map((reminder) => ({ ...reminder }))
       .sort((left, right) => left.dueAt - right.dueAt || left.id.localeCompare(right.id)),
     snapshots: { ...snapshots },
-    operations: operationsOf(doc, tasks),
+    operations: operationsOf(doc, tasks, subagents),
     children: [],
   };
 }
@@ -1029,9 +1170,11 @@ function runError(record: AnyTaskRecord): string | null {
   return outcome.error.message;
 }
 
+/** The run's operations in the order they ended, each agent step followed by its subagents. */
 function operationsOf(
   doc: Readonly<RunDocState>,
   tasks: Map<number, AnyTaskRecord>,
+  subagents: readonly AnyTaskRecord[],
 ): ExecutionOperation[] {
   const operations: ExecutionOperation[] = [];
   const seen = new Set<string>();
@@ -1045,6 +1188,7 @@ function operationsOf(
       operations.push({
         kind: op.kind,
         key,
+        parent: null,
         taskId: op.taskId,
         session: op.session ?? null,
         agent: op.agent ?? null,
@@ -1057,6 +1201,9 @@ function operationsOf(
         reusedFrom: op.reusedFrom ?? null,
         filter: op.filter ?? null,
       });
+      for (const step of subagents) {
+        if ((step.input as AgentInput).parent?.key === key) operations.push(subagentOperation(step)); // only agent steps are listed
+      }
       return;
     }
     const state = doc.steps[key];
@@ -1067,6 +1214,27 @@ function operationsOf(
   for (const [key] of Object.entries(doc.ops).sort((left, right) => left[1].taskId - right[1].taskId)) push(key);
   for (const key of Object.keys(doc.steps).sort()) push(key);
   return operations;
+}
+
+/** One subagent of a run, from its own step: the run document does not know it. */
+function subagentOperation(record: AnyTaskRecord): ExecutionOperation {
+  const input = record.input as AgentInput; // only agent steps are listed as subagents
+  return {
+    kind: "subagent",
+    key: input.key,
+    parent: input.parent?.key ?? null,
+    taskId: record.id,
+    session: input.session,
+    agent: input.agent,
+    status: operationStatus(record),
+    attempt: null,
+    startedAt: record.startedAt ?? null,
+    endedAt: record.endedAt ?? null,
+    error: operationError(record),
+    value: null,
+    reusedFrom: null,
+    filter: null,
+  };
 }
 
 function operationStatus(record: AnyTaskRecord): OperationStatus {
@@ -1097,6 +1265,7 @@ function stepOperation(key: string, state: RunDocState["steps"][string]): Execut
     return {
       kind,
       key,
+      parent: null,
       taskId: null,
       session: null,
       agent: null,
@@ -1114,6 +1283,7 @@ function stepOperation(key: string, state: RunDocState["steps"][string]): Execut
     return {
       kind,
       key,
+      parent: null,
       taskId: null,
       session: null,
       agent: null,
@@ -1131,6 +1301,7 @@ function stepOperation(key: string, state: RunDocState["steps"][string]): Execut
     return {
       kind,
       key,
+      parent: null,
       taskId: null,
       session: null,
       agent: null,
@@ -1147,6 +1318,7 @@ function stepOperation(key: string, state: RunDocState["steps"][string]): Execut
   return {
     kind,
     key,
+    parent: null,
     taskId: null,
     session: null,
     agent: null,

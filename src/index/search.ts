@@ -10,6 +10,8 @@ export type ExecutionQuery = {
   workflow?: string;
   version?: number;
   status?: RunStatus;
+  /** Only executions that are paused, or only ones that are not. */
+  paused?: boolean;
   /** Every pair must match a tag of the top-level run. */
   tags?: Record<string, string>;
   trigger?: { kind: TriggerKind; name?: string };
@@ -26,6 +28,8 @@ export type ExecutionRow = {
   workflow: string;
   version: number;
   status: RunStatus;
+  /** When the pause in force started, or null. */
+  pausedAt: number | null;
   startKey: string;
   trigger: Trigger;
   tags: Record<string, string>;
@@ -116,6 +120,8 @@ export type SessionGroupRow = {
   workflow: string;
   version: number;
   status: RunStatus;
+  /** When the pause in force started, or null. */
+  pausedAt: number | null;
   startKey: string;
   /** The lead name carried as the `lead` tag, or null for executions without one. */
   lead: string | null;

@@ -22,7 +22,10 @@ import {
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import { boundValue, toJsonValue } from "./bounds.ts";
+import { ASK_TOOL, hasOpenQuestions, stepQuestions } from "./questions.ts";
 import { schemaProblem } from "./schema.ts";
+import { SessionDoc } from "./session-doc.ts";
+import { messageAhead, takeBackUnread } from "./unread.ts";
 
 /** How many failed chances (refused answers and runs without an answer together) a step accepts. */
 export const MAX_FAILURES = 3;
@@ -139,6 +142,17 @@ export function finishValue(schema: JsonValue, value: unknown): { value: JsonVal
   const bounded = boundValue(candidate, "The agent answer");
   if ("message" in bounded) return { problem: bounded.message };
   return { value: bounded.value };
+}
+
+const NEW_MESSAGE = "Another message came in before this; it follows now. Take it into account, then finish the step again.";
+const OPEN_QUESTION = "You asked a question that is still open. Finish the step when you have read the answer.";
+
+/** Why this step cannot end yet, though it is no fault of the answer: somebody's words are still on their way to the agent. */
+async function mustWait(tx: Tx, conversationId: ConversationId, step: number): Promise<string | undefined> {
+  const { tools } = await tx.doc(SessionDoc, conversationId);
+  const asks = tools.includes(ASK_TOOL) && hasOpenQuestions(await stepQuestions(tx, step as TaskId)); // stored as a number
+  if (asks) return OPEN_QUESTION;
+  return await messageAhead(tx, conversationId) ? NEW_MESSAGE : undefined;
 }
 
 /** Records one failed chance by call ID; after the last one it abandons the step and wakes it. */
@@ -306,14 +320,20 @@ export function finishTool(schema: JsonValue, hash: string): ToolRegistration {
           : answerResult(`${text} Call finish again with a corrected value.`, true);
       }
       let written = false;
+      let wait: string | undefined;
       await api.commit(async (tx) => {
         const current = await tx.doc(AnswerDoc, api.conversationId);
         if (current.open === false || current.step !== doc.step || current.abandoned) return;
+        wait = await mustWait(tx, api.conversationId, current.agentTaskId);
+        if (wait !== undefined) return;
+        const takeBack = await takeBackUnread(tx, api.conversationId);
+        takeBack();
         current.answer = checked.value;
         current.answeredAt = api.now();
         current.lastProblem = null;
         written = true;
       }, context);
+      if (wait !== undefined) return answerResult(wait, true);
       if (!written) return answerResult("The step changed while this finish was being stored; it is ignored.", true);
       return { ...answerResult("The answer was recorded."), control: { terminate: true } };
     },
@@ -344,15 +364,21 @@ export const GiveUpTool = defineTool({
       return answerResult(`give_up's reason, attempted and evidence together must be at most ${MAX_GIVE_UP_BYTES} bytes.`, true);
     }
     let written = false;
+    let wait: string | undefined;
     await api.commit(async (tx) => {
       const current = await tx.doc(AnswerDoc, api.conversationId);
       if (current.open === false || current.step !== doc.step || current.abandoned) return;
+      wait = await mustWait(tx, api.conversationId, current.agentTaskId);
+      if (wait !== undefined) return;
+      const takeBack = await takeBackUnread(tx, api.conversationId);
+      takeBack();
       current.gaveUp = { reason, attempted, evidence };
       current.gaveUpAt = api.now();
       current.answer = null;
       current.answeredAt = null;
       written = true;
     }, context);
+    if (wait !== undefined) return answerResult(wait, true);
     if (!written) return answerResult("The step changed while this give_up was being stored; it is ignored.", true);
     return { ...answerResult(`Gave up: ${reason}`), control: { terminate: true } };
   },

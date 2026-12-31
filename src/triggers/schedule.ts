@@ -16,6 +16,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { errorText } from "../engine/bounds.ts";
 import type { Workflow } from "../engine/context.ts";
+import { noPause, SchedulePause, untilResumed } from "../engine/pause.ts";
 import type { RunId, Runs } from "../engine/runs.ts";
 import { HostLimits } from "../engine/slots.ts";
 import {
@@ -153,6 +154,10 @@ async function tick(
     );
     return;
   }
+  if ((await runtime.snapshot(SchedulePause, input.name, context))?.paused === true) {
+    await holdTick(task, runtime, context);
+    return;
+  }
 
   const reports: string[] = [];
   let polled: Timed<readonly ScheduleStart[]> | undefined;
@@ -271,6 +276,21 @@ async function tick(
   }, context);
 
   for (const message of reports) runtime.report(new Error(message));
+}
+
+/** Parks a tick of a paused schedule without polling. It keeps its due time, so the tick runs at the resume. */
+async function holdTick(
+  task: RunningTask<ScheduleTaskInput, ScheduleState, null>,
+  runtime: TaskRuntime<ScheduleTaskInput, ScheduleState, null, object>,
+  context: Context,
+): Promise<void> {
+  const { progress, dueAt } = task.state.checkpoint;
+  const checkpoint: ScheduleState = { phase: "tick", progress: progress + 1, dueAt };
+  await runtime.commit(async (tx) => {
+    const pause = await tx.doc(SchedulePause, task.input.name, noPause());
+    // Resumed since the check: tick now.
+    return pause.paused ? untilResumed(pause, task.id, checkpoint) : { status: "running", checkpoint };
+  }, context);
 }
 
 type ItemCheck =

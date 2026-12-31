@@ -1,14 +1,17 @@
 // Public API of pi-workflows.
 export { defineWorkflow } from "./engine/workflow.ts";
 export { defineAgent } from "./engine/agents.ts";
-export type { AgentDefinition, EnvironmentToolName } from "./engine/agents.ts";
+export type { AgentDefinition, EnvironmentToolName, SubagentsOption } from "./engine/agents.ts";
+export { manageTools } from "./engine/manage-tools.ts";
 export { StepFailed } from "./engine/context.ts";
 export type {
   AgentOptions,
+  AskOptions,
   AgentOperation,
   CheckpointOptions,
   ChildOperation,
   EventResult,
+  SendOptions,
   StepInfo,
   StepOperation,
   StepOptions,
@@ -46,6 +49,13 @@ export type {
   StartResult,
   TranscriptPage,
 } from "./engine/runs.ts";
+export type { PauseInfo } from "./engine/pause.ts";
+export { askTool } from "./engine/ask-tool.ts";
+export { PersonAnswer } from "./engine/questions.ts";
+export type { PressedReply, RepliedSession, Reply, ReplyResult, WrittenReply } from "./engine/replies.ts";
+export { sendMessageTool } from "./engine/send-tool.ts";
+export type { Messenger, Outgoing } from "./engine/sent-messages.ts";
+export type { PauseOptions, PauseResult } from "./engine/pause-runs.ts";
 export { BadFilter, IndexUnavailable } from "./index/search.ts";
 export type {
   ExecutionPage,
@@ -151,5 +161,8 @@ export type {
   WebhookRequest,
   WebhookVerify,
 } from "./triggers/webhook.ts";
+export { telegram, TelegramMessage } from "./triggers/telegram.ts";
+export type { Telegram, TelegramOptions } from "./triggers/telegram.ts";
 export { defineSchedule } from "./triggers/schedule.ts";
 export type { ScheduleDefinition, SchedulePollRequest, ScheduleStart } from "./triggers/schedule.ts";
+export type { ScheduleRow, Schedules } from "./triggers/schedule-pause.ts";

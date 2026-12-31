@@ -90,3 +90,11 @@ function safeString(value: unknown): string {
     return "unknown cause";
   }
 }
+
+/** A description is shown to a model in a list, so it is one line. */
+export function checkDescription(what: string, description: string | undefined): void {
+  if (description === undefined) return;
+  if (typeof description !== "string" || !/^[^\r\n]*\S[^\r\n]*$/.test(description)) {
+    throw new Error(`${what} needs its description to be one line of text`);
+  }
+}

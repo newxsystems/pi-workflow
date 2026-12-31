@@ -4,6 +4,7 @@ data/
 *.sqlite-shm
 *.sqlite-wal
 *.lock
+*.alive
 .DS_Store
 
 .env

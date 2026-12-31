@@ -20,6 +20,8 @@ import type {
   SessionPage,
   SummaryAnswer,
 } from "./index/search.ts";
+import type { PauseInfo } from "./engine/pause.ts";
+import type { ScheduleRow } from "./triggers/schedule-pause.ts";
 import type { WorkspaceInfo } from "./engine/environments.ts";
 import type { ToolFilterRecord } from "./engine/tool-filter.ts";
 import { snapshotRemovalText } from "./engine/snapshots.ts";
@@ -42,8 +44,12 @@ const USAGE = `Usage:
   pi-workflows show <run-id> [--url URL] [--json]
   pi-workflows events <run-id> [--limit N] [--cursor CURSOR] [--url URL] [--json]
   pi-workflows cancel <run-id> [--url URL] [--json]
+  pi-workflows pause <run-id> [--by NAME] [--url URL] [--json]
+  pi-workflows resume <run-id> [--by NAME] [--url URL] [--json]
+  pi-workflows schedules [--url URL] [--json]
+  pi-workflows schedules pause|resume <name> [--by NAME] [--url URL] [--json]
   pi-workflows send <run-id> <key> <value-json> [--by NAME] [--url URL] [--json]
-  pi-workflows search [--workflow NAME] [--version N] [--status STATUS] [--tag KEY=VALUE]...
+  pi-workflows search [--workflow NAME] [--version N] [--status STATUS] [--paused] [--tag KEY=VALUE]...
                      [--trigger KIND[:NAME]] [--start-key KEY] [--since TIME] [--until TIME]
                      [--limit N] [--cursor CURSOR] [--url URL] [--json]
   pi-workflows sessions <run-id> [--workflow NAME] [--agent NAME] [--model PROVIDER/MODEL]
@@ -74,6 +80,7 @@ type CommandValues = {
   readonly full: boolean;
   readonly dryRun: boolean;
   readonly failed: boolean;
+  readonly paused: boolean;
   readonly url?: string;
   readonly workflow?: string;
   readonly version?: string;
@@ -96,6 +103,8 @@ type CommandLine = { readonly values: CommandValues; readonly positionals: strin
 type ClientConfig = { readonly base: string; readonly token: string; readonly json: boolean };
 
 type CancelAnswer = { readonly id: number; readonly status: string };
+
+type PauseAnswer = { readonly result: string; readonly changed: boolean };
 
 /** Runs one command line and answers the process exit code. */
 async function run(argv: string[]): Promise<number> {
@@ -130,6 +139,13 @@ async function run(argv: string[]): Promise<number> {
         return 0;
       case "cancel":
         await commandCancel(args, line.values);
+        return 0;
+      case "pause":
+      case "resume":
+        await commandPause(command, args, line.values);
+        return 0;
+      case "schedules":
+        await commandSchedules(args, line.values);
         return 0;
       case "send":
         await commandSend(args, line.values);
@@ -181,6 +197,7 @@ function parseCommandLine(argv: string[]): CommandLine {
       full: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       failed: { type: "boolean", default: false },
+      paused: { type: "boolean", default: false },
       url: { type: "string" },
       workflow: { type: "string" },
       version: { type: "string" },
@@ -204,6 +221,7 @@ function parseCommandLine(argv: string[]): CommandLine {
       full: parsed.values.full,
       dryRun: parsed.values["dry-run"],
       failed: parsed.values.failed,
+      paused: parsed.values.paused,
       tags: parsed.values.tag ?? [],
       ...(parsed.values.url === undefined ? {} : { url: parsed.values.url }),
       ...(parsed.values.workflow === undefined ? {} : { workflow: parsed.values.workflow }),
@@ -409,6 +427,7 @@ async function commandSearch(args: string[], values: CommandValues): Promise<voi
       ["workflow", values.workflow],
       ["version", values.version],
       ["status", values.status],
+      ["paused", values.paused ? "true" : undefined],
       ["trigger", values.trigger],
       ["startKey", values.startKey],
       ["since", values.since],
@@ -650,6 +669,36 @@ async function commandCancel(args: string[], values: CommandValues): Promise<voi
   writeAnswer(client, text, (body) => cancelText(asCancel(body)));
 }
 
+async function commandPause(action: "pause" | "resume", args: string[], values: CommandValues): Promise<void> {
+  if (args.length !== 1) throw new Error(`${action} needs one run ID`);
+  const id = args[0] ?? "";
+  await sendPause(values, `runs/${encodeURIComponent(id)}/${action}`, `run ${id}`);
+}
+
+/** `schedules` lists them; `schedules pause|resume <name>` changes one. */
+async function commandSchedules(args: string[], values: CommandValues): Promise<void> {
+  const [action, name] = args;
+  if (action === undefined) {
+    const client = clientConfig(values);
+    const text = await request(client, "GET", "schedules");
+    writeAnswer(client, text, (body) => schedulesText(asSchedules(body)));
+    return;
+  }
+  if ((action !== "pause" && action !== "resume") || name === undefined || args.length !== 2) {
+    throw new Error("schedules needs nothing, or pause <name> or resume <name>");
+  }
+  await sendPause(values, `schedules/${encodeURIComponent(name)}/${action}`, `schedule ${name}`);
+}
+
+async function sendPause(values: CommandValues, path: string, what: string): Promise<void> {
+  const client = clientConfig(values);
+  const text = await request(client, "POST", path, values.by === undefined ? {} : { by: values.by });
+  writeAnswer(client, text, (body) => {
+    const answer = asPause(body);
+    return `${safe(what)} ${answer.changed ? "" : "already "}${safe(answer.result)}`;
+  });
+}
+
 async function commandSend(args: string[], values: CommandValues): Promise<void> {
   if (args.length !== 3) throw new Error("send needs a run ID, an event key and a JSON value");
   const client = clientConfig(values);
@@ -818,6 +867,14 @@ function asCancel(value: unknown): CancelAnswer {
   return value as CancelAnswer; // the server this CLI talks to writes this shape
 }
 
+function asPause(value: unknown): PauseAnswer {
+  return value as PauseAnswer; // the server this CLI talks to writes this shape
+}
+
+function asSchedules(value: unknown): { schedules: ScheduleRow[] } {
+  return value as { schedules: ScheduleRow[] }; // the server this CLI talks to writes this shape
+}
+
 function asDeliver(value: unknown): DeliverResult {
   return value as DeliverResult; // the server this CLI talks to writes this shape
 }
@@ -898,9 +955,22 @@ function runsText(result: ListResult): string {
   return lines.join("\n");
 }
 
+/** The pause in force, right after a status; nothing when there is none. */
+function pausedText(paused: PauseInfo | null | undefined): string {
+  if (paused === null || paused === undefined) return "";
+  return ` paused=${isoTime(paused.at)}${paused.by === null ? "" : ` paused-by=${safe(paused.by)}`}`;
+}
+
+function schedulesText(answer: { schedules: ScheduleRow[] }): string {
+  const lines = answer.schedules.map(
+    (schedule) => `${safe(schedule.name)} every=${schedule.everyMs}ms${pausedText(schedule.paused)}`,
+  );
+  return lines.length === 0 ? "no schedules" : lines.join("\n");
+}
+
 function runLine(run: ListResult["runs"][number]): string {
   const error = run.error === undefined ? "" : ` error=${safe(run.error)}`;
-  return `${safe(run.id)} ${safe(run.status)} created=${isoTime(run.startedAt)} ${safe(run.workflow)}@${safe(run.version)} key=${safe(run.startKey)}${error}`;
+  return `${safe(run.id)} ${safe(run.status)}${pausedText(run.paused)} created=${isoTime(run.startedAt)} ${safe(run.workflow)}@${safe(run.version)} key=${safe(run.startKey)}${error}`;
 }
 
 function showText(execution: Execution, sessions: SessionsResult): string {
@@ -922,9 +992,10 @@ function showText(execution: Execution, sessions: SessionsResult): string {
         const model = session.model === null ? "-" : `${session.model.provider}/${session.model.modelId}`;
         lines.push(
           safe(
-            `  run ${group.runId} session=${session.session} agent=${session.agent ?? "-"} model=${model} ` +
+            `  run ${group.runId} ${session.conversationId} session=${session.session} agent=${session.agent ?? "-"} model=${model} ` +
               `tokens=${session.usage.totalTokens} cost=${session.usage.cost} thinking=${session.thinking ?? "-"} ` +
-              `tools=[${session.tools.join(", ")}]${workspaceSuffix(session.environment)}`,
+              `tools=[${session.tools.join(", ")}]${workspaceSuffix(session.environment)}` +
+              `${session.continues === null ? "" : ` continues=${session.continues}`}`,
           ),
         );
       }
@@ -974,7 +1045,7 @@ function printRun(
   const total = costs.get(run.id);
   const cost = total === undefined ? "" : ` tokens=${total.tokens} cost=${total.cost}`;
   lines.push(
-    `${indent}${safe(run.workflow)}@${safe(run.version)} run=${safe(run.id)} ${safe(run.status)} ` +
+    `${indent}${safe(run.workflow)}@${safe(run.version)} run=${safe(run.id)} ${safe(run.status)}${pausedText(run.paused)} ` +
       `key=${safe(run.startKey)} trigger=${trigger} created=${isoTime(run.createdAt)} ` +
       `ended=${isoTime(run.endedAt)} duration=${duration}${cost}`,
   );
@@ -1001,7 +1072,8 @@ function printRun(
     const snapshot = snapshotSuffix(operation.value);
     const filter = operation.filter === null ? "" : ` filter=${safe(filterSuffix(operation.filter))}`;
     lines.push(
-      `${indent}  ${safe(operation.kind)} ${safe(operation.key)} ${safe(operation.status)}${agent}${session}` +
+      `${indent}  ${operation.parent === null ? "" : "  "}${safe(operation.kind)} ${safe(operation.key)} ` +
+        `${safe(operation.status)}${agent}${session}` +
         ` started=${isoTime(operation.startedAt ?? undefined)} ended=${isoTime(operation.endedAt ?? undefined)}` +
         `${reused}${snapshot}${filter}${error}`,
     );
@@ -1019,8 +1091,12 @@ function eventsText(page: EventPage): string {
 function eventLine(event: WorkflowEvent): string {
   switch (event.type) {
     case "run.started":
-    case "run.cancel-requested":
       return `${event.type} run=${safe(event.runId)}`;
+    case "run.cancel-requested":
+      return `${event.type} run=${safe(event.runId)}${event.by === undefined || event.by === null ? "" : ` by=${safe(event.by)}`}`;
+    case "run.paused":
+    case "run.resumed":
+      return `${event.type} run=${safe(event.runId)} by=${event.by === null ? "-" : safe(event.by)}`;
     case "run.ended":
       return `${event.type} run=${safe(event.runId)} ${safe(event.status)}${event.error === null ? "" : ` error=${safe(event.error)}`}`;
     case "op.created":
@@ -1031,6 +1107,8 @@ function eventLine(event: WorkflowEvent): string {
       return `${event.type} run=${safe(event.runId)} ${safe(event.key)} attempt=${safe(event.attempt)} error=${safe(event.error)}`;
     case "step.ended":
       return `${event.type} run=${safe(event.runId)} ${safe(event.key)} ${safe(event.status)}${event.error === null ? "" : ` error=${safe(event.error)}`}`;
+    case "message.received":
+      return `${event.type} run=${safe(event.runId)} session=${safe(event.key)} by=${safe(event.by)}`;
     case "event.delivered":
       return `${event.type} run=${safe(event.runId)} ${safe(event.key)} by=${event.by === null ? "-" : safe(event.by)}`;
     case "tag.set":
@@ -1064,7 +1142,8 @@ function executionsText(page: ExecutionPage): string {
     const link = links.length === 0 ? "" : ` ${links.join(" ")}`;
     const error = execution.error === null ? "" : ` error=${safe(execution.error)}`;
     return (
-      `${safe(execution.id)} ${safe(execution.status)} ${safe(execution.workflow)}@${safe(execution.version)}` +
+      `${safe(execution.id)} ${safe(execution.status)}` +
+      `${execution.pausedAt === null ? "" : ` paused=${isoTime(execution.pausedAt)}`} ${safe(execution.workflow)}@${safe(execution.version)}` +
       ` created=${isoTime(execution.created)} ended=${isoTime(execution.ended)}` +
       ` duration=${execution.duration === null ? "-" : `${execution.duration}ms`}` +
       ` trigger=${safe(execution.trigger.kind)}${execution.trigger.name === undefined ? "" : `:${safe(execution.trigger.name)}`}` +

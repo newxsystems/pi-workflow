@@ -38,13 +38,17 @@ import {
 import { FinishExtensions } from "../engine/finish-tools.ts";
 import { OpenSteps } from "../engine/open-steps.ts";
 import { ReminderExtension } from "../engine/reminder-tools.ts";
+import { sessionEnd } from "../engine/continue-session.ts";
 import { createRuns, type Runs, type RunId } from "../engine/runs.ts";
 import type { SnapshotOptions, SnapshotStore } from "../engine/snapshots.ts";
 import { DatabaseId } from "../index/database-id.ts";
 import { createIndexer, type Indexer } from "../index/indexer.ts";
 import type { Search } from "../index/search.ts";
 import { SessionDoc, type SessionDocState } from "../engine/session-doc.ts";
+import { AgentClock } from "../engine/agent-clock.ts";
+import { PauseGateExtension } from "../engine/pause-gate.ts";
 import { HostLimits } from "../engine/slots.ts";
+import { subagentExtensions } from "../engine/subagent-tool.ts";
 import { Timer, WaitForEvent } from "../engine/waits.ts";
 import {
   installSchedulePort,
@@ -53,6 +57,8 @@ import {
   ScheduleTick,
   type ScheduleDefinition,
 } from "../triggers/schedule.ts";
+import { createSchedules, type Schedules } from "../triggers/schedule-pause.ts";
+import { downtime, HostAlive } from "./alive.ts";
 import { createEnvironmentTools } from "./local-environment.ts";
 import { openCodemode, codemodeProblem, type CodemodeOptions, type CodemodeRuntime } from "./codemode.ts";
 import { checkSnapshots, createSnapshots } from "./snapshots.ts";
@@ -105,6 +111,8 @@ export type HostOptions = {
 
 export type Host = {
   runs: Runs;
+  /** The schedules of this host, to list, pause and resume them. */
+  schedules: Schedules;
   /** The index copy; only searches read it. */
   search: Search;
   /** Every workflow registered in this host, for the API's workflow list and its name lookup. */
@@ -143,6 +151,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
   const snapshots: SnapshotStore | undefined = snapshotHost?.store;
   const retentionDays = options.snapshotRetention?.days ?? 30;
   const now = Date.now;
+  const alive = new HostAlive(options.database, now);
   // A fresh id names this open of the database; no durable input holds it beyond the host limits document.
   const hostId = randomUUID();
   let storage: Awaited<ReturnType<typeof openNodeSqliteStorage>> | undefined;
@@ -187,9 +196,11 @@ export async function openHost(options: HostOptions): Promise<Host> {
       agents.set(agent.name, agent);
     }
     const hostTools = hostToolsExtension([...agents.values()]);
+    const subagents = subagentExtensions(agents);
     const registry = createRegistry();
     const tasks = [
       AgentStep,
+      AgentClock,
       InvalidFinishTask,
       WaitForEvent,
       Timer,
@@ -204,6 +215,8 @@ export async function openHost(options: HostOptions): Promise<Host> {
     registry.install(environmentTools);
     // Selected only by a reminders agent's conversation; installed so that selection can name it.
     registry.install(ReminderExtension);
+    registry.install(PauseGateExtension);
+    for (const extension of subagents.values()) registry.install(extension);
     harness = await Harness.open(
       storage,
       {
@@ -238,7 +251,11 @@ export async function openHost(options: HostOptions): Promise<Host> {
       settings.agents = options.limits.agents;
       settings.hostId = hostId;
       settings.databaseId = database.id;
+      const openedAt = now();
+      settings.downMs = (settings.downMs ?? 0) + downtime(alive.last(), settings.openedAt, openedAt);
+      settings.openedAt = openedAt;
     }, BACKGROUND_CONTEXT);
+    alive.start();
     const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model: options.defaultModel } });
     // Runs no longer live in the root; each start makes its own ownerless conversation with this model.
     await root.configure({ model: options.defaultModel }, BACKGROUND_CONTEXT);
@@ -267,6 +284,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
     indexer = index;
     index.start();
     const openHarness = harness;
+    const openStorage = storage;
     const environmentView: EnvironmentView = {
       databaseId,
       executionEndedAt: async (executionId) => {
@@ -322,7 +340,11 @@ export async function openHost(options: HostOptions): Promise<Host> {
       defaultModel: options.defaultModel,
       hostTools,
       environmentTools,
+      subagents,
       environments,
+      sessionEnd: (conversationId) => sessionEnd({ storage: openStorage, harness: openHarness, environments }, conversationId),
+      runs,
+      workflows: options.workflows,
       finishes,
       ...(snapshots === undefined ? {} : { snapshots }),
       ...(mcpRuntime === undefined ? {} : { mcp: mcpRuntime.agentMcp }),
@@ -370,6 +392,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
     let closed = false;
     return {
       runs,
+      schedules: createSchedules({ harness: openHarness, definitions, now }),
       search: index.search,
       workflows: options.workflows,
       async session(conversationId) {
@@ -436,6 +459,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
               }
               removeSchedulePort(hostId);
               if (agentsInstalled) removeAgentHost(hostId);
+              alive.stop();
               await lock.release();
             }
           }
@@ -453,6 +477,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
     if (agentsInstalled) removeAgentHost(hostId);
     if (harness !== undefined) await harness.close(BACKGROUND_CONTEXT).catch(() => {});
     else if (storage !== undefined) await storage.close(BACKGROUND_CONTEXT).catch(() => {});
+    alive.stop();
     await lock.release();
     throw error;
   }

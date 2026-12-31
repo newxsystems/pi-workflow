@@ -2,6 +2,7 @@
 import { createHmac } from "node:crypto";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Workflow } from "../engine/context.ts";
+import type { Reply, ReplyResult } from "../engine/replies.ts";
 import { constantTimeEqual, constantTimeTextEqual } from "./compare.ts";
 
 /** The raw request a verifier sees; the body is never re-serialized, so a signature over it stays valid. */
@@ -23,7 +24,7 @@ export type WebhookReporter = (error: unknown) => void;
 /** Whether a request is genuine. It runs before the body is parsed. */
 export type WebhookVerify = (request: WebhookRequest, report: WebhookReporter) => boolean | Promise<boolean>;
 
-/** What a handler decides: start a run, deliver an event to a run, or ignore the request. */
+/** What a handler decides: start a run, deliver an event or a person's reply, or ignore the request. */
 export type WebhookAction =
   | {
       readonly kind: "start";
@@ -40,6 +41,11 @@ export type WebhookAction =
       readonly value: JsonValue;
       readonly by?: string;
     }
+  | ({
+      readonly kind: "reply";
+      /** Called after the reply was taken and answered, to tell the person's app. */
+      readonly done?: (result: ReplyResult) => Promise<void>;
+    } & Reply)
   | { readonly kind: "ignore" };
 
 export type WebhookHandler = (request: WebhookCall) => WebhookAction | Promise<WebhookAction>;

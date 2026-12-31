@@ -4,6 +4,8 @@ import type { Task, TaskId, TaskOutcome } from "@earendil-works/pi-durable";
 import type { Schema, Static } from "@earendil-works/pi-schema";
 import type { EnvironmentReference, WorkspaceHandle } from "./environments.ts";
 import type { Trigger } from "./run-doc.ts";
+import type { PersonAnswer } from "./questions.ts";
+import type { Messenger } from "./sent-messages.ts";
 import type { RunTaskInput, WorkflowState } from "./state.ts";
 
 /** What an inline step is told about its current attempt, including a handle on a session's environment. */
@@ -27,6 +29,26 @@ export type StepOperation = <T extends JsonValue>(
   options?: StepOptions,
 ) => Promise<T>;
 
+/** Options of `ctx.send`: the step's own, a message, and the connection that posts it. */
+export type SendOptions = StepOptions & {
+  via: Messenger;
+  text: string;
+  /** The session of this run that a reply goes to. Without one the message is a notice, and a reply starts a new session. */
+  session?: string;
+};
+
+/** Options of `ctx.ask`. */
+export type AskOptions = {
+  via: Messenger;
+  question: string;
+  /** Short answers to pick from. The person can still answer in their own words; `choice` is null then. */
+  choices?: readonly string[];
+  /** As in `ctx.send`: the session that later replies to the question go to. */
+  session?: string;
+  /** Without it the run waits until somebody answers. */
+  timeoutMs?: number;
+};
+
 /** Options of `ctx.agent`. The schema is also the answer the model is asked for. */
 export type AgentOptions<S extends Schema> = {
   prompt: string;
@@ -49,6 +71,11 @@ export type AgentOptions<S extends Schema> = {
   mcp?: readonly string[];
   /** Tags for the session conversation, written when it is created. */
   tags?: Record<string, string>;
+  /**
+   * The number of a session of any run: the step's session starts as a copy of it, with everything said there. It counts
+   * only for the step that creates the session. The agent must be the one of that session.
+   */
+  continues?: number;
   /** Limit of this agent step; the default is one hour. */
   timeoutMs?: number;
 };
@@ -91,6 +118,10 @@ export type WorkflowContext = {
   readonly step: StepOperation;
   readonly agent: AgentOperation;
   readonly child: ChildOperation;
+  /** Sends a message to the person who asked for the run, or to the connection's own place. */
+  readonly send: (key: string, options: SendOptions) => Promise<void>;
+  /** Asks a person and waits for the answer. */
+  readonly ask: (key: string, options: AskOptions) => Promise<EventResult<PersonAnswer>>;
   readonly waitFor: WaitOperation;
   readonly sleep: (key: string, ms: number) => Promise<void>;
   /** A named point a branch can start from, and with an environment also a snapshot of that workspace. */
@@ -109,6 +140,8 @@ export type WorkflowContext = {
 /** A workflow definition plus the Durable task that executes it. */
 export type Workflow<I = never, R extends JsonValue = JsonValue> = {
   readonly name: string;
+  /** What the workflow does, in one line, for an agent that may start it. */
+  readonly description?: string;
   readonly version: number;
   readonly input: Schema;
   /** Tags every run of this workflow starts with, before start tags and ctx.tag(). */

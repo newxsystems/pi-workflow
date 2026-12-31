@@ -146,6 +146,7 @@ function ExecutionResults({ workflow, status }: { workflow: string; status: stri
                   <span className="execution-name">
                     {execution.workflow}@{execution.version}
                     <span className={`status status-${execution.status}`}>{execution.status}</span>
+                    {execution.pausedAt !== null && <span className="status">paused</span>}
                   </span>
                   <span className="execution-meta">
                     {new Date(execution.created).toLocaleString()}

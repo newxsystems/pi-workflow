@@ -15,13 +15,15 @@ export type EventStepStatus = "completed" | "failed";
 export type WorkflowEvent =
   | { at: number; runId: number; type: "run.started" }
   | { at: number; runId: number; type: "run.ended"; status: EventRunStatus; error: string | null }
-  | { at: number; runId: number; type: "run.cancel-requested" }
+  | { at: number; runId: number; type: "run.cancel-requested"; by?: string | null }
+  | { at: number; runId: number; type: "run.paused"; by: string | null }
+  | { at: number; runId: number; type: "run.resumed"; by: string | null }
   | {
       at: number;
       runId: number;
       type: "op.created";
       key: string;
-      kind: OpKind;
+      kind: OpKind | "subagent";
       session: string | null;
       agent: string | null;
     }
@@ -29,6 +31,8 @@ export type WorkflowEvent =
   | { at: number; runId: number; type: "step.attempt-failed"; key: string; attempt: number; error: string }
   | { at: number; runId: number; type: "step.ended"; key: string; status: EventStepStatus; error: string | null }
   | { at: number; runId: number; type: "event.delivered"; key: string; by: string | null }
+  /** A person's reply that an agent of this run reads; the key is the name of its session. */
+  | { at: number; runId: number; type: "message.received"; key: string; by: string }
   | { at: number; runId: number; type: "tag.set"; key: string; value: string }
   | { at: number; runId: number; type: "note"; key: string; data: JsonValue }
   | {

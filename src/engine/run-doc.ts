@@ -48,6 +48,8 @@ export type RunDocState = {
   endedAt: number | null;
   status: "running" | "waiting" | "completed" | "failed" | "cancelled";
   error: string | null;
+  /** Who asked for the cancel, when they said so. */
+  cancelledBy?: string;
   /** Durable children of the run, found again by their operation key. */
   ops: Record<string, OpRecord>;
   /** Keys whose outcomes were delivered, in the order they were first observed. */

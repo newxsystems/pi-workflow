@@ -10,8 +10,12 @@ import {
   type ModelRef,
   type ToolRegistration,
 } from "@earendil-works/pi-durable";
+import { checkDescription } from "./bounds.ts";
+import type { Workflow } from "./context.ts";
+import type { SessionEnd } from "./continue-session.ts";
 import type { EnvironmentDefinition } from "./environments.ts";
 import type { FinishExtensions } from "./finish-tools.ts";
+import type { Runs } from "./runs.ts";
 import type { SnapshotCapture, SnapshotStore } from "./snapshots.ts";
 import type { McpToolEntry } from "./tool-filter.ts";
 
@@ -26,15 +30,21 @@ export const RESERVED_TOOL_NAMES: readonly string[] = [
   "remind",
   "cancel_reminder",
   "list_reminders",
+  "subagent",
 ];
 
 /** The environment tools an agent may list. */
 export const ENVIRONMENT_TOOL_NAMES = ["read", "write", "edit", "bash"] as const;
 export type EnvironmentToolName = (typeof ENVIRONMENT_TOOL_NAMES)[number];
 
+/** The agents an agent may call as subagents, and how many calls one of its steps may make, at once and in all. */
+export type SubagentsOption = { readonly agents: readonly string[]; readonly atOnce: number; readonly total: number };
+
 /** One agent definition: its model, thinking, instructions, tools, environment tools, MCP tools and turn limit. */
 export type AgentDefinition = {
   readonly name: string;
+  /** What the agent is good for, in one line, for an agent that may call it as a subagent. */
+  readonly description?: string;
   /** Undefined: the host's default model. */
   readonly model?: ModelRef;
   readonly thinking: ModelThinkingLevel;
@@ -46,11 +56,15 @@ export type AgentDefinition = {
   readonly maxTurns: number;
   /** Whether sessions of this agent are offered remind, cancel_reminder and list_reminders. */
   readonly reminders: boolean;
+  /** Undefined: sessions of this agent are not offered the subagent tool. */
+  readonly subagents?: SubagentsOption;
 };
 
 /** Defines an agent, refusing a name or turn limit the harness cannot run with. */
 export function defineAgent(definition: {
   name: string;
+  /** One line for agents that may call this one as a subagent. */
+  description?: string;
   model?: ModelRef;
   thinking?: ModelThinkingLevel;
   instructions?: string;
@@ -60,6 +74,8 @@ export function defineAgent(definition: {
   maxTurns?: number;
   /** Offer remind, cancel_reminder and list_reminders to sessions of this agent. */
   reminders?: boolean;
+  /** Offer the subagent tool to sessions of this agent. */
+  subagents?: SubagentsOption;
 }): AgentDefinition {
   if (typeof definition.name !== "string" || definition.name === "") throw new Error("An agent needs a name");
   const maxTurns = definition.maxTurns ?? 50;
@@ -98,8 +114,11 @@ export function defineAgent(definition: {
       throw new Error(`Agent "${definition.name}" mcp "${server}" must be "*" or a list of tool names`);
     }
   }
+  const { description } = definition;
+  checkDescription(`Agent "${definition.name}"`, description);
   return {
     name: definition.name,
+    ...(description === undefined ? {} : { description }),
     ...(definition.model === undefined ? {} : { model: { ...definition.model } }),
     thinking: definition.thinking ?? "off",
     instructions: definition.instructions ?? "",
@@ -108,7 +127,21 @@ export function defineAgent(definition: {
     mcp,
     maxTurns,
     reminders: definition.reminders === true,
+    ...(definition.subagents === undefined ? {} : { subagents: checkSubagents(definition.name, definition.subagents) }),
   };
+}
+
+function checkSubagents(name: string, option: SubagentsOption): SubagentsOption {
+  const { agents, atOnce, total } = option;
+  if (!Array.isArray(agents) || agents.length === 0 || new Set(agents).size !== agents.length) {
+    throw new Error(`Agent "${name}" needs subagents.agents to be a list of agent names, each one once`);
+  }
+  for (const [field, value] of [["atOnce", atOnce], ["total", total]] as const) {
+    if (!Number.isInteger(value) || value < 1) {
+      throw new Error(`Agent "${name}" needs subagents.${field} to be an integer of 1 or more, not ${String(value)}`);
+    }
+  }
+  return { agents: [...agents], atOnce, total };
 }
 
 /** What an open host's MCP configuration gives an agent step: one extension and the tools one agent may use. */
@@ -140,6 +173,13 @@ export type AgentHost = {
   readonly mcp?: AgentMcp;
   /** The host's code mode extension and all its tools, when `openHost` was given `codemode`. */
   readonly codemode?: { readonly extension: Extension; readonly tools: readonly ToolRegistration[] };
+  /** The subagent tool of each agent that has subagents, by the agent's name. */
+  readonly subagents: ReadonlyMap<string, Extension>;
+  /** Where the session of another run ends, for a step that continues it. */
+  readonly sessionEnd: (conversationId: ConversationId) => Promise<SessionEnd | { problem: string }>;
+  /** The runs of this host and the workflows it can start, for the management tools. */
+  readonly runs: Runs;
+  readonly workflows: readonly Workflow[];
   /** The per-schema finish extensions this host registered, and the open steps that use them. */
   readonly finishes: FinishExtensions;
   /** The resolved agent of one session conversation, read through the host's open Harness. */

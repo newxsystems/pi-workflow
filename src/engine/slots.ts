@@ -2,6 +2,7 @@
 import type { TaskId, Tx } from "@earendil-works/pi-durable";
 import { defineDoc, defineSignal } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
+import type { Delivery } from "./signals.ts";
 
 /** How often a queued turn rechecks the queue when no release signal arrives. */
 export const SLOT_RECHECK_MS = 1_000;
@@ -36,7 +37,15 @@ export const Slots = defineDoc<SlotState>({
 export const SlotFree = defineSignal({ name: "wf.slot-free", version: 1, schema: obj({}) });
 
 /** The current host's agent limit and its fresh id, written by openHost before scheduling resumes. */
-export type HostLimitsState = { agents: number; hostId: string; databaseId: string };
+export type HostLimitsState = {
+  agents: number;
+  hostId: string;
+  databaseId: string;
+  /** All the time this database had no open host, in milliseconds; absent before MP1. Agent time limits leave it out. */
+  downMs?: number;
+  /** When the newest host opened, so a host that dies at once does not count the same downtime twice. */
+  openedAt?: number;
+};
 
 export const HostLimits = defineDoc<HostLimitsState>({
   kind: "wf.host-limits",
@@ -46,9 +55,8 @@ export const HostLimits = defineDoc<HostLimitsState>({
   checkpointWhen: () => false,
 });
 
-/** Drops this task from the holders and wakes the next live queued turn. Runs in the ending commit. */
-export async function releaseSlot(tx: Tx, id: TaskId): Promise<void> {
-  const slots = await tx.doc(Slots);
+/** Drops this task from the holders and returns the signal that wakes the next live queued turn. */
+export async function releaseSlot(tx: Tx, slots: SlotState, id: TaskId): Promise<Delivery[]> {
   const holders: TaskId[] = [];
   for (const holder of slots.holders) {
     if (holder === id) continue;
@@ -65,8 +73,8 @@ export async function releaseSlot(tx: Tx, id: TaskId): Promise<void> {
       break;
     }
   }
-  if (wake !== undefined) await tx.signal(wake.id, SlotFree, wake.key, {});
   slots.holders = holders;
   // The woken turn keeps its place: it removes itself when its acquire sees a free slot.
   slots.queue = queue;
+  return wake === undefined ? [] : [{ id: wake.id, token: SlotFree, key: wake.key }];
 }

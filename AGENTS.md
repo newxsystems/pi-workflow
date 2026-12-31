@@ -8,6 +8,8 @@ Read `docs/plan.md` before any work, and the current task file in `docs/tasks/`.
 - No network calls except installing the pinned packages. No real model calls, keys or paid tokens in examples.
 - **Write no tests** (owner decision): no test files, test helpers, test scripts, mutation checks or kill scripts, in the
   repository or outside it. Spend the effort on the code and on reading it again.
+  One exception (owner, 2026-12-31): the orchestrator, never the coder or the reviewer, may kill a running host from a
+  script outside the repository to check pause (MP1) and subagents (MS1).
 - Build only what the task file names. No extra options, layers, or features.
 - Do not commit, push, add remotes, or change git configuration.
 

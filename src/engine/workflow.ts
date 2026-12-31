@@ -14,7 +14,15 @@ import {
 import { compile, type Schema, type Static, unknown } from "@earendil-works/pi-schema";
 import { AgentStep, DEFAULT_AGENT_TIMEOUT_MS, type AgentInput } from "./agent-step.ts";
 import { agentHost, type AgentHost } from "./agents.ts";
-import { boundValue, errorText, jsonBytes, jsonProblemText, MAX_OPERATIONS, toJsonValue } from "./bounds.ts";
+import {
+  boundValue,
+  checkDescription,
+  errorText,
+  jsonBytes,
+  jsonProblemText,
+  MAX_OPERATIONS,
+  toJsonValue,
+} from "./bounds.ts";
 import type {
   AgentOptions,
   EventResult,
@@ -25,9 +33,11 @@ import type {
   WorkflowContext,
 } from "./context.ts";
 import { StepFailed } from "./context.ts";
+import { continueProblem, forkSession, type SessionEnd } from "./continue-session.ts";
 import { isEnvironmentReference, type EnvironmentReference, type WorkspaceHandle } from "./environments.ts";
 import { appendEvents, clipError, opEndedEvent, type WorkflowEvent } from "./events.ts";
 import { nextOutcome } from "./order.ts";
+import { ExecutionPause, executionPause, untilResumed } from "./pause.ts";
 import {
   cancelPendingReminders,
   emptyReminders,
@@ -42,7 +52,9 @@ import {
 import { initialRunDoc, RunDoc, type RunDocState, type RunRestore } from "./run-doc.ts";
 import { REMINDER_TOOLS } from "./reminder-tools.ts";
 import { assertSchema, formatValidationErrors } from "./schema.ts";
-import { SessionDoc } from "./session-doc.ts";
+import { PersonAnswer, type Question } from "./questions.ts";
+import { recordSent, type Messenger, type Outgoing } from "./sent-messages.ts";
+import { createSession, SessionDoc, type SessionFacts } from "./session-doc.ts";
 import {
   filterEntryProblem,
   narrowMcpTools,
@@ -68,6 +80,7 @@ import type {
 } from "./state.ts";
 import { HostLimits } from "./slots.ts";
 import { StepRunner } from "./steps.ts";
+import { SUBAGENT_TOOL } from "./subagents.ts";
 import { createWaitTask, Timer } from "./waits.ts";
 import { openWorkspace } from "./workspace.ts";
 
@@ -77,6 +90,8 @@ const MAX_NOTE_BYTES = 64 * 1024;
 /** A task creation requested by the current execution, done in the commit that parks the run. */
 type CreateEntry = {
   kind: OpKind;
+  /** Reads what `make` needs and a commit may not read any more. */
+  prepare?: () => Promise<void>;
   make: (tx: Tx) => Promise<TaskId>;
   session?: string;
   agent?: string;
@@ -148,6 +163,8 @@ function notifyExecutionEnded(
 /** Defines a workflow from a name, a version, an input schema and plain async code. */
 export function defineWorkflow<S extends Schema, R extends JsonValue>(definition: {
   name: string;
+  /** One line for agents that may start this workflow. */
+  description?: string;
   version: number;
   input: S;
   tags?: Record<string, string>;
@@ -158,6 +175,7 @@ export function defineWorkflow<S extends Schema, R extends JsonValue>(definition
   if (!Number.isInteger(definition.version) || definition.version < 1) {
     throw new Error(`Workflow "${definition.name}" needs a positive integer version`);
   }
+  checkDescription(`Workflow "${definition.name}"`, definition.description);
   const validator = compile(definition.input);
   const checkInput = (value: unknown): string | undefined => {
     if (validator.check(value)) return undefined;
@@ -202,7 +220,7 @@ export function defineWorkflow<S extends Schema, R extends JsonValue>(definition
         // A cancelled run leaves no pending reminder behind, and its live turns are aborted by the cancel cascade.
         const reminders = await tx.doc(RunReminders, runtime.conversationId, String(task.id), emptyReminders());
         const events: WorkflowEvent[] = [
-          { at: endedAt, runId: task.id, type: "run.cancel-requested" },
+          { at: endedAt, runId: task.id, type: "run.cancel-requested", by: doc.cancelledBy ?? null },
           ...cancelPendingReminders(reminders, task.id, endedAt),
           ...terminalEvents(task, endedAt, "cancelled", null),
         ];
@@ -220,6 +238,7 @@ export function defineWorkflow<S extends Schema, R extends JsonValue>(definition
   });
   return {
     name: definition.name,
+    ...(definition.description === undefined ? {} : { description: definition.description }),
     version: definition.version,
     input: definition.input,
     tags: { ...definition.tags },
@@ -312,6 +331,9 @@ async function execute<I extends JsonValue, R extends JsonValue>(
   };
 
   /** Writes only the facts that changed since the last successful commit, and reports what to mark after it. */
+  /** The messages this invocation posts, by their step: whose they are, and which question they ask. */
+  const posts = new Map<string, { conversationId: ConversationId | null; question?: Question }>();
+
   const writeRunChanges = async (tx: Tx, write: RunWrite): Promise<WrittenChanges> => {
     const doc = await tx.doc(RunDoc, runtime.conversationId, String(task.id), seed);
     const opKeys = [...dirtyOps];
@@ -332,7 +354,12 @@ async function execute<I extends JsonValue, R extends JsonValue>(
       const conversationId = sessions[name];
       if (conversationId !== undefined) doc.sessions[name] = conversationId;
     }
-    for (const { key, state } of stepWrites) doc.steps[key] = state;
+    for (const { key, state } of stepWrites) {
+      doc.steps[key] = state;
+      const post = posts.get(key);
+      if (post === undefined || state.status !== "done") continue;
+      await recordSent(tx, state.value as string[], task.id, post.conversationId, post.question); // such a step stores the keys
+    }
     const tagWrites: { key: string; value: string }[] = [];
     for (const key of dirtyTags) {
       const value = tags[key];
@@ -1087,13 +1114,83 @@ async function execute<I extends JsonValue, R extends JsonValue>(
     return problem;
   };
 
+  const isPaused = async (): Promise<boolean> =>
+    (await runtime.snapshot(ExecutionPause, String(executionId), context))?.paused === true;
+
+  /** Creates the Durable task of a requested operation and stores it as the run's operation. */
+  const createOperation = async (tx: Tx, key: string, entry: CreateEntry): Promise<TaskId> => {
+    const id = await entry.make(tx);
+    ops[key] = {
+      kind: entry.kind,
+      taskId: id,
+      ...(entry.session === undefined ? {} : { session: entry.session }),
+      ...(entry.agent === undefined ? {} : { agent: entry.agent }),
+      ...(entry.filter === undefined ? {} : { filter: entry.filter }),
+    };
+    dirtyOps.add(key);
+    return id;
+  };
+
+  /**
+   * Parks a paused run until the resume, after storing what changed. No workflow code runs meanwhile; the next
+   * execution finds every result that arrived. Work already created goes on or holds itself. Sleeps, waits and retry
+   * delays the workflow already asked for are created here, so their time runs from when they were asked for; agents
+   * and children start after the resume.
+   */
+  const parkPaused = async (): Promise<void> => {
+    await stopAll();
+    let written: WrittenChanges | undefined;
+    await serialize(() =>
+      runtime.commit(async (tx) => {
+        const pause = await executionPause(tx, executionId);
+        for (const [key, entry] of creates) {
+          const keepsTime = entry.kind === "sleep" || entry.kind === "wait" || entry.kind === "timer";
+          if (keepsTime && ops[key] === undefined) await createOperation(tx, key, entry);
+        }
+        written = await writeRunChanges(tx, {
+          status: pause.paused ? "waiting" : "running",
+          endedAt: null,
+          error: null,
+          count: storedOpsCount(),
+        });
+        await appendInOrder(tx, eventsForWritten(written));
+        // Resumed since the check: execute again at once.
+        if (!pause.paused) return { status: "running", checkpoint: runningCheckpoint() };
+        return untilResumed(pause, task.id, runningCheckpoint());
+      }, context),
+    );
+    if (written !== undefined) markWritten(written);
+    reportRefusedEvents();
+  };
+
+  if (await isPaused()) return parkPaused();
   // MB2 rule 8: a branch restores its workspaces before its first live operation, so no workflow code has run yet.
   for (const [workspace, entry] of Object.entries(restores)) {
     const problem = await restoreOne(workspace, entry);
+    if (problem === undefined && await isPaused()) return parkPaused();
     if (problem === undefined) continue;
     await commitTerminal("failed", { status: "failed", error: { message: problem } }, problem);
     return;
   }
+
+  /** A step that posts a message; writeRunChanges() records what was posted in the commit that stores the step. */
+  const post = async (
+    key: string,
+    via: Messenger,
+    message: Outgoing,
+    session: string | undefined,
+    question: Question | undefined,
+    options: StepOptions,
+  ): Promise<void> => {
+    const conversationId = session === undefined ? null : sessions[session];
+    if (conversationId === undefined) return fail(`Message "${key}" names session "${session}", which this run does not have`);
+    posts.set(key, { conversationId, ...(question === undefined ? {} : { question }) });
+    await contextOperations.step(key, async ({ signal }) => [...await via.post(message, tags, signal)], {
+      attempts: 3,
+      timeoutMs: 120_000,
+      ...options,
+    });
+  };
 
   const contextOperations: WorkflowContext = {
     runId: task.id,
@@ -1104,6 +1201,16 @@ async function execute<I extends JsonValue, R extends JsonValue>(
       const pending = waiter(key);
       stepRunner.start(key, fn, options);
       return pending.promise as Promise<T>; // the step stores a JSON value
+    },
+    send: async (key, options) => {
+      const { via, text, session, ...stepOptions } = options;
+      await post(key, via, { text }, session, undefined, stepOptions);
+    },
+    ask: async (key, options) => {
+      const { via, question, session, timeoutMs } = options;
+      const choices = [...options.choices ?? []];
+      await post(`${key}:question`, via, { text: question, choices }, session, { kind: "wait", key, choices }, {});
+      return contextOperations.waitFor(key, { schema: PersonAnswer, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
     },
     checkpoint: (key, options) => {
       claim(key, "checkpoint");
@@ -1198,10 +1305,21 @@ async function execute<I extends JsonValue, R extends JsonValue>(
           throw new Error(`The schema of agent step "${key}" is ${jsonProblemText(schemaJson.problem)}`);
         }
         assertSchema(schemaJson.value, `The schema of agent step "${key}"`);
+        const { continues } = options;
+        if (continues !== undefined && (!Number.isSafeInteger(continues) || continues < 1)) {
+          throw new Error(`Agent step "${key}" has an invalid continues value: ${String(continues)}`);
+        }
         const agent = options.agent ?? null;
         const filter = checkAgentFilter(key, options.tools, options.mcp);
         const record = filterRecord(filter, agent ?? "default", runHost);
+        let origin: SessionEnd | { problem: string } | undefined;
         ensureCreate(key, {
+          ...(continues === undefined ? {} : {
+            prepare: async () => {
+              const source = continues as ConversationId; // sessionEnd answers with a problem when it is none
+              origin = await runHost?.sessionEnd(source) ?? { problem: "The host that owns this run is not open" };
+            },
+          }),
           kind: "agent",
           session,
           agent: agent ?? "default",
@@ -1222,6 +1340,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
               tags: sessionTags,
               sessions,
               sessionCreated: (name) => dirtySessions.add(name),
+              ...(origin === undefined ? {} : { origin }),
             }),
         });
       }
@@ -1502,6 +1621,8 @@ async function execute<I extends JsonValue, R extends JsonValue>(
     }
     const next = nextOutcome(order, delivered, new Set(waiters.keys()), outcomes);
     if (next !== undefined) {
+      // A delivered result lets the workflow start its next step, so a paused run stops before it.
+      if (await isPaused()) return parkPaused();
       deliver(next);
       continue;
     }
@@ -1598,6 +1719,8 @@ async function execute<I extends JsonValue, R extends JsonValue>(
   }
 
   await stopAll();
+  // What a new operation needs to read first: a commit cannot scan after its first write.
+  for (const [key, entry] of creates) if (ops[key] === undefined) await entry.prepare?.();
   let parked = false;
   let conflictEnded = false;
   let written: WrittenChanges | undefined;
@@ -1709,16 +1832,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
             }
             continue;
           }
-          const id = await entry.make(tx);
-          ops[key] = {
-            kind: entry.kind,
-            taskId: id,
-            ...(entry.session === undefined ? {} : { session: entry.session }),
-            ...(entry.agent === undefined ? {} : { agent: entry.agent }),
-            ...(entry.filter === undefined ? {} : { filter: entry.filter }),
-          };
-          dirtyOps.add(key);
-          on.add(id);
+          on.add(await createOperation(tx, key, entry));
         }
         written = await writeRunChanges(tx, {
           status: "waiting",
@@ -1744,7 +1858,9 @@ async function execute<I extends JsonValue, R extends JsonValue>(
     if (parked) committed();
     if (conflictEnded) notifyEnded();
   }
-  if (parked) {
+  if (parked) reportRefusedEvents();
+
+  function reportRefusedEvents(): void {
     for (const refused of refusedEvents) {
       runtime.report(
         new Error(`Event for wait "${refused.key}" on run ${task.id} was refused: ${refused.reason}`),
@@ -2056,6 +2172,7 @@ function filterRecord(
       "finish",
       "give_up",
       ...(definition.reminders ? REMINDER_TOOLS.map((tool) => tool.name) : []),
+      ...(definition.subagents === undefined ? [] : [SUBAGENT_TOOL]),
       ...definition.environmentTools,
     ];
     unmatched.push(...narrowNames(names, filter.tools).unmatched);
@@ -2083,23 +2200,34 @@ function createAgentTask(
     tags: Record<string, string>;
     sessions: Record<string, ConversationId>;
     sessionCreated: (name: string) => void;
+    /** The end of the session this step continues, or why it cannot. */
+    origin?: SessionEnd | { problem: string };
   },
 ): Promise<TaskId> {
   return (async () => {
+    const { origin } = options;
     let conversationId = options.sessions[options.session];
+    let problem: string | undefined;
     if (conversationId === undefined) {
-      const conversation = await tx.createConversation({ ownership: { kind: "task", taskId: options.runId } });
-      conversationId = conversation.id;
-      const session = await tx.doc(SessionDoc, conversationId);
-      session.executionId = options.executionId;
-      session.runId = options.runId;
-      session.session = options.session;
-      session.agent = options.agent ?? "default";
-      session.tags = options.tags;
-      session.environment = options.environment;
+      const agent = options.agent ?? "default";
+      const facts: SessionFacts = {
+        executionId: options.executionId,
+        runId: options.runId,
+        session: options.session,
+        agent,
+        tags: options.tags,
+        environment: options.environment,
+      };
+      if (origin !== undefined) {
+        problem = "problem" in origin ? origin.problem : continueProblem(origin, agent, options.environment);
+      }
+      conversationId = origin === undefined || "problem" in origin || problem !== undefined
+        ? await createSession(tx, options.runId, facts)
+        : await forkSession(tx, options.runId, origin, facts);
       options.sessions[options.session] = conversationId;
       options.sessionCreated(options.session);
     }
+    (await tx.doc(SessionDoc, conversationId)).promptAhead = true;
     const input: AgentInput = {
       conversationId,
       prompt: options.prompt,
@@ -2112,6 +2240,7 @@ function createAgentTask(
       environment: options.environment,
       ...(options.filter === undefined ? {} : { filter: options.filter }),
       timeoutMs: options.timeoutMs,
+      ...(problem === undefined ? {} : { problem }),
     };
     return tx.createTask(AgentStep, input, { ownership: { kind: "task", taskId: options.runId } });
   })();

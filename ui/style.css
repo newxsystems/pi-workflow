@@ -638,6 +638,9 @@ pre {
   padding: var(--s1) 0;
   font-size: var(--fs-sm);
 }
+.operation.nested {
+  padding-left: var(--s4);
+}
 .operation-kind {
   min-width: 48px;
   color: var(--faint);

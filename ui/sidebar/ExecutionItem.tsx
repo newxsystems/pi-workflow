@@ -91,6 +91,7 @@ export function ExecutionItem({
             <span className="sidebar-cost">{money(group.cost)}</span>
             <Time at={group.created} />
             <span className={`status status-${group.status}`}>{group.status}</span>
+            {group.pausedAt !== null && <span className="status">paused</span>}
             {retriedBy !== null ? (
               <a
                 className="sidebar-retried"

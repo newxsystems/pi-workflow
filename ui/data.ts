@@ -20,6 +20,8 @@ export type ExecutionRow = {
   workflow: string;
   version: number;
   status: RunStatus;
+  /** When the pause in force started, or null. */
+  pausedAt: number | null;
   startKey: string;
   trigger: { kind: TriggerKind; name?: string };
   tags: Record<string, string>;
@@ -58,6 +60,8 @@ export type SessionGroupRow = {
   workflow: string;
   version: number;
   status: RunStatus;
+  /** When the pause in force started, or null. */
+  pausedAt: number | null;
   startKey: string;
   /** The lead name carried as the `lead` tag, or null for executions without one. */
   lead: string | null;
@@ -103,6 +107,8 @@ export type SessionInfo = {
   tools: string[];
   environment: unknown;
   tags: Record<string, string>;
+  /** The session this one began as a copy of, or null. */
+  continues: number | null;
   usage: SessionUsage;
 };
 
@@ -127,8 +133,10 @@ export type OperationStatus =
   | "reused";
 
 export type ExecutionOperation = {
-  kind: "agent" | "child" | "wait" | "sleep" | "step" | "checkpoint" | string;
+  kind: "agent" | "subagent" | "child" | "wait" | "sleep" | "step" | "checkpoint" | string;
   key: string;
+  /** The agent step whose subagent this is, or null. */
+  parent: string | null;
   taskId: number | null;
   session: string | null;
   agent: string | null;
@@ -154,6 +162,7 @@ export type ExecutionRun = {
   createdAt: number;
   endedAt: number | null;
   status: RunStatus;
+  paused: { at: number; by: string | null } | null;
   error: string | null;
   retriedBy: number | null;
   reminders: ReminderRow[];

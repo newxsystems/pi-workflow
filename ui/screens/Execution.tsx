@@ -138,6 +138,11 @@ function RunNode({
     <li className="run-node" data-depth={depth}>
       <div className="run-head">
         <span className={`status status-${shown}`}>{shown}</span>
+        {run.paused !== null && (
+          <span className="status" title={run.paused.by === null ? undefined : `paused by ${run.paused.by}`}>
+            paused
+          </span>
+        )}
         <strong>{run.workflow}</strong>
         <span className="quiet">run {run.id}</span>
         <span className="quiet">
@@ -173,7 +178,7 @@ function RunNode({
 
 function OperationRow({ operation }: { operation: ExecutionOperation }) {
   return (
-    <li className="operation" data-kind={operation.kind}>
+    <li className={operation.parent === null ? "operation" : "operation nested"} data-kind={operation.kind}>
       <span className="operation-kind">{operation.kind}</span>
       <span className="operation-key">{operation.key}</span>
       <span className={`status status-${operationDisplayStatus(operation)}`}>{operationDisplayText(operation)}</span>
@@ -200,6 +205,7 @@ function SessionRow({ session }: { session: SessionInfo }) {
           {session.model === null ? "-" : `${session.model.provider}/${session.model.modelId}`} ·{" "}
           {tokens(session.usage.totalTokens)} tokens · {money(session.usage.cost)}
           {workspace === undefined ? "" : ` · workspace ${workspace}`}
+          {session.continues === null ? "" : ` · continues session ${session.continues}`}
         </span>
         {session.tags["role"] !== undefined && <span className="tag">role={session.tags["role"]}</span>}
       </a>

@@ -206,6 +206,9 @@ function eventLine(event: WorkflowEvent): string {
     case "run.started":
     case "run.cancel-requested":
       return `${event.type} run=${event.runId}`;
+    case "run.paused":
+    case "run.resumed":
+      return `${event.type} run=${event.runId} by=${String(event.by)}`;
     case "run.ended":
       return `${event.type} run=${event.runId} ${event.status}`;
     case "op.created":
@@ -216,6 +219,8 @@ function eventLine(event: WorkflowEvent): string {
       return `${event.type} run=${event.runId} ${event.key} attempt=${event.attempt}`;
     case "step.ended":
       return `${event.type} run=${event.runId} ${event.key} ${event.status}`;
+    case "message.received":
+      return `${event.type} run=${event.runId} session=${event.key} by=${event.by}`;
     case "event.delivered":
       return `${event.type} run=${event.runId} ${event.key} by=${String(event.by)}`;
     case "tag.set":
@@ -273,7 +278,7 @@ async function until<T>(
 }
 
 async function cleanup(database: string): Promise<void> {
-  for (const suffix of ["", "-wal", "-shm", ".lock", ".index.sqlite", ".index.sqlite-wal", ".index.sqlite-shm"]) {
+  for (const suffix of ["", "-wal", "-shm", ".lock", ".alive", ".index.sqlite", ".index.sqlite-wal", ".index.sqlite-shm"]) {
     await rm(`${database}${suffix}`, { force: true });
   }
 }

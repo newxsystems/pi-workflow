@@ -1,0 +1,255 @@
+// A Telegram bot: its webhook starts a run for a mention and hands replies to their sessions, and it posts what runs send.
+import { setTimeout as delay } from "node:timers/promises";
+import type { JsonValue } from "@earendil-works/chord/json";
+import { num, obj, opt, str, type Static } from "@earendil-works/pi-schema";
+import { askTool } from "../engine/ask-tool.ts";
+import { errorText } from "../engine/bounds.ts";
+import type { Workflow } from "../engine/context.ts";
+import type { RepliedSession } from "../engine/replies.ts";
+import { sendMessageTool } from "../engine/send-tool.ts";
+import type { Messenger } from "../engine/sent-messages.ts";
+import { constantTimeTextEqual } from "./compare.ts";
+import { asRecord, telegramApi, textParts, type JsonRecord, type TelegramApi } from "./telegram-api.ts";
+import {
+  defineWebhook,
+  type WebhookAction,
+  type WebhookCall,
+  type WebhookDefinition,
+  type WebhookVerify,
+} from "./webhook.ts";
+
+/** The tag that says where a run was asked for: the key of the message. Its child runs have it too. */
+const PLACE_TAG = "telegram";
+/** The part of its own earlier message an agent sees above a reply; it has the whole text in its session. */
+const SHORT_QUOTE = 300;
+const PART_RETRY_MS = 3_000;
+
+/** The input of the workflow that a mention or a reply starts. */
+export const TelegramMessage = obj({
+  /** What the person wrote, below a quote of the message it replies to. */
+  text: str(),
+  /** The person's name. */
+  by: str(),
+  chat: num(),
+  message: num(),
+  /** For a reply: the session to continue, and the agent it keeps. */
+  session: opt(num()),
+  agent: opt(str()),
+});
+export type TelegramMessage = Static<typeof TelegramMessage>;
+
+export type TelegramOptions = {
+  /** The webhook's path, the only one the internet has to reach. */
+  path: string;
+  /** Read at every use, never stored. */
+  token: () => string | undefined;
+  /** The `secret_token` the webhook was registered with; without one every request is refused. */
+  secret: () => string | undefined;
+  /** The Telegram user IDs that may use the bot. */
+  allow: readonly number[];
+  /** The chat for messages of runs that nobody asked for in Telegram. */
+  home: number;
+  /** The workflow that a mention or a reply starts. */
+  onMention: Workflow<TelegramMessage, JsonValue>;
+  /** Another Bot API server than Telegram's own. */
+  api?: string;
+};
+
+export type Telegram = Messenger & {
+  readonly webhook: WebhookDefinition;
+  /** The `send_message` tool of this bot. */
+  readonly sendMessage: ReturnType<typeof sendMessageTool>;
+  /** The `ask` tool of this bot. */
+  readonly ask: ReturnType<typeof askTool>;
+};
+
+export function telegram(options: TelegramOptions): Telegram {
+  const { allow, home } = options;
+  if (!Array.isArray(allow) || !allow.every(Number.isSafeInteger)) throw new Error("telegram needs allow: a list of user IDs");
+  if (!Number.isSafeInteger(home)) throw new Error("telegram needs home: the ID of a chat");
+  const api = telegramApi(options.api ?? "https://api.telegram.org", options.token);
+
+  const messenger: Messenger = {
+    async post({ text, choices }, tags, signal) {
+      const bot = api.botId();
+      const [, askedBot, chat, message] = (tags[PLACE_TAG] ?? "").split("/");
+      const place: JsonRecord = askedBot === bot
+        ? { chat_id: Number(chat), reply_parameters: { message_id: Number(message), allow_sending_without_reply: true } }
+        : { chat_id: home };
+      const keys: string[] = [];
+      const parts = textParts(text);
+      for (const [index, part] of parts.entries()) {
+        const buttons = index === parts.length - 1 ? buttonsOf(choices ?? []) : {};
+        const send = (): Promise<JsonRecord> => api.call("sendMessage", { ...place, ...buttons, text: part }, signal);
+        // The first part may fail as it is: nothing was sent then. After it, one more try is better than half a message.
+        const sent = index === 0 ? await send() : await send().catch(async () => {
+          await delay(PART_RETRY_MS, undefined, signal === undefined ? {} : { signal });
+          return send();
+        }).catch((error: unknown) => {
+          throw new Error(`Only ${index} of ${parts.length} parts of the message were sent: ${errorText(error)}`);
+        });
+        keys.push(messageKey(bot, numberOf(asRecord(sent["chat"])?.["id"]), numberOf(sent["message_id"])));
+      }
+      return keys;
+    },
+  };
+  return {
+    ...messenger,
+    sendMessage: sendMessageTool(messenger, "Telegram"),
+    ask: askTool(messenger, "Telegram"),
+    webhook: defineWebhook({
+      path: options.path,
+      verify: secretHeader(options.secret),
+      handle: (request) => handle(request, api, new Set(allow), options.onMention),
+    }),
+  };
+}
+
+/** One button per choice. A press brings back the number only; the text comes from the record of the question. */
+function buttonsOf(choices: readonly string[]): JsonRecord {
+  if (choices.length === 0) return {};
+  return { reply_markup: { inline_keyboard: choices.map((text, index) => [{ text, callback_data: String(index) }]) } };
+}
+
+function messageKey(bot: string, chat: number, message: number): string {
+  return `telegram/${bot}/${chat}/${message}`;
+}
+
+/** Telegram sends the secret of the registration back in a header. */
+function secretHeader(read: () => string | undefined): WebhookVerify {
+  let reported = false;
+  return (request, report) => {
+    const secret = read();
+    if (secret === undefined || secret === "") {
+      if (!reported) report(new Error("The Telegram webhook secret is not set; every request is refused"));
+      reported = true;
+      return false;
+    }
+    return constantTimeTextEqual(request.headers["x-telegram-bot-api-secret-token"] ?? "", secret);
+  };
+}
+
+async function handle(
+  request: WebhookCall,
+  api: TelegramApi,
+  allow: ReadonlySet<number>,
+  workflow: Workflow<TelegramMessage, JsonValue>,
+): Promise<WebhookAction> {
+  const update = asRecord(request.json);
+  const press = asRecord(update?.["callback_query"]);
+  if (press !== undefined) return handlePress(press, api, allow);
+  const message = asRecord(update?.["message"]);
+  const from = asRecord(message?.["from"]);
+  const person = from?.["id"];
+  // Access comes first: nothing of anyone else is read, answered or stored.
+  if (message === undefined || from === undefined || typeof person !== "number" || !allow.has(person)) return { kind: "ignore" };
+  const text = textOf(message);
+  if (text === "") return { kind: "ignore" };
+  const bot = api.botId();
+  const chat = numberOf(asRecord(message["chat"])?.["id"]);
+  const id = numberOf(message["message_id"]);
+  const key = messageKey(bot, chat, id);
+  const tags = { "asked-by": `telegram:${person}`, [PLACE_TAG]: key };
+  const replied = repliedMessage(message);
+  const input = (words: string, session?: RepliedSession): TelegramMessage => ({
+    text: words,
+    by: nameOf(from),
+    chat,
+    message: id,
+    ...(session === undefined ? {} : { session: session.id, agent: session.agent }),
+  });
+  const fresh = `${quoteOf(message, replied, bot)}${text}`;
+  if (await mentions(message, api)) return { kind: "start", workflow, key, input: input(fresh), tags };
+  if (replied === undefined || String(asRecord(replied["from"])?.["id"]) !== bot) return { kind: "ignore" };
+  return {
+    kind: "reply",
+    key,
+    to: messageKey(bot, chat, numberOf(replied["message_id"])),
+    words: text,
+    text: `${quoteOf(message, replied, bot, SHORT_QUOTE)}${text}`,
+    by: `telegram:${person}`,
+    tags,
+    start: (session, words) => ({ workflow, input: session === undefined ? input(fresh) : input(words, session) }),
+    done: async (result) => {
+      if (result.result === "answered" && replied["reply_markup"] !== undefined) {
+        await takeButtonsAway(api, chat, numberOf(replied["message_id"]));
+      }
+    },
+  };
+}
+
+/** A press on a button of a question. */
+function handlePress(press: JsonRecord, api: TelegramApi, allow: ReadonlySet<number>): WebhookAction {
+  const person = asRecord(press["from"])?.["id"];
+  const message = asRecord(press["message"]);
+  if (typeof person !== "number" || !allow.has(person) || message === undefined) return { kind: "ignore" };
+  const bot = api.botId();
+  const chat = numberOf(asRecord(message["chat"])?.["id"]);
+  const id = numberOf(message["message_id"]);
+  return {
+    kind: "reply",
+    key: `telegram/${bot}/press/${String(press["id"])}`,
+    to: messageKey(bot, chat, id),
+    choice: Number(press["data"]),
+    by: `telegram:${person}`,
+    done: async ({ result }) => {
+      const text = result === "closed" ? "This question is closed." : "Answered.";
+      await api.call("answerCallbackQuery", { callback_query_id: press["id"] ?? null, text }).catch(() => {});
+      await takeButtonsAway(api, chat, id);
+    },
+  };
+}
+
+/** A courtesy: the answer counts also when Telegram refuses, for example because the buttons are already gone. */
+async function takeButtonsAway(api: TelegramApi, chat: number, message: number): Promise<void> {
+  await api.call("editMessageReplyMarkup", { chat_id: chat, message_id: message }).catch(() => {});
+}
+
+function textOf(message: JsonRecord): string {
+  const text = message["text"] ?? message["caption"];
+  return typeof text === "string" ? text.trim() : "";
+}
+
+/** The message this one replies to. Every message of a forum topic names the topic's first one, which is no reply. */
+function repliedMessage(message: JsonRecord): JsonRecord | undefined {
+  const replied = asRecord(message["reply_to_message"]);
+  return replied?.["forum_topic_created"] === undefined ? replied : undefined;
+}
+
+/** The message replied to as a quote, or only the part of it that the person marked. */
+function quoteOf(message: JsonRecord, replied: JsonRecord | undefined, bot: string, limit = Infinity): string {
+  if (replied === undefined) return "";
+  const marked = asRecord(message["quote"])?.["text"];
+  const text = typeof marked === "string" ? marked : textOf(replied);
+  if (text === "") return "";
+  const author = asRecord(replied["from"]);
+  const whose = String(author?.["id"]) === bot ? "Your earlier message" : `${author === undefined ? "Someone" : nameOf(author)} wrote`;
+  const cut = text.length > limit ? `${text.slice(0, limit)}…` : text;
+  return `${whose}:\n${cut.split("\n").map((line) => `> ${line}`).join("\n")}\n\n`;
+}
+
+/** Whether the message mentions the bot: by its name, or as a user without one. */
+async function mentions(message: JsonRecord, api: TelegramApi): Promise<boolean> {
+  const [text, marks] = message["text"] === undefined
+    ? [message["caption"], message["caption_entities"]]
+    : [message["text"], message["entities"]];
+  if (typeof text !== "string" || !Array.isArray(marks)) return false;
+  const entities = marks.map((mark: JsonValue) => asRecord(mark) ?? {});
+  if (entities.some((entity) => String(asRecord(entity["user"])?.["id"]) === api.botId())) return true;
+  const names = entities.filter((entity) => entity["type"] === "mention").map((entity) => {
+    const start = numberOf(entity["offset"]);
+    return text.slice(start, start + numberOf(entity["length"])).toLowerCase();
+  });
+  return names.length > 0 && names.includes(`@${await api.username()}`.toLowerCase());
+}
+
+function nameOf(from: JsonRecord): string {
+  const names = [from["first_name"], from["last_name"]].filter((name) => typeof name === "string" && name !== "");
+  return names.length === 0 ? String(from["username"] ?? from["id"]) : names.join(" ");
+}
+
+/** A number that Telegram always sends; without it the update cannot be handled. */
+function numberOf(value: JsonValue | undefined): number {
+  if (typeof value !== "number") throw new Error("A Telegram update has no number where one belongs");
+  return value;
+}
