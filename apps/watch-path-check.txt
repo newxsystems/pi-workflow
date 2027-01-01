@@ -1,1 +1,0 @@
-Temporary file outside apps/crm/ and core watch paths to verify Dokploy skips redeploying CRM.
