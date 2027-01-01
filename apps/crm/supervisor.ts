@@ -2,7 +2,7 @@
 import { arr, obj, opt, str, type Static } from "@earendil-works/pi-schema";
 import {
   defineAgent, defineWorkflow, manageTools, MiniApp, StepFailed, telegram, TelegramMessage,
-  type AgentDefinition, type Telegram, type WebhookDefinition, type Workflow,
+  type AgentDefinition, type Messenger, type Telegram, type TelegramOptions, type WebhookDefinition, type Workflow,
 } from "../../src/index.ts";
 import { CHAT_ENV, SUPERVISOR_PROMPT } from "./config.ts";
 import { supervisorIdleHours, supervisorMinutes, supervisorModel, supervisorThinking, supervisorTurns } from "./settings.ts";
@@ -35,7 +35,13 @@ function home(): number {
   return Number(variable("TELEGRAM_HOME"));
 }
 
-export type Supervisor = { workflows: Workflow[]; agents: AgentDefinition[]; webhooks: WebhookDefinition[] };
+export type Supervisor = {
+  workflows: Workflow[];
+  agents: AgentDefinition[];
+  webhooks: WebhookDefinition[];
+  /** The same bot, writing to the group for mail; only with TELEGRAM_MAIL_HOME. */
+  mailBot?: Messenger;
+};
 
 /** Nothing without TELEGRAM_BOT_TOKEN; with it the other variables must be there too. */
 export function supervisor(): Supervisor {
@@ -104,7 +110,7 @@ export function supervisor(): Supervisor {
       }
     },
   });
-  const bot: Telegram = telegram({
+  const options: TelegramOptions = {
     path: "/hooks/telegram",
     token: () => variable("TELEGRAM_BOT_TOKEN"),
     secret: () => variable("TELEGRAM_WEBHOOK_SECRET"),
@@ -113,7 +119,10 @@ export function supervisor(): Supervisor {
     onMention: chat,
     // Another Bot API server, for a local check.
     ...(variable("TELEGRAM_API") === "" ? {} : { api: variable("TELEGRAM_API") }),
-  });
+  };
+  const bot: Telegram = telegram(options);
+  // Only for posting: its webhook is the one above, which also takes the replies in that group.
+  const mailHome = variable("TELEGRAM_MAIL_HOME");
   const agent = defineAgent({
     name: "supervisor",
     description: "Looks after the runs, schedules and settings of this app",
@@ -136,5 +145,10 @@ export function supervisor(): Supervisor {
     ],
     maxTurns: supervisorTurns,
   });
-  return { workflows: [chat], agents: [agent], webhooks: [bot.webhook, ...bot.appWebhooks] };
+  return {
+    workflows: [chat],
+    agents: [agent],
+    webhooks: [bot.webhook, ...bot.appWebhooks],
+    ...(mailHome === "" ? {} : { mailBot: telegram({ ...options, home: Number(mailHome) }) }),
+  };
 }

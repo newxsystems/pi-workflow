@@ -2,7 +2,7 @@
 import { mkdir } from "node:fs/promises";
 import { defineApp, dockerEnvironment } from "../../src/index.ts";
 import { webUi } from "../../ui/index.ts";
-import { firstReviewer, firstWriter, formFiller, harvester, outreachReviewer, outreachWriter, RESEARCH_AGENTS } from "./agents.ts";
+import { firstReviewer, firstWriter, formFiller, harvester, mailReader, outreachReviewer, outreachWriter, RESEARCH_AGENTS } from "./agents.ts";
 import { DATA_DIR, DATABASE, MAX_AGENTS, MODELS, PORT, RESEARCH_IMAGE } from "./config.ts";
 import { harvestMapRoute } from "./harvest/map.ts";
 import { harvest } from "./harvest/schedule.ts";
@@ -13,20 +13,22 @@ import { outreachForm } from "./outreach/form.ts";
 import { writeIntake } from "./outreach/write-schedule.ts";
 import { outreachWrite } from "./outreach/write.ts";
 import { crmLead } from "./lead.ts";
+import { mailbox } from "./mail/mail.ts";
 import { skipWhenLimited } from "./model-limit.ts";
 import { skipPeakHours } from "./peak-hours.ts";
 import { researchModel, SETTINGS } from "./settings.ts";
 import { supervisor } from "./supervisor.ts";
 import { crmResearch } from "./workflow.ts";
 
-const { workflows, agents, webhooks } = supervisor();
+const { workflows, agents, webhooks, mailBot } = supervisor();
+const mail = mailbox(mailBot);
 
 await mkdir(DATA_DIR, { recursive: true });
 
 export default defineApp({
   database: DATABASE,
-  workflows: [crmLead, crmResearch, outreachForm, outreachWrite, crmHarvest, ...workflows],
-  agents: [...RESEARCH_AGENTS, formFiller, outreachWriter, outreachReviewer, firstWriter, firstReviewer, harvester, ...agents],
+  workflows: [crmLead, crmResearch, outreachForm, outreachWrite, crmHarvest, ...workflows, ...mail.workflows],
+  agents: [...RESEARCH_AGENTS, formFiller, outreachWriter, outreachReviewer, firstWriter, firstReviewer, harvester, mailReader, ...agents],
   environments: {
     docker: dockerEnvironment({
       images: [RESEARCH_IMAGE],
@@ -44,9 +46,11 @@ export default defineApp({
   schedules: [
     ...[lead, formIntake, writeIntake].map((schedule) => skipWhenLimited(skipPeakHours(schedule))),
     skipWhenLimited(harvest),
+    // Never held back: a lead that answered must be paused, whatever the models do.
+    ...mail.schedules,
   ],
   settings: SETTINGS,
-  webhooks,
+  webhooks: [...webhooks, ...mail.webhooks],
   codemode: {},
   models: MODELS,
   defaultModel: researchModel,

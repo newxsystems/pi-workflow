@@ -155,6 +155,8 @@ Only these end the job as `not_submitted`:
 
 - a captcha or an "I'm not a robot" check you would have to answer; never solve one;
 - a login wall or a required account; never create one;
+- a page that wants a code or a link sent by email before it takes the message: you cannot read our mail, and the
+  message has not arrived, whatever else the page says. Do not ask for another code;
 - a required field about us that we have no value for, a required field that refuses `N/A`, or a message field too
   short to hold even a shortened message;
 - a field the form requires that the scan still calls hidden after the recoveries above (name it and its `why` in

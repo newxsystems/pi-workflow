@@ -303,6 +303,11 @@ schedules and settings. It cannot make outreach run: those workflows are `people
 Requested by the owner on 2027-01-01. Outreach rules, form details, the harvest's hours, keywords, categories and cities, turn and time limits,
 the model limits and the schedules' intervals are settings too. Outreach rules and form details are for people.
 
+### M7o The CRM reads its mailbox — `docs/tasks/m7o-crm-mail.md`
+
+Requested by the owner on 2027-01-02. Mail that answers our contact forms is sorted with the decision model Jev. Automatic mail is put away;
+an answer of a person pauses the lead, a refusal also marks it as do not contact, and both are reported in a Telegram group of their own.
+
 ### MB Checkpoints, branching and snapshots — done (2026-11-30)
 
 Approved by the owner on 2026-11-30; design in `docs/future/branching.md`. All parts are implemented and passed review

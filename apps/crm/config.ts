@@ -43,6 +43,12 @@ export const FORM_MESSAGE_FILE = "/workspace/message.txt";
 /** The field scan the form agent runs in the page, so it fills only fields a person can see (never a honeypot). */
 export const FORM_FIELDS_FILE = "/workspace/form-fields.js";
 export const FORM_FIELDS_SCRIPT = await readFile(new URL("./outreach/form-fields.js", import.meta.url), "utf8");
+/** Our mailbox on NightMail (docs/tasks/m7o-crm-mail.md); without the key nobody reads it. */
+export const NIGHTMAIL_API_KEY = (process.env["NIGHTMAIL_API_KEY"] ?? "").trim();
+/** The ID of the mailbox FORM_REPLY_TO names, `mbx_…`. */
+export const NIGHTMAIL_INBOX = (process.env["NIGHTMAIL_INBOX"] ?? "").trim();
+/** Signs NightMail's calls to us, `whsec_…`. */
+export const NIGHTMAIL_WEBHOOK_SECRET = (process.env["NIGHTMAIL_WEBHOOK_SECRET"] ?? "").trim();
 export const SENDER_NAME = (process.env["SENDER_NAME"] ?? "Amir").trim() || "Amir";
 export const SENDER_WEBSITE = (process.env["SENDER_WEBSITE"] ?? "newxsystems.com").trim() || "newxsystems.com";
 export const SENDER_EMAIL = (process.env["SENDER_EMAIL"] ?? FORM_REPLY_TO).trim();
@@ -66,8 +72,10 @@ export const SHARED_DIR = "/workspace/shared";
 export const MAX_HARVESTS = 1;
 /** Conversations with the supervisor at once, beside the work. */
 const MAX_CHATS = 4;
+/** One mail after the other (owner, 2027-01-02). */
+export const MAX_MAILS = 1;
 /** The app's agent limit: a slot for every run the limits can allow, so no run waits for one with old data. */
-export const MAX_AGENTS = MOST.research + MOST.writes + MOST.forms + MAX_HARVESTS + MAX_CHATS;
+export const MAX_AGENTS = MOST.research + MOST.writes + MOST.forms + MAX_HARVESTS + MAX_CHATS + MAX_MAILS;
 export const RESEARCH_STAGES = ["NEW", "CHECKED", "SCORED", "NEEDS_CHANNEL"] as const;
 
 const port = Number(process.env["CRM_PORT"] ?? 8792);
@@ -79,6 +87,7 @@ export const TWENTY = new TwentyClient();
 export const COMMON_PROMPT = await readFile(new URL("common.md", PROMPT_DIR), "utf8");
 export const HARVEST_PROMPT = await readFile(new URL("harvest.md", PROMPT_DIR), "utf8");
 export const SUPERVISOR_PROMPT = await readFile(new URL("supervisor.md", PROMPT_DIR), "utf8");
+export const MAIL_PROMPT = await readFile(new URL("mail-reader.md", PROMPT_DIR), "utf8");
 export const FORM_PROMPT = await readFile(new URL("outreach-form.md", PROMPT_DIR), "utf8");
 export const WRITE_COMMON = await readFile(new URL("outreach-write-common.md", PROMPT_DIR), "utf8");
 export const WRITE_WRITER = await readFile(new URL("outreach-write-writer.md", PROMPT_DIR), "utf8");

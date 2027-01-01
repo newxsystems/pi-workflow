@@ -80,6 +80,12 @@ services:
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
       TELEGRAM_ALLOW: ${TELEGRAM_ALLOW:-}
       TELEGRAM_HOME: ${TELEGRAM_HOME:-}
+      # Our mailbox (docs/guides/crm-mail.md); without NIGHTMAIL_API_KEY nobody reads it. With it all of these and Telegram are needed.
+      TELEGRAM_MAIL_HOME: ${TELEGRAM_MAIL_HOME:-}
+      NIGHTMAIL_API_KEY: ${NIGHTMAIL_API_KEY:-}
+      NIGHTMAIL_INBOX: ${NIGHTMAIL_INBOX:-}
+      NIGHTMAIL_WEBHOOK_SECRET: ${NIGHTMAIL_WEBHOOK_SECRET:-}
+      TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
     networks:
       - dokploy-network
 
