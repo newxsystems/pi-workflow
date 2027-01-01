@@ -32,6 +32,7 @@ import { snapshotRemovalText } from "./engine/snapshots.ts";
 import type { Measured, SettingChange, SettingMeasure, SettingRow } from "./engine/setting-changes.ts";
 import type { SnapshotList, SnapshotPruneReport } from "./host/snapshot-retention.ts";
 import { pullMcp } from "./host/mcp/pull.ts";
+import { shownStatus } from "./engine/runs.ts";
 import { loginMcp, logoutMcp, statusMcp } from "./host/mcp/login.ts";
 import type { WorkflowEvent } from "./engine/events.ts";
 import { errorText } from "./engine/bounds.ts";
@@ -1064,7 +1065,7 @@ function schedulesText(answer: { schedules: ScheduleRow[] }): string {
 
 function runLine(run: ListResult["runs"][number]): string {
   const error = run.error === undefined ? "" : ` error=${safe(run.error)}`;
-  return `${safe(run.id)} ${safe(run.status)}${pausedText(run.paused)} created=${isoTime(run.startedAt)} ${safe(run.workflow)}@${safe(run.version)} key=${safe(run.startKey)}${error}`;
+  return `${safe(run.id)} ${safe(shownStatus(run))}${pausedText(run.paused)} created=${isoTime(run.startedAt)} ${safe(run.workflow)}@${safe(run.version)} key=${safe(run.startKey)}${error}`;
 }
 
 function showText(execution: Execution, sessions: SessionsResult): string {
@@ -1139,7 +1140,7 @@ function printRun(
   const total = costs.get(run.id);
   const cost = total === undefined ? "" : ` tokens=${total.tokens} cost=${total.cost}`;
   lines.push(
-    `${indent}${safe(run.workflow)}@${safe(run.version)} run=${safe(run.id)} ${safe(run.status)}${pausedText(run.paused)} ` +
+    `${indent}${safe(run.workflow)}@${safe(run.version)} run=${safe(run.id)} ${safe(shownStatus(run))}${pausedText(run.paused)} ` +
       `key=${safe(run.startKey)} trigger=${trigger} created=${isoTime(run.createdAt)} ` +
       `ended=${isoTime(run.endedAt)} duration=${duration}${cost}`,
   );

@@ -18,7 +18,7 @@ import { findWorkflow } from "../engine/find-workflow.ts";
 import { tagProblem } from "../engine/tags.ts";
 import type { PauseResult } from "../engine/pause-runs.ts";
 import type { SettingResult } from "../engine/setting-changes.ts";
-import type { RunId, RunStatus } from "../engine/runs.ts";
+import type { RunId, RunStatus, ShownStatus } from "../engine/runs.ts";
 import { BadFilter, IndexUnavailable, type ExecutionQuery, type SessionGroupsQuery, type SummaryQuery, type SessionQuery, type TriggerKind } from "../index/search.ts";
 import { constantTimeTextEqual } from "../triggers/compare.ts";
 import { withTimeLimit } from "../triggers/timeout.ts";
@@ -1430,6 +1430,11 @@ function isWorkflow(value: unknown): value is Workflow {
   );
 }
 
+/** The search knows idle runs too. */
+function isShownStatus(value: string): value is ShownStatus {
+  return value === "idle" || isRunStatus(value);
+}
+
 function isRunStatus(value: string): value is RunStatus {
   return (
     value === "running" ||
@@ -1510,7 +1515,7 @@ function executionQuery(url: URL): { value: ExecutionQuery } | { problem: string
     version = parsed;
   }
   const status = url.searchParams.get("status");
-  if (status !== null && !isRunStatus(status)) return { problem: `Invalid status: ${status}` };
+  if (status !== null && !isShownStatus(status)) return { problem: `Invalid status: ${status}` };
   let tags: Record<string, string> | undefined;
   for (const entry of url.searchParams.getAll("tag")) {
     const at = entry.indexOf("=");

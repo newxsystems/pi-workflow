@@ -1,7 +1,7 @@
 // The index file: its schema, one transaction per execution, and every search query with bound parameters.
 import { rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import type { RunStatus } from "../engine/runs.ts";
+import type { RunStatus, ShownStatus } from "../engine/runs.ts";
 import type { Trigger } from "../engine/run-doc.ts";
 import { tagProblem } from "../engine/tags.ts";
 import {
@@ -33,7 +33,7 @@ const DEFAULT_GROUP_LIMIT = 50;
 const GROUP_LIMIT_MAX = 100;
 const GROUP_SESSION_LIMIT = 100;
 
-const RUN_STATUSES: readonly RunStatus[] = ["running", "waiting", "completed", "failed", "cancelled"];
+const STATUSES: readonly ShownStatus[] = ["running", "waiting", "idle", "completed", "failed", "cancelled"];
 const TRIGGER_KINDS: readonly TriggerKind[] = ["manual", "webhook", "schedule", "retry", "branch"];
 
 type Param = number | string | null;
@@ -44,7 +44,7 @@ export type IndexExecution = {
   id: number;
   workflow: string;
   version: number;
-  status: RunStatus;
+  status: ShownStatus;
   pausedAt: number | null;
   startKey: string;
   trigger: Trigger;
@@ -491,7 +491,7 @@ export class IndexDb {
       params.push(query.version);
     }
     if (query.status !== undefined) {
-      if (!RUN_STATUSES.includes(query.status)) throw new BadFilter(`Invalid status: ${String(query.status)}`);
+      if (!STATUSES.includes(query.status)) throw new BadFilter(`Invalid status: ${String(query.status)}`);
       conditions.push("e.status = ?");
       params.push(query.status);
     }
@@ -758,8 +758,9 @@ export class IndexDb {
     const { where, params } = createdWithin(query);
     const groupOf = "s.agent, s.model_provider, s.model_id, s.thinking";
     const ownStep = "o.kind IN ('agent', 'subagent') AND o.reused_from IS NULL";
+    // The + keeps SQLite from looking steps up by session name, which thousands of runs share: that took minutes, not milliseconds.
     const begun = "SELECT x.run_id, x.session, x.agent, x.model_provider, x.model_id, x.thinking, x.tokens, x.cost, " +
-      `MIN(o.started_at) AS created FROM sessions x JOIN operations o ON o.run_id = x.run_id AND o.session = x.session ` +
+      `MIN(o.started_at) AS created FROM sessions x JOIN operations o ON o.run_id = x.run_id AND +o.session = x.session ` +
       `WHERE ${ownStep} GROUP BY x.conversation_id`;
     const chosen = `(SELECT * FROM (${begun})${where}) s`;
     const byGroup = new Map<string, AgentSummaryRow>();
@@ -782,7 +783,7 @@ export class IndexDb {
     }
     const steps = this.#db.prepare(
       `SELECT ${groupOf}, o.status, COUNT(*) AS n, AVG(o.ended_at - o.started_at) AS average FROM ${chosen} ` +
-        "JOIN operations o ON o.run_id = s.run_id AND o.session = s.session " +
+        "JOIN operations o ON o.run_id = s.run_id AND +o.session = s.session " +
         `WHERE ${ownStep} GROUP BY ${groupOf}, o.status`,
     ).all(...params);
     for (const row of steps) {
@@ -849,7 +850,7 @@ function createdWithin(query: SummaryQuery): { where: string; params: Param[] } 
 
 /** The counts of one workflow or of the whole index, with every status present. */
 export function emptyStatusCounts(): StatusCounts {
-  return { running: 0, waiting: 0, completed: 0, failed: 0, cancelled: 0 };
+  return { running: 0, waiting: 0, idle: 0, completed: 0, failed: 0, cancelled: 0 };
 }
 
 function openFile(path: string): DatabaseSync {
@@ -948,8 +949,8 @@ function sessionStateAt(text: string): SessionState {
   return "done";
 }
 
-function statusAt(text: string): RunStatus | undefined {
-  for (const status of RUN_STATUSES) if (status === text) return status;
+function statusAt(text: string): ShownStatus | undefined {
+  for (const status of STATUSES) if (status === text) return status;
   return undefined;
 }
 

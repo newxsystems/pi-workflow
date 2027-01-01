@@ -66,6 +66,10 @@ try {
   const { id } = await host.runs.start(talk, "talk", { text: "hello", idleMs: 60_000 });
   await rests(id, 1);
 
+  // 0. What waits only for a person is shown as idle, in the lists and in the search.
+  equal("the run at rest", await shown(id), ["waiting", true, true]);
+  await until("the search to know", async () => (await host.search.executions({ status: "idle" })).executions.length === 1);
+
   // 1. A reply goes to the run that waits for it, also after a restart, and the answer goes to the new message.
   await host.close();
   host = await open();
@@ -76,8 +80,10 @@ try {
 
   // 2. Replies at the same moment, all to the first message: one wakes the run, the others go along or join its agent.
   holdModel = true;
+  const idleBefore = (await shown(id))[1];
   const burst = await Promise.all(["a", "b", "c", "d"].map((text) => reply(text, 1)));
   equal("the runs of the burst", [...new Set(burst.map((one) => ("id" in one ? one.id : one.result)))], [id]);
+  equal("idle before and during work", [idleBefore, (await shown(id))[1]], [true, false]);
   holdModel = false;
   await rests(id, undefined);
   const said = (await transcript(id)).join("\n");
@@ -156,6 +162,12 @@ async function rests(id: RunId, messages: number | undefined): Promise<void> {
     await delay(150);
     return waits && (messages === undefined || sent.length === messages) && steps === (await transcript(id)).length;
   });
+}
+
+/** The status of a run, and whether it is idle: alone and in its execution. */
+async function shown(id: RunId): Promise<[string | undefined, boolean | undefined, boolean | undefined]> {
+  const run = await host.runs.get(id);
+  return [run?.status, run?.idle, (await host.runs.execution(id))?.runs[0]?.idle];
 }
 
 /** What the run's agent was told. */

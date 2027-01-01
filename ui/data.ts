@@ -13,13 +13,15 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 export type RunStatus = "running" | "waiting" | "completed" | "failed" | "cancelled";
+/** `idle`: a waiting run that only the next message of a person wakes up. */
+export type ShownStatus = RunStatus | "idle";
 export type TriggerKind = "manual" | "webhook" | "schedule" | "retry" | "branch";
 
 export type ExecutionRow = {
   id: number;
   workflow: string;
   version: number;
-  status: RunStatus;
+  status: ShownStatus;
   /** When the pause in force started, or null. */
   pausedAt: number | null;
   startKey: string;
@@ -59,7 +61,7 @@ export type SessionGroupRow = {
   id: number;
   workflow: string;
   version: number;
-  status: RunStatus;
+  status: ShownStatus;
   /** When the pause in force started, or null. */
   pausedAt: number | null;
   startKey: string;
@@ -162,6 +164,7 @@ export type ExecutionRun = {
   createdAt: number;
   endedAt: number | null;
   status: RunStatus;
+  idle: boolean;
   paused: { at: number; by: string | null } | null;
   error: string | null;
   retriedBy: number | null;

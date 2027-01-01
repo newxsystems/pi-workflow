@@ -152,7 +152,7 @@ function RunNode({
         {run.endedAt !== null && <span className="quiet">ended {new Date(run.endedAt).toLocaleString()}</span>}
       </div>
       {run.parentKey !== null && <div className="quiet">child for “{run.parentKey}”</div>}
-      {waiting.length > 0 && (
+      {waiting.length > 0 && !run.idle && (
         <div className="waiting">
           waiting for {waiting.map((operation) => `“${operation.key}”`).join(", ")}
         </div>
@@ -236,8 +236,9 @@ function firstLine(text: string): string {
   return text.split("\n").find((line) => line.trim()) ?? text;
 }
 
-/** A run is waiting only when one of its own waits or sleeps is open; otherwise it is working. */
+/** A run is idle when only a person's next message wakes it up, and waiting only when one of its own waits or sleeps is open; otherwise it is working. */
 function runDisplayStatus(run: ExecutionRun): string {
+  if (run.idle) return "idle";
   if (run.status !== "waiting") return run.status;
   const open = run.operations.some(
     (operation) =>

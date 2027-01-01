@@ -2,7 +2,7 @@
 import type { JsonValue } from "@earendil-works/chord/json";
 import { contentText, type Message } from "@earendil-works/pi-ai";
 import type { AgentSummaryRow, SummaryRow } from "../index/search.ts";
-import type { ExecutionOperation, ExecutionRun, RunInfo, SessionInfo } from "./runs.ts";
+import { shownStatus, type ExecutionOperation, type ExecutionRun, type RunInfo, type SessionInfo } from "./runs.ts";
 import type { Measured, SettingChange, SettingMeasure, SettingRow } from "./setting-changes.ts";
 
 const MAX_RESULT = 30_000;
@@ -36,7 +36,7 @@ export function runLine(run: RunInfo): string {
   return JSON.stringify({
     run: run.id,
     workflow: `${run.workflow}@${run.version}`,
-    status: run.status,
+    status: shownStatus(run),
     paused: run.paused === null ? undefined : true,
     key: clip(run.startKey, 200),
     started: time(run.startedAt),
@@ -61,7 +61,7 @@ export function executionText(info: RunInfo, runs: readonly ExecutionRun[], sess
 
 function runLines(run: ExecutionRun, shown: number): string[] {
   const parent = run.parentKey === null ? "" : `, child "${run.parentKey}" of run ${run.parentRunId}`;
-  const lines = [`operations of run ${run.id} (${run.workflow}@${run.version}, ${run.status}${parent}):`];
+  const lines = [`operations of run ${run.id} (${run.workflow}@${run.version}, ${shownStatus(run)}${parent}):`];
   const hidden = run.operations.length - shown;
   if (hidden > 0) lines.push(`(${hidden} earlier operations left out)`);
   lines.push(...run.operations.slice(-shown).map(operationLine));

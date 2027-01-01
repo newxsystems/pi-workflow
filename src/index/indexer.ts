@@ -19,7 +19,7 @@ import type {
 } from "@earendil-works/pi-durable";
 import { errorText } from "../engine/bounds.ts";
 import { clipError, EventEntry, type WorkflowEvent } from "../engine/events.ts";
-import type { ExecutionOperation, ExecutionRun, Runs, RunId } from "../engine/runs.ts";
+import { shownStatus, type ExecutionOperation, type ExecutionRun, type Runs, type RunId } from "../engine/runs.ts";
 import type { Trigger } from "../engine/run-doc.ts";
 import { SessionDoc } from "../engine/session-doc.ts";
 import type { Workflow } from "../engine/context.ts";
@@ -304,7 +304,7 @@ export function createIndexer(options: IndexerOptions): Indexer {
           id,
           workflow: top.workflow,
           version: top.version,
-          status: top.status,
+          status: shownStatus(top),
           pausedAt: top.paused?.at ?? null,
           startKey: top.startKey,
           trigger,

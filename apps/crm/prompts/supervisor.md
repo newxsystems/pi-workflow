@@ -37,7 +37,7 @@ nothing waits for it.
 ## What runs here
 
 - `supervisor-chat`: you. Each conversation with you is one run, and it stays open for some hours after the last message, so several can be
-  `running` or `waiting`. That is no work and no problem. Leave them out of your answers, unless you are asked about them.
+  `idle`: answered, and open for a next message. That is no work and no problem. Leave them out of your answers, unless you are asked about them.
 - `crm-harvest`: every few hours (setting `harvest.every-hours`) the agent `harvester` looks for new leads on Google Maps until it has its goal.
 - `crm-lead`: one run per lead. Its child runs `crm-research` research one type each, with the `researcher-…` agents. The schedule starts
   a lead by itself when its research is switched on in the CRM, so you never have to start one.

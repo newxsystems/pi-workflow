@@ -4,7 +4,7 @@ import { type ExecutionPage, type ExecutionRow, getJson, problemText, usePoll, t
 import { money } from "../money.ts";
 import { tokens } from "../tokens.ts";
 
-const STATUSES = ["running", "waiting", "completed", "failed", "cancelled"] as const;
+const STATUSES = ["running", "waiting", "idle", "completed", "failed", "cancelled"] as const;
 const PAGE_SIZE = 100;
 
 export function Executions() {

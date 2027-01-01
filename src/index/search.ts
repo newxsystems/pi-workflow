@@ -1,6 +1,6 @@
 // The public shape of search: its queries, rows and answers, and the two reasons a search cannot answer.
 import type { ModelRef } from "@earendil-works/pi-durable";
-import type { RunStatus } from "../engine/runs.ts";
+import type { ShownStatus } from "../engine/runs.ts";
 import type { Trigger } from "../engine/run-doc.ts";
 
 export type TriggerKind = Trigger["kind"];
@@ -9,7 +9,7 @@ export type TriggerKind = Trigger["kind"];
 export type ExecutionQuery = {
   workflow?: string;
   version?: number;
-  status?: RunStatus;
+  status?: ShownStatus;
   /** Only executions that are paused, or only ones that are not. */
   paused?: boolean;
   /** Every pair must match a tag of the top-level run. */
@@ -27,7 +27,7 @@ export type ExecutionRow = {
   id: number;
   workflow: string;
   version: number;
-  status: RunStatus;
+  status: ShownStatus;
   /** When the pause in force started, or null. */
   pausedAt: number | null;
   startKey: string;
@@ -119,7 +119,7 @@ export type SessionGroupRow = {
   id: number;
   workflow: string;
   version: number;
-  status: RunStatus;
+  status: ShownStatus;
   /** When the pause in force started, or null. */
   pausedAt: number | null;
   startKey: string;
@@ -144,7 +144,7 @@ export type SessionGroupsPage = { groups: SessionGroupRow[]; cursor?: string; pe
 
 export type SummaryQuery = { since?: number; until?: number };
 
-export type StatusCounts = Record<RunStatus, number>;
+export type StatusCounts = Record<ShownStatus, number>;
 
 export type SummaryRow = {
   workflow: string;

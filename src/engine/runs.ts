@@ -53,6 +53,13 @@ import { emptyInbox, EventInbox, EventSignal, type WaitTaskInput } from "./waits
 
 export type RunStatus = "running" | "waiting" | "completed" | "failed" | "cancelled";
 
+/** What people and agents are shown: `idle` is a waiting run that only the next message of a person wakes up (ME3). */
+export type ShownStatus = RunStatus | "idle";
+
+export function shownStatus(run: { status: RunStatus; idle: boolean }): ShownStatus {
+  return run.idle ? "idle" : run.status;
+}
+
 /** A run is one Durable task. */
 export type RunId = TaskId;
 
@@ -69,6 +76,8 @@ export type RunInfo = {
   status: RunStatus;
   /** Set while the execution is paused; a paused run that has not ended keeps its status. */
   paused: PauseInfo | null;
+  /** All it waits for is the next message of a person. Its status is `waiting`. */
+  idle: boolean;
   input: JsonValue;
   result?: JsonValue;
   error?: string;
@@ -173,6 +182,8 @@ export type ExecutionRun = {
   createdAt: number;
   endedAt: number | null;
   status: RunStatus;
+  /** All it waits for is the next message of a person. Its status is `waiting`. */
+  idle: boolean;
   /** Set while the execution is paused and this run has not ended. */
   paused: PauseInfo | null;
   error: string | null;
@@ -573,9 +584,36 @@ export function createRuns(options: RunsOptions): Runs {
   const pauseOf = async (executionId: RunId): Promise<PauseInfo | null> =>
     pauseInfo(await harness.snapshot(ExecutionPause, String(executionId), BACKGROUND_CONTEXT));
 
-  /** Run records do not say that they are paused; an ended run never is. */
-  const withPause = async (info: RunInfo): Promise<RunInfo> =>
-    hasEnded(info.status) ? info : { ...info, paused: await pauseOf(info.id) };
+  /** Whether the next message of a person is all that this run waits for. */
+  const isIdle = async (record: AnyTaskRecord, doc: Readonly<RunDocState> | undefined): Promise<boolean> => {
+    if (statusOf(record) !== "waiting" || doc === undefined) return false;
+    const awaited = new Set<string>();
+    for (const session of Object.values(doc.sessions)) {
+      const key = (await harness.snapshot(SessionDoc, session, BACKGROUND_CONTEXT))?.listens?.key ?? null;
+      if (key !== null) awaited.add(key);
+    }
+    if (awaited.size === 0) return false;
+    if (Object.values(doc.steps).some(({ status }) => status !== "done" && status !== "failed")) return false;
+    // Outcomes that the run has taken are in `order`, so few tasks are left to look at.
+    const taken = new Set(doc.order);
+    let waits = false;
+    for (const [key, op] of Object.entries(doc.ops)) {
+      if (taken.has(key)) continue;
+      const task = await harness.getTask(op.taskId, BACKGROUND_CONTEXT);
+      if (task === undefined || task.state.status === "terminal") continue;
+      if (!awaited.has(key)) return false;
+      waits = true;
+    }
+    return waits;
+  };
+
+  /** Run records do not say that they are paused or idle; an ended run never is. */
+  const withState = async (record: AnyTaskRecord): Promise<RunInfo> => {
+    const info = runInfo(record);
+    if (hasEnded(info.status)) return info;
+    const doc = await harness.snapshot(RunDoc, record.conversationId, String(record.id), BACKGROUND_CONTEXT);
+    return { ...info, paused: await pauseOf(info.id), idle: await isIdle(record, doc) };
+  };
 
   return {
     async start(workflow, key, input, startOptions) {
@@ -727,7 +765,7 @@ export function createRuns(options: RunsOptions): Runs {
     async get(id) {
       const record = await harness.getTask(id, BACKGROUND_CONTEXT);
       if (record === undefined || !isRunRecord(record)) return undefined;
-      return withPause(runInfo(record));
+      return withState(record);
     },
 
     async list(query = {}) {
@@ -737,7 +775,7 @@ export function createRuns(options: RunsOptions): Runs {
       if (after !== undefined && !Number.isFinite(after)) throw new Error(`Invalid list cursor: ${query.cursor}`);
       const kinds = listKinds(options.workflows, query.workflow);
       if (kinds.length === 0) return { runs: [] };
-      const perKind: RunInfo[][] = [];
+      const perKind: AnyTaskRecord[][] = [];
       for (const kind of kinds) {
         perKind.push(await scanKind(storage, kind, limit + 1, after, query.status));
       }
@@ -745,7 +783,7 @@ export function createRuns(options: RunsOptions): Runs {
       const runs = all.slice(0, limit);
       const last = runs.at(-1);
       return {
-        runs: await Promise.all(runs.map(withPause)),
+        runs: await Promise.all(runs.map(withState)),
         ...(all.length > limit && last !== undefined ? { cursor: String(last.id) } : {}),
       };
     },
@@ -800,7 +838,7 @@ export function createRuns(options: RunsOptions): Runs {
         }
         nodes.set(
           record.id,
-          executionRun(record, doc, opTasks, subagents, reminders?.reminders ?? {}, snapshots, retriedBy, paused),
+          executionRun(record, doc, opTasks, subagents, reminders?.reminders ?? {}, snapshots, retriedBy, paused, await isIdle(record, doc)),
         );
       }
       const roots: ExecutionRun[] = [];
@@ -1066,6 +1104,7 @@ function runInfo(record: AnyTaskRecord): RunInfo {
     startKey: input.startKey,
     status,
     paused: null,
+    idle: false,
     input: structuredClone(input.input),
     ...(status === "completed" && outcome?.status === "completed"
       ? { result: structuredClone(outcome.result) }
@@ -1096,17 +1135,16 @@ async function scanKind(
   need: number,
   after: number | undefined,
   status: RunStatus | undefined,
-): Promise<RunInfo[]> {
-  const found: RunInfo[] = [];
+): Promise<AnyTaskRecord[]> {
+  const found: AnyTaskRecord[] = [];
   let cursor: Cursor | undefined;
   while (found.length < need) {
     const page = await storage.scanTasks({ kind, order: "descending" }, 1_000, cursor, BACKGROUND_CONTEXT);
     for (const record of page.items) {
       if (after !== undefined && record.id >= after) continue;
       if (!isRunRecord(record)) continue;
-      const info = runInfo(record);
-      if (status !== undefined && info.status !== status) continue;
-      found.push(info);
+      if (status !== undefined && statusOf(record) !== status) continue;
+      found.push(record);
       if (found.length >= need) break;
     }
     cursor = page.next;
@@ -1138,6 +1176,7 @@ function executionRun(
   snapshots: SnapshotRecordState,
   retriedBy: RunId | null,
   paused: PauseInfo | null,
+  idle: boolean,
 ): ExecutionRun {
   const status = statusOf(record);
   return {
@@ -1153,6 +1192,7 @@ function executionRun(
     createdAt: doc.createdAt,
     endedAt: record.endedAt ?? doc.endedAt,
     status,
+    idle,
     paused: hasEnded(status) ? null : paused,
     error: runError(record) ?? doc.error,
     retriedBy,

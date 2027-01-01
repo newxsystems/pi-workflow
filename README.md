@@ -354,7 +354,7 @@ for (let n = 1; ; n++) {
 }
 ```
 
-A reply after the run has ended starts a new run, as in the table. Its copy keeps the session ID that the provider knows, so the provider can use
+While it waits only for a next message, the run is shown as `idle`. A reply after the run has ended starts a new run, as in the table. Its copy keeps the session ID that the provider knows, so the provider can use
 what it has cached. A run has at most 2,000 operations, so end such a loop after some number of messages. See example 30.
 
 An agent sees nothing of Telegram itself, so `message.text`, and every reply that joins it at work, is the message with its details:

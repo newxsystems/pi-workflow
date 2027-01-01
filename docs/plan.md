@@ -384,6 +384,8 @@ session keeps the provider's session ID for its cache.
 
 **8. ME2 Seen** — `docs/tasks/me2-seen.md`. The Telegram bot reacts with 👀 to a message it has taken.
 
+**9. ME3 Idle** — `docs/tasks/me3-idle.md`. A run that waits only for the next message of a person is shown as `idle`.
+
 ### M7 Port `crm-research`
 
 It acts on a real system (CRM rows). It starts only after the owner says so, and runs against test data first.
