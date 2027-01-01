@@ -49,3 +49,29 @@ pnpm-lock.yaml
 tsconfig.json
 .dockerignore
 ```
+
+## Google Calendar
+
+`apps/personal` bundles `@cocal/google-calendar-mcp` as a host MCP server (deferred under `codemode`). Setup is one-time:
+
+1. In [Google Cloud Console](https://console.cloud.google.com), create or select a project and enable **Google Calendar API**.
+2. Configure **OAuth consent screen** (External, add your email as a test user, scopes `.../auth/calendar` and `.../auth/calendar.events`).
+   - To avoid weekly token expiry, click **Publish App** (Production) on the Audience / OAuth consent screen. You don't need Google verification for personal use — click **Advanced → Continue** once when signing in.
+3. Under **Credentials → Create Credentials → OAuth client ID**, pick **Desktop app**, and download the JSON file as `google-calendar-oauth.keys.json`.
+4. Sign in once from your local machine (with a browser) to generate the token file:
+
+   ```sh
+   GOOGLE_OAUTH_CREDENTIALS=./google-calendar-oauth.keys.json \
+   GOOGLE_CALENDAR_MCP_TOKEN_PATH=./google-calendar-tokens.json \
+   node node_modules/@cocal/google-calendar-mcp/build/index.js auth
+   ```
+
+5. Copy both files into your Dokploy `personal` container's `/app/data/` volume (must be writable for token refresh):
+
+   ```sh
+   docker cp ./google-calendar-oauth.keys.json <personal-container>:/app/data/google-calendar-oauth.keys.json
+   docker cp ./google-calendar-tokens.json <personal-container>:/app/data/google-calendar-tokens.json
+   ```
+
+   (Locally, place both files in `data/google-calendar-oauth.keys.json` and `data/google-calendar-tokens.json`, or set `GOOGLE_OAUTH_CREDENTIALS` and `GOOGLE_CALENDAR_MCP_TOKEN_PATH`.)
+

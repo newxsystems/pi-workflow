@@ -45,6 +45,9 @@ services:
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
       TELEGRAM_ALLOW: ${TELEGRAM_ALLOW:-}
       TELEGRAM_HOME: ${TELEGRAM_HOME:-}
+      # Google Calendar MCP (docs/guides/personal.md); defaults live in personal_data so refreshed tokens persist.
+      GOOGLE_OAUTH_CREDENTIALS: ${GOOGLE_OAUTH_CREDENTIALS:-/app/data/google-calendar-oauth.keys.json}
+      GOOGLE_CALENDAR_MCP_TOKEN_PATH: ${GOOGLE_CALENDAR_MCP_TOKEN_PATH:-/app/data/google-calendar-tokens.json}
     networks:
       - dokploy-network
 

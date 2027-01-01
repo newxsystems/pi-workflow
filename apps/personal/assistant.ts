@@ -137,11 +137,13 @@ export function assistant(): Assistant {
       bot.sendMessage, bot.ask,
     ],
     environmentTools: ["read", "write", "edit", "bash"],
+    mcp: { google_calendar: "*" },
     // Only what reads: a page calls these without the agent.
     miniAppTools: [
       manageTools.listWorkflows, manageTools.listRuns, manageTools.readRun, manageTools.readSession,
       manageTools.listSchedules, manageTools.listSettings, manageTools.measureSetting, manageTools.measureWork,
     ],
+    reminders: true,
     maxTurns: assistantTurns,
   });
 

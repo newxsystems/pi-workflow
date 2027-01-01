@@ -5,6 +5,7 @@ import { defineApp, dockerEnvironment } from "../../src/index.ts";
 import { webUi } from "../../ui/index.ts";
 import { assistant } from "./assistant.ts";
 import { DATABASE, MAX_AGENTS, MODELS, PORT, WORKSPACE_IMAGE } from "./config.ts";
+import { MCP } from "./mcp.ts";
 import { assistantModel, SETTINGS } from "./settings.ts";
 
 const { workflows, agents, webhooks } = assistant();
@@ -30,6 +31,7 @@ export default defineApp({
   schedules: [],
   settings: SETTINGS,
   webhooks: [...webhooks],
+  mcp: MCP,
   codemode: {},
   models: MODELS,
   defaultModel: assistantModel,
