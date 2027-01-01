@@ -38,6 +38,7 @@ import { FinishExtensions } from "../engine/finish-tools.ts";
 import { OpenSteps } from "../engine/open-steps.ts";
 import { ReminderExtension } from "../engine/reminder-tools.ts";
 import { sessionEnd } from "../engine/continue-session.ts";
+import { miniAppStore, type MiniApps } from "../engine/mini-app.ts";
 import { createRuns, type Runs, type RunId } from "../engine/runs.ts";
 import type { SnapshotOptions, SnapshotStore } from "../engine/snapshots.ts";
 import { DatabaseId } from "../index/database-id.ts";
@@ -139,6 +140,8 @@ export type Host = {
     limit: number,
     context: Context,
   ): Promise<Page<EntryRecord, Cursor>>;
+  /** The pages that agents wrote for people, for the connection that shows them. */
+  miniApps: MiniApps;
   /** Every container and volume of one database, for `workspaces` and `GET /workspaces`. */
   workspaces(): Promise<WorkspaceInfo[]>;
   /** Removes every workspace of an execution, refused while that execution lives. */
@@ -379,6 +382,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
     const definitions = new Map<string, ScheduleDefinition>();
     for (const schedule of schedules) definitions.set(schedule.name, schedule);
     const scheduleControl = createSchedules({ harness: openHarness, definitions, now });
+    const miniApps = miniAppStore(openHarness, agents);
     installAgentHost(hostId, {
       definitions: agents,
       defaultModel: options.defaultModel,
@@ -392,6 +396,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
       schedules: scheduleControl,
       search: index.search,
       workflows: options.workflows,
+      miniApps,
       finishes,
       ...(snapshots === undefined ? {} : { snapshots }),
       ...(mcpRuntime === undefined ? {} : { mcp: mcpRuntime.agentMcp }),
@@ -449,6 +454,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
       settings: openedSettings,
       search: index.search,
       workflows: options.workflows,
+      miniApps,
       async session(conversationId) {
         return openHarness.snapshot(SessionDoc, conversationId, BACKGROUND_CONTEXT);
       },

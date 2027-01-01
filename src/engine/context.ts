@@ -37,6 +37,8 @@ export type SendOptions = StepOptions & {
   session?: string;
   /** Files of an environment of this run, posted after the text in a step of their own, `<key>:files`. */
   files?: { from: EnvironmentReference; paths: readonly string[] };
+  /** A page that the message opens with a button. It is stored first, in a step of its own, `<key>:app`. */
+  miniApp?: { from: EnvironmentReference; path: string; title: string };
 };
 
 /** Options of `ctx.ask`. */
@@ -91,6 +93,8 @@ export type AgentOptions<S extends Schema> = {
    * accepted, and the agent is told why.
    */
   files?: string;
+  /** The name of an answer field of the schema `MiniApp`, a page in the step's environment; checked like `files`. */
+  miniApp?: string;
   /** The run calls `ctx.nextMessage` for this session after the step, so a reply that comes in between is kept for it. */
   listens?: boolean;
   /** Limit of this agent step; the default is one hour. */

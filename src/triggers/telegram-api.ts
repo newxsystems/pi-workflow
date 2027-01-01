@@ -19,6 +19,8 @@ export type TelegramApi = {
   botId(): string;
   /** The bot's name as people mention it, without the @. Asked for once. */
   username(): Promise<string>;
+  /** Whether BotFather knows the address of the bot's mini apps. Asked for until it does. */
+  hasMainApp(): Promise<boolean>;
   call(method: string, params: JsonRecord, signal?: AbortSignal): Promise<JsonRecord>;
   /** Calls a method with files, each under the name of its form field. */
   upload(method: string, params: JsonRecord, files: ReadonlyMap<string, OutgoingFile>, signal?: AbortSignal): Promise<JsonValue>;
@@ -82,6 +84,7 @@ export function telegramApi(server: string, readToken: () => string | undefined)
     asRecord(await send(method, params, undefined, signal)) ?? {};
 
   let name: string | undefined;
+  let mainApp = false;
   return {
     botId: () => token().split(":")[0] ?? "",
     async username() {
@@ -91,6 +94,10 @@ export function telegramApi(server: string, readToken: () => string | undefined)
         name = found;
       }
       return name;
+    },
+    async hasMainApp() {
+      mainApp ||= (await call("getMe", {}))["has_main_web_app"] === true;
+      return mainApp;
     },
     call,
     upload: send,

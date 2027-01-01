@@ -22,6 +22,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import { answerFilesProblem } from "./answer-files.ts";
+import { miniAppProblem } from "./mini-app.ts";
 import { boundValue, toJsonValue } from "./bounds.ts";
 import { ASK_TOOL, hasOpenQuestions, stepQuestions } from "./questions.ts";
 import { schemaProblem } from "./schema.ts";
@@ -51,6 +52,8 @@ export type AnswerDocState = {
   schema: JsonValue | null;
   /** The field of the answer that lists files to send, when the step names one. */
   files?: string;
+  /** The field of the answer that names a mini app. */
+  miniApp?: string;
   /** How many chances failed, whether a refused finish or a run that ended without an answer. */
   failures: number;
   /** Tool calls already counted: a replayed call after a crash must not count a second time. */
@@ -285,6 +288,17 @@ function containsRef(value: JsonValue): boolean {
   return Object.values(value).some(containsRef);
 }
 
+/** Why what the answer wants to send, files or a mini app, cannot be sent. */
+async function sendProblem(
+  answer: JsonValue,
+  { files, miniApp }: Readonly<AnswerDocState>,
+  api: ToolExecutionApi,
+  context: Context,
+): Promise<string | undefined> {
+  return (files === undefined ? undefined : await answerFilesProblem(answer, files, api.env, context)) ??
+    (miniApp === undefined ? undefined : await miniAppProblem(answer, miniApp, api.env, context));
+}
+
 /** The finish tool of one step schema: its value is that schema, and the answer is stored as the model sent it. */
 export function finishTool(schema: JsonValue, hash: string): ToolRegistration {
   const parameters = finishParameters(schema, `https://json-schema.invalid/wf-finish-${hash}.json`);
@@ -316,9 +330,7 @@ export function finishTool(schema: JsonValue, hash: string): ToolRegistration {
       if (value === undefined) return answerResult("The finish call carried no value; call finish with one.", true);
       const checked = finishValue(stored, value);
       const answer = "problem" in checked ? null : checked.value;
-      const unusable = "problem" in checked
-        ? checked.problem
-        : doc.files === undefined ? undefined : await answerFilesProblem(answer, doc.files, api.env, context);
+      const unusable = "problem" in checked ? checked.problem : await sendProblem(answer, doc, api, context);
       if (unusable !== undefined) {
         const { abandoned } = await refuseAnswer(api, unusable, context);
         const text = `Your answer was not usable: ${unusable}.`;

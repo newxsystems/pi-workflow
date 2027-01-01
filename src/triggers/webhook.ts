@@ -1,6 +1,7 @@
 // Webhook definitions: a path, a verifier that reads the raw request, and a handler that names an action.
 import { createHmac } from "node:crypto";
 import type { JsonValue } from "@earendil-works/chord/json";
+import type { MiniApps } from "../engine/mini-app.ts";
 import type { Workflow } from "../engine/context.ts";
 import type { Reply, ReplyResult } from "../engine/replies.ts";
 import { constantTimeEqual, constantTimeTextEqual } from "./compare.ts";
@@ -24,7 +25,7 @@ export type WebhookReporter = (error: unknown) => void;
 /** Whether a request is genuine. It runs before the body is parsed. */
 export type WebhookVerify = (request: WebhookRequest, report: WebhookReporter) => boolean | Promise<boolean>;
 
-/** What a handler decides: start a run, deliver an event or a person's reply, or ignore the request. */
+/** What a handler decides: start a run, deliver an event or a person's reply, answer itself, or ignore the request. */
 export type WebhookAction =
   | {
       readonly kind: "start";
@@ -48,13 +49,22 @@ export type WebhookAction =
       /** Called after the reply was taken and answered, to tell the person's app. */
       readonly done?: (result: ReplyResult) => Promise<void>;
     } & Reply)
+  /** Answers the request with this, for a path that serves a page. */
+  | {
+      readonly kind: "answer";
+      readonly status: number;
+      readonly headers: Readonly<Record<string, string>>;
+      readonly body: string;
+    }
   | { readonly kind: "ignore" };
 
-export type WebhookHandler = (request: WebhookCall) => WebhookAction | Promise<WebhookAction>;
+export type WebhookHandler = (request: WebhookCall, miniApps: MiniApps) => WebhookAction | Promise<WebhookAction>;
 
 /** One webhook: its path, how requests are verified, and what they do. */
 export type WebhookDefinition = {
   readonly path: string;
+  /** The path also serves a page: a GET without a body reaches the handler, with `null` as its JSON. */
+  readonly page?: true;
   readonly verify: WebhookVerify;
   readonly handle: WebhookHandler;
 };

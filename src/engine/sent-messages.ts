@@ -2,8 +2,8 @@
 import { defineDocFamily, type ConversationId, type TaskId, type Tx } from "@earendil-works/pi-durable";
 import type { Question } from "./questions.ts";
 
-/** A text for a person, with the answers they can pick when it is a question. */
-export type Outgoing = { text: string; choices?: readonly string[] };
+/** A text for a person, with the answers they can pick when it is a question, and the stored mini app it opens. */
+export type Outgoing = { text: string; choices?: readonly string[]; miniApp?: { readonly id: string; readonly title: string } };
 
 /** A file for a person: its name, and where its copy lies on the host while it is posted. */
 export type OutgoingFile = { name: string; path: string };

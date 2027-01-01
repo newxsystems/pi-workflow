@@ -1,7 +1,7 @@
 // The supervisor: an agent in a Telegram group that looks after this app's runs, schedules and settings.
 import { arr, obj, opt, str, type Static } from "@earendil-works/pi-schema";
 import {
-  defineAgent, defineWorkflow, manageTools, StepFailed, telegram, TelegramMessage,
+  defineAgent, defineWorkflow, manageTools, MiniApp, StepFailed, telegram, TelegramMessage,
   type AgentDefinition, type Telegram, type WebhookDefinition, type Workflow,
 } from "../../src/index.ts";
 import { CHAT_ENV, SUPERVISOR_PROMPT } from "./config.ts";
@@ -14,6 +14,7 @@ const Answer = obj({
     maxItems: 20,
     description: "Paths of files in /workspace to send along, such as a PDF, an image or a video; at most 50 MB each",
   })),
+  app: opt(MiniApp),
 });
 
 /** A run has a limited number of operations; a reply after this many messages goes on in a new run, with a copy of the session. */
@@ -44,7 +45,7 @@ export function supervisor(): Supervisor {
   const chat = defineWorkflow({
     name: "supervisor-chat",
     description: "One conversation with the supervisor in Telegram",
-    version: 3,
+    version: 4,
     input: TelegramMessage,
     // Only a message in Telegram starts one.
     peopleOnly: true,
@@ -64,6 +65,7 @@ export function supervisor(): Supervisor {
             prompt,
             schema: Answer,
             files: "files",
+            miniApp: "app",
             environment: CHAT_ENV,
             timeoutMs: limits.timeoutMs,
             listens: !last,
@@ -79,13 +81,19 @@ export function supervisor(): Supervisor {
             throw error;
           }
         }
-        const { text, files = [] } = answer;
+        const { text, files = [], app } = answer;
         try {
-          await ctx.send(`reply-${n}`, { via: bot, text, session: "chat", files: { from: CHAT_ENV, paths: files } });
+          await ctx.send(`reply-${n}`, {
+            via: bot, text, session: "chat",
+            files: { from: CHAT_ENV, paths: files },
+            ...(app === undefined ? {} : { miniApp: { from: CHAT_ENV, ...app } }),
+          });
         } catch (error) {
           if (!(error instanceof StepFailed)) throw error;
-          const problem = `I could not send ${files.length === 0 ? "my answer" : "everything"} (run ${ctx.runId}): ${error.message}`;
-          await ctx.send(`unsent-${n}`, { via: bot, text: problem.slice(0, 1_000), session: "chat" });
+          // The page is stored before the text goes out, so without it the person has not read the answer yet.
+          const unread = error.key === `reply-${n}:app` ? `${text}\n\n` : "";
+          const problem = `I could not send ${files.length === 0 && app === undefined ? "my answer" : "everything"} (run ${ctx.runId}): ${error.message}`;
+          await ctx.send(`unsent-${n}`, { via: bot, text: unread + problem.slice(0, 1_000), session: "chat" });
         }
         if (last) return { messages: n };
         const next = await ctx.nextMessage(`message-${n + 1}`, { session: "chat", timeoutMs: limits.idleMs });
@@ -121,7 +129,12 @@ export function supervisor(): Supervisor {
       findLeads, readLead, bot.sendMessage, bot.ask,
     ],
     environmentTools: ["read", "write", "edit", "bash"],
+    // Only what reads: a page calls these without the agent.
+    miniAppTools: [
+      manageTools.listRuns, manageTools.readRun, manageTools.readSession, manageTools.listSchedules, manageTools.listSettings,
+      manageTools.measureSetting, manageTools.measureWork, findLeads, readLead,
+    ],
     maxTurns: supervisorTurns,
   });
-  return { workflows: [chat], agents: [agent], webhooks: [bot.webhook] };
+  return { workflows: [chat], agents: [agent], webhooks: [bot.webhook, ...bot.appWebhooks] };
 }

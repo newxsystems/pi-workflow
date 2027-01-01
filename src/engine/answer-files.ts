@@ -29,18 +29,25 @@ export async function answerFilesProblem(
   if (!root.ok) return `the workspace cannot be read: ${root.error.message}`;
   const problems: string[] = [];
   for (const path of paths) {
-    const problem = typeof path === "string" ? await fileProblem(path, root.value, env, context) : "is not a path";
+    const problem = typeof path === "string" ? await fileProblem(path, root.value, env, context, MAX_FILE_BYTES) : "is not a path";
     if (problem !== undefined) problems.push(`${JSON.stringify(path)} ${problem}`);
   }
   return problems.length === 0 ? undefined : `${field}: ${problems.join("; ")}`;
 }
 
-async function fileProblem(path: string, root: string, env: ExecutionEnv, context: Context): Promise<string | undefined> {
+/** Why a path of an answer cannot be used: it has to be a file inside the workspace, and not too large. */
+export async function fileProblem(
+  path: string,
+  root: string,
+  env: ExecutionEnv,
+  context: Context,
+  maxBytes: number,
+): Promise<string | undefined> {
   const info = await env.fileInfo(path, context);
   if (!info.ok) return `cannot be read: ${info.error.message}`;
   if (info.value.kind !== "file") return `is a ${info.value.kind}, not a file`;
   if (info.value.size === 0) return "is empty";
-  if (info.value.size > MAX_FILE_BYTES) return `has ${info.value.size} bytes; at most ${MAX_FILE_BYTES} can be sent`;
+  if (info.value.size > maxBytes) return `has ${info.value.size} bytes; at most ${maxBytes} can be sent`;
   const real = await env.canonicalPath(path, context);
   if (!real.ok) return `cannot be read: ${real.error.message}`;
   return real.value.startsWith(root.endsWith("/") ? root : `${root}/`) ? undefined : `is not inside ${root}`;

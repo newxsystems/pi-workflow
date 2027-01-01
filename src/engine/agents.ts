@@ -14,6 +14,7 @@ import type { Workflow } from "./context.ts";
 import type { SessionEnd } from "./continue-session.ts";
 import type { EnvironmentDefinition } from "./environments.ts";
 import type { FinishExtensions } from "./finish-tools.ts";
+import type { MiniAppStore } from "./mini-app.ts";
 import type { Search } from "../index/search.ts";
 import type { Runs } from "./runs.ts";
 import type { HostSettings } from "./setting-changes.ts";
@@ -59,6 +60,8 @@ export type AgentDefinition = {
   readonly maxTurns: number | Setting<number>;
   /** Whether sessions of this agent are offered remind, cancel_reminder and list_reminders. */
   readonly reminders: boolean;
+  /** Tools that pages written by this agent may call while a person looks at them. They must only read. */
+  readonly miniAppTools: readonly ToolRegistration[];
   /** Undefined: sessions of this agent are not offered the subagent tool. */
   readonly subagents?: SubagentsOption;
 };
@@ -78,6 +81,11 @@ export function defineAgent(definition: {
   maxTurns?: number | Setting<number>;
   /** Offer remind, cancel_reminder and list_reminders to sessions of this agent. */
   reminders?: boolean;
+  /**
+   * Tools out of `tools` that the mini apps of this agent may call, with no agent at work. List only tools that read: whoever may open the
+   * page calls them. They get no environment and no task of their own.
+   */
+  miniAppTools?: readonly ToolRegistration[];
   /** Offer the subagent tool to sessions of this agent. */
   subagents?: SubagentsOption;
 }): AgentDefinition {
@@ -91,6 +99,10 @@ export function defineAgent(definition: {
   for (const tool of tools) {
     if (toolNames.has(tool.name)) throw new Error(`Agent "${definition.name}" lists tool "${tool.name}" twice`);
     toolNames.add(tool.name);
+  }
+  const miniAppTools = [...(definition.miniAppTools ?? [])];
+  for (const tool of miniAppTools) {
+    if (!tools.includes(tool)) throw new Error(`Agent "${definition.name}" lists mini app tool "${tool.name}" that is not one of its tools`);
   }
   const environmentTools = [...(definition.environmentTools ?? [])];
   const environmentNames = new Set<string>();
@@ -131,6 +143,7 @@ export function defineAgent(definition: {
     mcp,
     maxTurns,
     reminders: definition.reminders === true,
+    miniAppTools,
     ...(definition.subagents === undefined ? {} : { subagents: checkSubagents(definition.name, definition.subagents) }),
   };
 }
@@ -183,6 +196,7 @@ export type AgentHost = {
   readonly subagents: ReadonlyMap<string, Extension>;
   /** Where the session of another run ends, for a step that continues it. */
   readonly sessionEnd: (conversationId: ConversationId) => Promise<SessionEnd | { problem: string }>;
+  readonly miniApps: MiniAppStore;
   /** The runs of this host and the workflows it can start, for the management tools. */
   readonly runs: Runs;
   readonly settings: HostSettings;

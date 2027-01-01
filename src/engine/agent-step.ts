@@ -91,6 +91,8 @@ export type AgentInput = {
   filter?: AgentToolFilter;
   /** The field of the answer that lists files to send. */
   files?: string;
+  /** The field of the answer that names a mini app. */
+  miniApp?: string;
   timeoutMs: number;
   /** Set for a subagent: the step whose tool call created this one. */
   parent?: SubagentOf;
@@ -739,6 +741,8 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
         answer.schema = task.input.schema;
         if (task.input.files === undefined) delete answer.files;
         else answer.files = task.input.files;
+        if (task.input.miniApp === undefined) delete answer.miniApp;
+        else answer.miniApp = task.input.miniApp;
         answer.failures = 0;
         answer.refusedCalls = {};
         answer.lastProblem = null;

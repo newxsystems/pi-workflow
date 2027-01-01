@@ -1287,13 +1287,13 @@ async function serveWebhook(
       sendError(response, 401, "Not verified");
       return;
     }
-    const json = parseJson(body.bytes);
+    const json = webhook.page === true && raw.method === "GET" && raw.body === "" ? null : parseJson(body.bytes);
     if (json === undefined) {
       sendError(response, 400, "The body is not JSON");
       return;
     }
     const handled = await withTimeLimit(
-      () => webhook.handle({ ...raw, json }),
+      () => webhook.handle({ ...raw, json }, host.miniApps),
       HANDLER_TIMEOUT_MS,
       `Webhook "${webhook.path}" handler timed out after ${HANDLER_TIMEOUT_MS} ms`,
     );
@@ -1317,6 +1317,11 @@ async function perform(
 ): Promise<void> {
   if (action.kind === "ignore") {
     sendEmpty(response, 204);
+    return;
+  }
+  if (action.kind === "answer") {
+    response.writeHead(action.status, { "cache-control": "no-store", ...action.headers, "content-length": Buffer.byteLength(action.body) });
+    response.end(action.body);
     return;
   }
   if (action.kind === "reply") {

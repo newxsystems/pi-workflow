@@ -1,4 +1,5 @@
 // defineWorkflow: the Durable run task that executes plain async workflow code from the top on every wake.
+import { readFile } from "node:fs/promises";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
@@ -57,6 +58,7 @@ import { NextMessage, PersonAnswer, type Question } from "./questions.ts";
 import { recordSent, type Messenger, type Outgoing } from "./sent-messages.ts";
 import { listen } from "./replies.ts";
 import { withCopies } from "./answer-files.ts";
+import { miniAppKey } from "./mini-app.ts";
 import { createSession, SessionDoc, type SessionFacts } from "./session-doc.ts";
 import {
   filterEntryProblem,
@@ -1179,6 +1181,19 @@ async function execute<I extends JsonValue, R extends JsonValue>(
     return;
   }
 
+  /** A step that stores a page for a message; data from the page is then a reply to `mini-app/<id>`. */
+  const storeMiniApp = async (key: string, app: NonNullable<SendOptions["miniApp"]>, session: string | undefined): Promise<Outgoing["miniApp"]> => {
+    const conversationId = session === undefined ? null : sessions[session];
+    if (conversationId === undefined) return fail(`Message "${key}" names session "${session}", which this run does not have`);
+    posts.set(`${key}:app`, { conversationId });
+    const [stored = ""] = await contextOperations.step(`${key}:app`, async ({ workspace }) => {
+      if (runHost === undefined) throw new Error("The host that owns this run is not open");
+      const html = await withCopies(await workspace(app.from), [app.path], async ([copy]) => (copy === undefined ? "" : readFile(copy.path, "utf8")));
+      return [miniAppKey(await runHost.miniApps.save({ html, title: app.title, conversationId, tags: { ...tags } }))];
+    }, { attempts: 3, timeoutMs: 120_000 });
+    return { id: stored.slice(miniAppKey("").length), title: app.title };
+  };
+
   /** A step that posts a message; writeRunChanges() records what was posted in the commit that stores the step. */
   const post = async (
     key: string,
@@ -1258,8 +1273,9 @@ async function execute<I extends JsonValue, R extends JsonValue>(
       return pending.promise as Promise<T>; // the step stores a JSON value
     },
     send: async (key, options) => {
-      const { via, text, session, files, ...stepOptions } = options;
-      await post(key, via, { text }, session, undefined, stepOptions);
+      const { via, text, session, files, miniApp, ...stepOptions } = options;
+      const stored = miniApp === undefined ? undefined : await storeMiniApp(key, miniApp, session);
+      await post(key, via, { text, ...(stored === undefined ? {} : { miniApp: stored }) }, session, undefined, stepOptions);
       if (files !== undefined && files.paths.length > 0) await post(`${key}:files`, via, files, session, undefined, stepOptions);
     },
     ask: async (key, options) => {
@@ -1393,6 +1409,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
               executionId,
               listens: options.listens === true,
               ...(options.files === undefined ? {} : { files: options.files }),
+              ...(options.miniApp === undefined ? {} : { miniApp: options.miniApp }),
               runId: task.id,
               key,
               session,
@@ -2240,6 +2257,8 @@ function createAgentTask(
     listens?: boolean;
     /** The field of the answer that lists files to send. */
     files?: string;
+    /** The field of the answer that names a mini app. */
+    miniApp?: string;
     /** The end of the session this step continues, or why it cannot. */
     origin?: SessionEnd | { problem: string };
   },
@@ -2283,6 +2302,7 @@ function createAgentTask(
       environment: options.environment,
       ...(options.filter === undefined ? {} : { filter: options.filter }),
       ...(options.files === undefined ? {} : { files: options.files }),
+      ...(options.miniApp === undefined ? {} : { miniApp: options.miniApp }),
       timeoutMs: options.timeoutMs,
       ...(problem === undefined ? {} : { problem }),
     };

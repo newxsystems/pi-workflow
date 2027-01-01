@@ -389,6 +389,8 @@ session keeps the provider's session ID for its cache.
 **10. ME4 Files** — `docs/tasks/me4-files.md`. An answer can carry files from the agent's workspace; an idle run's containers stop; the supervisor
 has a workspace with a browser.
 
+**11. ME5 Mini apps** — `docs/tasks/me5-mini-apps.md`. An agent can answer with a page of its own, which reads live data and sends data back.
+
 ### M7 Port `crm-research`
 
 It acts on a real system (CRM rows). It starts only after the owner says so, and runs against test data first.

@@ -5,11 +5,13 @@ import { num, obj, opt, str, type Static } from "@earendil-works/pi-schema";
 import { askTool } from "../engine/ask-tool.ts";
 import { errorText } from "../engine/bounds.ts";
 import type { Workflow } from "../engine/context.ts";
+import type { MiniAppState } from "../engine/mini-app.ts";
 import type { RepliedSession } from "../engine/replies.ts";
 import { sendMessageTool } from "../engine/send-tool.ts";
 import type { Messenger } from "../engine/sent-messages.ts";
 import { constantTimeTextEqual } from "./compare.ts";
 import { asRecord, telegramApi, textParts, type JsonRecord, type TelegramApi } from "./telegram-api.ts";
+import { telegramAppWebhooks, type Visitor } from "./telegram-app.ts";
 import { fileGroups, sendGroup } from "./telegram-files.ts";
 import {
   defineWebhook,
@@ -61,6 +63,8 @@ export type TelegramOptions = {
 
 export type Telegram = Messenger & {
   readonly webhook: WebhookDefinition;
+  /** The pages of mini apps, below the webhook's path: `<path>/app` is the address BotFather needs. */
+  readonly appWebhooks: readonly WebhookDefinition[];
   /** The `send_message` tool of this bot. */
   readonly sendMessage: ReturnType<typeof sendMessageTool>;
   /** The `ask` tool of this bot. */
@@ -74,11 +78,14 @@ export function telegram(options: TelegramOptions): Telegram {
   const api = telegramApi(options.api ?? "https://api.telegram.org", options.token);
 
   const messenger: Messenger = {
-    async post({ text, choices }, tags, signal) {
+    async post({ text, choices, miniApp }, tags, signal) {
       const place = placeOf(api.botId(), tags, home);
-      const parts = textParts(text);
+      const opens = miniApp !== undefined && await api.hasMainApp();
+      const missing = miniApp !== undefined && !opens ? `\n\n(${miniApp.title}: the bot has no Mini App in BotFather yet, so this page cannot be opened.)` : "";
+      const link = opens ? [[{ text: miniApp.title, url: `https://t.me/${await api.username()}?startapp=${miniApp.id}` }]] : [];
+      const parts = textParts(text + missing);
       return sendInOrder(parts, "parts of the message", signal, async (part, index) => {
-        const buttons = index === parts.length - 1 ? buttonsOf(choices ?? []) : {};
+        const buttons = index === parts.length - 1 ? buttonsOf(choices ?? [], link) : {};
         return [keyOf(api.botId(), await api.call("sendMessage", { ...place, ...buttons, text: part }, signal))];
       });
     },
@@ -96,6 +103,12 @@ export function telegram(options: TelegramOptions): Telegram {
       path: options.path,
       verify: secretHeader(options.secret),
       handle: (request) => handle(request, api, new Set(allow), options.onMention),
+    }),
+    appWebhooks: telegramAppWebhooks({
+      path: options.path,
+      token: options.token,
+      allow: new Set(allow),
+      reply: (visitor, app, to, call, data) => miniAppReply(visitor, app, to, call, data, home, options.onMention),
     }),
   };
 }
@@ -136,10 +149,10 @@ function keyOf(bot: string, sent: JsonRecord): string {
   return messageKey(bot, numberOf(asRecord(sent["chat"])?.["id"]), numberOf(sent["message_id"]));
 }
 
-/** One button per choice. A press brings back the number only; the text comes from the record of the question. */
-function buttonsOf(choices: readonly string[]): JsonRecord {
-  if (choices.length === 0) return {};
-  return { reply_markup: { inline_keyboard: choices.map((text, index) => [{ text, callback_data: String(index) }]) } };
+/** One button per choice, then the links. A press brings back the number only; the text comes from the record of the question. */
+function buttonsOf(choices: readonly string[], links: JsonValue[]): JsonRecord {
+  const rows = [...choices.map((text, index) => [{ text, callback_data: String(index) }]), ...links];
+  return rows.length === 0 ? {} : { reply_markup: { inline_keyboard: rows } };
 }
 
 function messageKey(bot: string, chat: number, message: number): string {
@@ -209,6 +222,39 @@ async function handle(
         await takeButtonsAway(api, chat, numberOf(replied["message_id"]));
       }
     },
+  };
+}
+
+/** What a mini app sent: a reply to the message that opens it, answered where that one was asked for. */
+function miniAppReply(
+  { person, user, app: id }: Visitor,
+  app: Readonly<MiniAppState>,
+  to: string,
+  call: string,
+  data: string,
+  home: number,
+  workflow: Workflow<TelegramMessage, JsonValue>,
+): WebhookAction {
+  const head = tag("mini_app", { title: app.title, from: nameOf(user), username: user["username"], sent: new Date().toISOString() });
+  const text = [head, escaped(data), "</mini_app>"].join("\n");
+  const place = app.tags[PLACE_TAG];
+  const [, , chat = home, message = 0] = place?.split("/") ?? [];
+  const input = (words: string, session?: RepliedSession): TelegramMessage => ({
+    text: words,
+    by: nameOf(user),
+    chat: Number(chat),
+    message: Number(message),
+    ...(session === undefined ? {} : { session: session.id, agent: session.agent }),
+  });
+  return {
+    kind: "reply",
+    key: `telegram/mini-app/${id}/${call}`,
+    to,
+    words: data,
+    text,
+    by: `telegram:${person}`,
+    tags: { "asked-by": `telegram:${person}`, ...(place === undefined ? {} : { [PLACE_TAG]: place }) },
+    start: (session, words) => ({ workflow, input: input(words, session) }),
   };
 }
 

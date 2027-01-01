@@ -373,6 +373,21 @@ Images and mp4 videos go as an album, everything else as documents. When a run h
 containers stop; the next command starts them again, with the files in `/workspace`. `onUse: true` in the environment leaves Docker alone until a
 tool needs it, so the agent can answer without it. See example 31.
 
+An answer can also carry a **mini app**: a page that the agent wrote for this conversation, opened inside Telegram by a button under the message.
+
+```ts
+const answer = await ctx.agent("answer", {
+  agent: "operator", session: "chat", prompt, environment: REPORTS, miniApp: "app",
+  schema: obj({ text: str({ minLength: 1 }), app: opt(MiniApp) }),
+});
+await ctx.send("reply", { via: bot, text: answer.text, session: "chat", ...(answer.app && { miniApp: { from: REPORTS, ...answer.app } }) });
+```
+
+The page is one HTML file without internet, in a frame without cookies or access to this server. It has `window.app`: `send(data)` gives data back as the
+person's next message, and `read(tool, input)` runs a tool that the agent's definition lists in `miniAppTools`; list only tools that read. Serve
+`bot.appWebhooks` next to `bot.webhook`, and give BotFather `https://<your domain><webhook path>/app` as the address of the bot's main Mini App. Only people
+in `allow` can open a page. See example 32.
+
 An agent sees nothing of Telegram itself, so `message.text`, and every reply that joins it at work, is the message with its details:
 
 ```

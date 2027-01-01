@@ -40,6 +40,8 @@ The environment variables of before, such as `RESEARCH_MODEL` or `FORM_PER_HOUR`
    curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" -d url=https://<your domain>/hooks/telegram \
      -d secret_token="$TELEGRAM_WEBHOOK_SECRET" -d 'allowed_updates=["message","callback_query"]'
    ```
+6. For mini apps, once: in @BotFather send `/mybots`, pick the bot, then Bot Settings, Configure Mini App, Enable Mini App, and send
+   `https://<your domain>/hooks/telegram/app`. Until then the bot sends its text and says that the page cannot be opened.
 
 Mention the bot to begin a conversation; reply to one of its messages to go on with it. A conversation is one run, which ends after `supervisor.idle-hours` (24) without a message;
 a later reply goes on in a new run that remembers everything. When a group becomes a supergroup its ID changes.
@@ -51,6 +53,8 @@ a later reply goes on in a new run that remembers everything. When a group becom
 - Change the settings with an agents rule, within its bounds and after its wait; undo an agent's last change.
 - Work in a Linux container of its own, one per conversation: read, write, run commands, and browse the web with Playwright.
 - Send files with its answer: images, mp4 videos, PDFs and other documents, up to 50 MB each.
+- Build a page for you when a form, a live view or a game fits better than text, with a button under its message. Only the people in `TELEGRAM_ALLOW`
+  can open it. It can read runs, schedules, settings and leads; changes go through the agent.
 - Not: read files that you send to it, start, resume or retry outreach, resume its schedules, switch it on, or write to the CRM.
 
 `pi-workflows settings lock <name>` keeps it from one setting.
