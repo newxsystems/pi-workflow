@@ -164,6 +164,7 @@ export type {
   WebhookCall,
   WebhookDefinition,
   WebhookHandler,
+  WebhookRegister,
   WebhookReporter,
   WebhookRequest,
   WebhookVerify,

@@ -106,6 +106,17 @@ export function telegram(options: TelegramOptions): Telegram {
       path: options.path,
       verify: secretHeader(options.secret),
       handle: (request) => handle(request, api, access, options.onMention),
+      register: async (url, signal) => {
+        const secret = options.secret();
+        if (secret === undefined || secret === "") {
+          throw new Error("The Telegram webhook secret is not set; cannot register webhook");
+        }
+        await api.call("setWebhook", {
+          url,
+          secret_token: secret,
+          allowed_updates: ["message", "callback_query"],
+        }, signal);
+      },
     }),
     appWebhooks: telegramAppWebhooks({
       path: options.path,

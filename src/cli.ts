@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The command line: `serve` opens an app file; every other command talks to that server over HTTP.
 import { resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -38,10 +39,12 @@ import type { WorkflowEvent } from "./engine/events.ts";
 import { errorText } from "./engine/bounds.ts";
 import { isApp, type App } from "./host/app.ts";
 import { openHost, type HostReport } from "./host/host.ts";
-import { serveHttp, type HttpServer } from "./host/http.ts";
+import { normalizePublicUrl, serveHttp, type HttpServer } from "./host/http.ts";
+import type { WebhookDefinition } from "./triggers/webhook.ts";
 
 const DEFAULT_URL = "http://127.0.0.1:8787";
 const STOP_GRACE_MS = 10_000;
+const REGISTER_BACKOFF_MS = [0, 3_000, 10_000, 30_000] as const;
 
 const USAGE = `Usage:
   pi-workflows serve <app file>
@@ -81,7 +84,8 @@ const USAGE = `Usage:
   pi-workflows mcp logout <app file> <server>
   pi-workflows mcp status <app file>
 
-The client commands read PI_WORKFLOWS_TOKEN; serve reads the token from the app file or that variable.
+The client commands read PI_WORKFLOWS_TOKEN; serve reads the token from the app file or that variable,
+and PUBLIC_URL (when set) for the UI login link and automatic webhook registration.
 Times are epoch milliseconds or ISO 8601.
 Use -- before a JSON argument that starts with "-", for example: start note N-1 -- -5`;
 
@@ -292,9 +296,11 @@ async function serveApp(args: string[]): Promise<void> {
   const stopped = new Promise<void>((resolveStop) => {
     stop = resolveStop;
   });
+  const registerController = new AbortController();
   const onSignal = (): void => {
     signalCount++;
     if (signalCount > 1) process.exit(1);
+    registerController.abort();
     stop();
   };
   process.on("SIGINT", onSignal);
@@ -302,6 +308,7 @@ async function serveApp(args: string[]): Promise<void> {
   try {
     const app = await loadApp(args[0] ?? "");
     const token = resolveToken(app.http.token);
+    const publicUrl = resolvePublicUrl(app.http.publicUrl);
     const host = await openHost({
       database: app.database,
       workflows: [...app.workflows],
@@ -323,6 +330,7 @@ async function serveApp(args: string[]): Promise<void> {
         api = await serveHttp(host, {
           port: app.http.port,
           ...(app.http.hostname === undefined ? {} : { hostname: app.http.hostname }),
+          ...(publicUrl === undefined ? {} : { publicUrl }),
           token,
           webhooks: [...app.webhooks],
           routes: [...app.routes],
@@ -330,10 +338,12 @@ async function serveApp(args: string[]): Promise<void> {
         });
         process.stdout.write(`Listening on ${api.url}\n`);
         if (api.loginUrl !== undefined) process.stdout.write(`UI login: ${api.loginUrl}\n`);
+        if (publicUrl !== undefined) registerWebhooks(app.webhooks, publicUrl, registerController.signal);
       }
       // A signal that arrived while the server was opening stops here; a later one resolves `stopped`.
       if (signalCount === 0) await stopped;
     } finally {
+      registerController.abort();
       try {
         if (api !== undefined) await api.close({ graceMs: STOP_GRACE_MS });
       } finally {
@@ -371,6 +381,44 @@ function resolveToken(defined: string | undefined): string {
   const environment = process.env.PI_WORKFLOWS_TOKEN;
   if (environment !== undefined && environment !== "") return environment;
   throw new Error("serve needs an API token: set http.token in the app file or PI_WORKFLOWS_TOKEN");
+}
+
+/** The external base URL from the app, else PUBLIC_URL; empty means unset. */
+function resolvePublicUrl(defined: string | undefined): string | undefined {
+  const chosen = defined !== undefined && defined.trim() !== "" ? defined : process.env["PUBLIC_URL"];
+  const raw = (chosen ?? "").trim();
+  return raw === "" ? undefined : normalizePublicUrl(raw);
+}
+
+/** Calls each webhook's startup registration hook in the background, retrying brief startup failures until shutdown. */
+function registerWebhooks(webhooks: readonly WebhookDefinition[], publicUrl: string, signal: AbortSignal): void {
+  for (const webhook of webhooks) {
+    if (webhook.register === undefined) continue;
+    const register = webhook.register;
+    const target = `${publicUrl}${webhook.path}`;
+    void (async () => {
+      for (const [attempt, waitMs] of REGISTER_BACKOFF_MS.entries()) {
+        if (signal.aborted) return;
+        if (waitMs > 0) {
+          try {
+            await delay(waitMs, undefined, { signal });
+          } catch {
+            return;
+          }
+        }
+        try {
+          await register(target, signal);
+          process.stdout.write(`Webhook registered: ${target}\n`);
+          return;
+        } catch (error) {
+          if (signal.aborted) return;
+          if (attempt === REGISTER_BACKOFF_MS.length - 1) {
+            process.stderr.write(`Webhook registration failed (${target}): ${oneLine(errorText(error))}\n`);
+          }
+        }
+      }
+    })();
+  }
 }
 
 async function commandStart(args: string[], values: CommandValues): Promise<void> {

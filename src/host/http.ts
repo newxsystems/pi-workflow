@@ -52,6 +52,8 @@ export type WebUi = {
 export type ServeHttpOptions = {
   port: number;
   hostname?: string;
+  /** External base URL for user-facing links such as `loginUrl`, without a trailing slash. */
+  publicUrl?: string;
   token: string;
   webhooks?: readonly WebhookDefinition[];
   routes?: readonly AppRoute[];
@@ -174,13 +176,14 @@ export async function serveHttp(host: Host, options: ServeHttpOptions): Promise<
   };
   let closing: Promise<void> | undefined;
   const url = `http://${hostname}:${boundPort}`;
+  const loginBase = options.publicUrl === undefined ? url : normalizePublicUrl(options.publicUrl);
   return {
     port: boundPort,
     hostname,
     url,
     ...(options.ui === undefined || loginCode === undefined
       ? {}
-      : { loginUrl: `${url}/ui/login?code=${encodeURIComponent(loginCode)}` }),
+      : { loginUrl: `${loginBase}/ui/login?code=${encodeURIComponent(loginCode)}` }),
     close(closeOptions) {
       closing ??= (async () => {
         stopping = true;
@@ -228,6 +231,7 @@ function checkOptions(
   if (options.hostname !== undefined && (typeof options.hostname !== "string" || options.hostname === "")) {
     throw new Error("serveHttp() needs a host name or none");
   }
+  if (options.publicUrl !== undefined) normalizePublicUrl(options.publicUrl);
   if (
     options.ui !== undefined &&
     (typeof options.ui.page !== "string" || typeof options.ui.assets.get !== "function")
@@ -1936,6 +1940,24 @@ function sendEmpty(response: ServerResponse, status: number): void {
 /** An error answer; never the internal text, which goes to `onReport` instead. */
 function sendError(response: ServerResponse, status: number, error: string): void {
   sendJson(response, status, { error });
+}
+
+/** Validates an external base URL and strips trailing slashes so paths join cleanly. */
+export function normalizePublicUrl(value: string): string {
+  const trimmed = value.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`publicUrl must be a valid http:// or https:// URL, not ${JSON.stringify(value)}`);
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new Error("publicUrl must not contain credentials");
+  }
+  if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.search !== "" || parsed.hash !== "") {
+    throw new Error(`publicUrl must be an http:// or https:// URL without query or fragment, not ${JSON.stringify(value)}`);
+  }
+  return parsed.href.replace(/\/+$/, "");
 }
 
 function listen(server: ReturnType<typeof createServer>, port: number, hostname: string): Promise<void> {

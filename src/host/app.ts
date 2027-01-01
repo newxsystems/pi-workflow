@@ -17,6 +17,8 @@ export type AppHttp = {
   readonly port: number;
   readonly hostname?: string;
   readonly token?: string;
+  /** External base URL, such as `https://app.example.com`; read here or by `serve` from PUBLIC_URL. */
+  readonly publicUrl?: string;
 };
 
 /** What a project writes in its app file. */
@@ -82,6 +84,7 @@ export function defineApp(definition: AppDefinition): App {
       port: definition.http.port,
       ...(definition.http.hostname === undefined ? {} : { hostname: definition.http.hostname }),
       ...(definition.http.token === undefined ? {} : { token: definition.http.token }),
+      ...(definition.http.publicUrl === undefined ? {} : { publicUrl: definition.http.publicUrl }),
     },
     ...(definition.ui === undefined ? {} : { ui: definition.ui }),
   };
@@ -113,6 +116,7 @@ export function isApp(value: unknown): value is App {
   if (typeof http.port !== "number") return false;
   if (http.hostname !== undefined && typeof http.hostname !== "string") return false;
   if (http.token !== undefined && typeof http.token !== "string") return false;
+  if (http.publicUrl !== undefined && typeof http.publicUrl !== "string") return false;
   if (app.ui !== undefined && !isWebUi(app.ui)) return false;
   return true;
 }

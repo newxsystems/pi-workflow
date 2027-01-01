@@ -34,6 +34,7 @@ services:
     environment:
       PERSONAL_AUTH_FILE: /run/secrets/auth.json
       PERSONAL_PORT: ${PERSONAL_PORT:-8793}
+      PUBLIC_URL: ${PUBLIC_URL:-}
       PI_WORKFLOWS_TOKEN: ${PI_WORKFLOWS_TOKEN:?PI_WORKFLOWS_TOKEN is required}
       # Defaults for settings; `pi-workflows settings` changes them while it runs.
       ASSISTANT_MODEL: ${ASSISTANT_MODEL:-opencode-go/deepseek-v4.1-flash}

@@ -60,6 +60,9 @@ export type WebhookAction =
 
 export type WebhookHandler = (request: WebhookCall, miniApps: MiniApps) => WebhookAction | Promise<WebhookAction>;
 
+/** Registers a webhook's public URL with its upstream service once the HTTP server is listening. */
+export type WebhookRegister = (url: string, signal: AbortSignal) => Promise<void>;
+
 /** One webhook: its path, how requests are verified, and what they do. */
 export type WebhookDefinition = {
   readonly path: string;
@@ -67,6 +70,8 @@ export type WebhookDefinition = {
   readonly page?: true;
   readonly verify: WebhookVerify;
   readonly handle: WebhookHandler;
+  /** Called by `serve` when a public URL is configured, so the webhook registers itself on deploy. */
+  readonly register?: WebhookRegister;
 };
 
 /** Defines a webhook, refusing an unusable path or a missing verifier or handler. */
@@ -79,6 +84,9 @@ export function defineWebhook(definition: WebhookDefinition): WebhookDefinition 
   }
   if (typeof definition.handle !== "function") {
     throw new Error(`Webhook "${definition.path}" needs a handle function`);
+  }
+  if (definition.register !== undefined && typeof definition.register !== "function") {
+    throw new Error(`Webhook "${definition.path}" needs register to be a function`);
   }
   return definition;
 }

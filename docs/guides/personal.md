@@ -22,18 +22,14 @@ The full list of settings is in `apps/personal/settings.ts`.
 
    | Variable | Value |
    |---|---|
+   | `PUBLIC_URL` | external HTTPS base URL (e.g. `https://personal.yourdomain.com`); prints the UI login link with this URL and calls Telegram `setWebhook` automatically on startup |
    | `TELEGRAM_BOT_TOKEN` | from @BotFather |
    | `TELEGRAM_WEBHOOK_SECRET` | a long random text of letters, digits, `_` and `-` |
    | `TELEGRAM_ALLOW` | the user IDs that may use the bot, separated by commas |
    | `TELEGRAM_HOME` | the chat ID the bot listens in (a personal group ID, or your user ID for DMs) |
 
-4. Make **only `/hooks/telegram`** reachable from the internet, on port 8793. Keep the rest of the server private.
-5. Register the webhook:
-
-   ```sh
-   curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" -d url=https://<your domain>/hooks/telegram \
-     -d secret_token="$TELEGRAM_WEBHOOK_SECRET" -d 'allowed_updates=["message","callback_query"]'
-   ```
+4. Point your HTTPS domain in Dokploy to the `personal` service on port 8793 (either `/` for all future webhooks + UI, or `/hooks` for webhooks only).
+5. Deploy. On startup, the server prints `UI login: https://<your domain>/ui/login?code=...` and registers `https://<your domain>/hooks/telegram` with Telegram automatically (you can verify with `getWebhookInfo`).
 6. For mini apps, once: in @BotFather send `/mybots`, pick the bot, then Bot Settings, Configure Mini App, Enable Mini App, and send
    `https://<your domain>/hooks/telegram/app`.
 
