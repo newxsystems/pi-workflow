@@ -58,6 +58,11 @@ export type SessionDocState = {
    * the replies for that copy until then.
    */
   next?: { run: TaskId; session: ConversationId | null; early: string[] };
+  /**
+   * The run waits, or will wait, for the next message in this session (MC1). `key` is its open wait; without one a reply is kept
+   * in `early`, and `last` says who wrote the newest reply.
+   */
+  listens?: { key: string | null; last?: { by: string; tags: Record<string, string> } };
 };
 
 /** One document per session conversation. */

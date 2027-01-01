@@ -1,6 +1,6 @@
 // Questions that an agent step has asked a person: which calls wait, and what tells the step and its calls about an answer.
 import { defineDocFamily, defineSignal, type SignalKey, type TaskId, type Tx } from "@earendil-works/pi-durable";
-import { nullable, obj, str, type Static } from "@earendil-works/pi-schema";
+import { map, nullable, obj, str, type Static } from "@earendil-works/pi-schema";
 import type { Delivery } from "./signals.ts";
 
 export const ASK_TOOL = "ask";
@@ -8,6 +8,10 @@ export const ASK_TOOL = "ask";
 /** What a person answered. `choice` is null when the text is none of the choices. */
 export const PersonAnswer = obj({ text: str(), choice: nullable(str()), by: str() });
 export type PersonAnswer = Static<typeof PersonAnswer>;
+
+/** What a person wrote next in a session. Several messages when more than one came; `by` is null when that is not known. */
+export const NextMessage = obj({ text: str(), by: nullable(str()), tags: map(str()) });
+export type NextMessage = Static<typeof NextMessage>;
 
 /** Whom an answer goes to: one call of the ask tool, or a wait of workflow code. */
 export type Question = { choices: string[] } & (

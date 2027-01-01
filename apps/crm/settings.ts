@@ -217,6 +217,9 @@ export const supervisorModel = model("supervisor.model", "the supervisor", DEEPS
 export const supervisorThinking = thinking("supervisor.thinking", "the supervisor", "medium");
 export const supervisorTurns = turns("supervisor.turns", "the supervisor", 40);
 export const supervisorMinutes = minutes("supervisor.minutes", "the supervisor", 15);
+export const supervisorIdleHours = count(
+  "supervisor.idle-hours", "Hours without a message after which a conversation's run ends; a later reply goes on in a new one", 24, 7 * 24,
+);
 
 export const SETTINGS: readonly Setting[] = [
   researchModel, researchThinking, researchActive, researchAttempts, researchTurns, researchMinutes, researchEveryMs,
@@ -225,7 +228,7 @@ export const SETTINGS: readonly Setting[] = [
   formModel, formThinking, formActive, formsPerHour, formQuietHours, formTimeZone, formSubject, formCompany, formTurns, formMinutes, formEveryMs,
   harvestModel, harvestThinking, harvestGoal, harvestEveryHours, harvestStopMinutes, harvestTurns,
   harvestProbes, harvestKeywords, harvestMoreKeywords, harvestCategories, harvestCities,
-  skipPeak, peakHours, limitCheckMinutes, supervisorModel, supervisorThinking, supervisorTurns, supervisorMinutes,
+  skipPeak, peakHours, limitCheckMinutes, supervisorModel, supervisorThinking, supervisorTurns, supervisorMinutes, supervisorIdleHours,
 ];
 
 function env(name: string, fallback: string): string {

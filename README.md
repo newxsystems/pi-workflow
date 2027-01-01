@@ -323,18 +323,39 @@ export default defineApp({ webhooks: [bot.webhook], agents: [defineAgent({ name:
 | What a person on the list does | What happens |
 |---|---|
 | Mentions the bot | A run of `onMention` starts, in a new session. Inside a reply, that message goes along as a quote |
-| Replies to a message of a session at rest | A run of `onMention` starts and continues that session |
+| Replies to a message of a session at rest | A run of `onMention` starts and continues that session; a run that waits with `ctx.nextMessage` takes the reply itself |
 | Replies while the agent works | The agent reads the reply after the tools it runs now, and before it may finish |
 | Replies before the agent's next prompt went out | The reply goes along with that prompt |
 | Presses a button of a question, or replies to it | The answer goes to the agent or workflow that waits (see "Asking a person") |
 | Replies to a notice: a `ctx.send` without `session` | A run starts in a new session, with the notice as a quote |
 | Writes anything else | Nothing, and nothing is stored. The same for everybody who is not on the list |
 
+The bot reacts with 👀 to every mention and reply it has taken, as soon as it is stored, if the group allows reactions.
+
 Several replies stay one conversation, also when they answer an older message. A reply whose run ends before the agent read it, for
 example by a cancel, goes along with the next prompt or reply of that conversation. The workflow must pass on `session` as `continues`
 and `agent` as shown, because a session keeps its agent. Agents write with the tool `send_message`, workflows with `ctx.send`; both answer
 the message that asked for the run, or write to `home`. Runs carry the tags `asked-by` and `telegram`. The text is sent as it is,
 without formatting. When a send step or its host stops at the moment of sending, a message can arrive twice.
+
+One run can hold the whole conversation: `listens: true` on the agent step, and `ctx.nextMessage` after the answer. The reply comes back into
+the same run and session, and waiting takes no slot and survives a restart. Replies that come before the wait are kept for it, and several
+together become one message. Without `listens`, a reply in the moment between the answer and the wait starts a run of its own.
+
+```ts
+let prompt = message.text;
+for (let n = 1; ; n++) {
+  const answer = await ctx.agent(`answer-${n}`, { agent: "operator", session: "chat", prompt, schema, listens: true });
+  await ctx.send(`reply-${n}`, { via: bot, text: answer.text, session: "chat" });
+  const next = await ctx.nextMessage(`message-${n + 1}`, { session: "chat", timeoutMs: DAY });
+  if (next.kind === "expired") return n;
+  ctx.tag(next.value.tags);   // the next answer replies to this message
+  prompt = next.value.text;
+}
+```
+
+A reply after the run has ended starts a new run, as in the table. Its copy keeps the session ID that the provider knows, so the provider can use
+what it has cached. A run has at most 2,000 operations, so end such a loop after some number of messages. See example 30.
 
 An agent sees nothing of Telegram itself, so `message.text`, and every reply that joins it at work, is the message with its details:
 

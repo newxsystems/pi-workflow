@@ -39,6 +39,7 @@ const database = join(dataDir, "example-27.sqlite");
 // Telegram, as far as this example needs it: it knows the bot's name, keeps what is sent, and once asks to slow down.
 type Sent = { id: number; chat: number; text: string; replyTo: number | undefined };
 const sent: Sent[] = [];
+const seen: number[] = [];
 let messageIds = 1_000;
 let limited = false;
 const fakeTelegram = createServer((request, response) => {
@@ -49,6 +50,10 @@ const fakeTelegram = createServer((request, response) => {
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
     };
     if (request.url === `/bot${TOKEN}/getMe`) return answer(200, { ok: true, result: { id: 42, username: "Pi_Example_Bot" } });
+    if (request.url === `/bot${TOKEN}/setMessageReaction`) {
+      seen.push((JSON.parse(body) as { message_id: number }).message_id); // our own request
+      return answer(200, { ok: true, result: true });
+    }
     if (request.url !== `/bot${TOKEN}/sendMessage`) return answer(404, { ok: false, description: "Not Found" });
     if (!limited) {
       limited = true;
@@ -147,6 +152,7 @@ try {
   const first = await answerTo(hello.message);
   equal("the first answer", first.text, "@pi_example_bot hello");
   equal("all runs", (await host.runs.list()).runs.length, 1);
+  equal("messages shown as seen", seen, [hello.message]);
   const tags = (await host.runs.execution(hello.run))?.runs[0]?.tags;
   equal("who asked", tags?.["asked-by"], `telegram:${OWNER}`);
   console.log("a mention of the owner was answered, also past a rate limit; a stranger and a plain message did nothing");
@@ -157,6 +163,7 @@ try {
   await until("the slow tool", () => slowCalls === 1);
   const also = await write({ text: "and this", to: first.id });
   equal("a reply at work", [also.result, also.run], ["joined", slowly.run]);
+  await until("the sign for both replies", () => [slowly, also].every((one) => seen.includes(one.message)));
   const again = await write({ text: "and this", to: first.id, message: also.message });
   equal("a repeated delivery", again.result, "known");
   letGo = true;

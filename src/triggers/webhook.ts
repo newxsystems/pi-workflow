@@ -32,6 +32,8 @@ export type WebhookAction =
       readonly key: string;
       readonly input: JsonValue;
       readonly tags?: Record<string, string>;
+      /** Called after the run was stored and the request answered, to tell the person's app. */
+      readonly done?: () => Promise<void>;
     }
   | {
       readonly kind: "deliver";

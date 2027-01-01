@@ -1339,6 +1339,7 @@ async function perform(
     const existing = await host.runs.find(action.workflow, action.key);
     if (existing !== undefined) {
       sendJson(response, 202, { id: existing, started: false });
+      await tellDone(host, webhook, action.done?.());
       return;
     }
     const startOptions = {
@@ -1352,6 +1353,7 @@ async function perform(
     }
     const result = await host.runs.start(action.workflow, action.key, action.input, startOptions);
     sendJson(response, 202, { id: result.id, started: result.started });
+    await tellDone(host, webhook, action.done?.());
     return;
   }
   if (action.kind === "deliver") {
@@ -1385,6 +1387,11 @@ async function perform(
   throw new Error(`Webhook "${webhook.path}" returned an unknown action`);
 }
 
+/** The request is answered by now, so a failure to tell the person's app is only reported. */
+async function tellDone(host: Host, webhook: WebhookDefinition, told: Promise<void> | undefined): Promise<void> {
+  await told?.catch((error: unknown) => host.report(error, { kind: "webhook", path: webhook.path }));
+}
+
 /** A session is ending only for a moment: the reply waits for it, or the sender is asked to send it again. */
 async function performReply(
   host: Host,
@@ -1397,7 +1404,7 @@ async function performReply(
     const result = await host.runs.reply(action, { trigger: { kind: "webhook", name: webhook.path } });
     if (result.result !== "ending") {
       sendJson(response, 202, result);
-      await action.done?.(result).catch((error: unknown) => host.report(error, { kind: "webhook", path: webhook.path }));
+      await tellDone(host, webhook, action.done?.(result));
       return;
     }
     if (Date.now() > until) {

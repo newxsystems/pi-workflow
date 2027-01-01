@@ -54,7 +54,7 @@ export type {
 } from "./engine/runs.ts";
 export type { PauseInfo } from "./engine/pause.ts";
 export { askTool } from "./engine/ask-tool.ts";
-export { PersonAnswer } from "./engine/questions.ts";
+export { NextMessage, PersonAnswer } from "./engine/questions.ts";
 export type { PressedReply, RepliedSession, Reply, ReplyResult, WrittenReply } from "./engine/replies.ts";
 export { sendMessageTool } from "./engine/send-tool.ts";
 export type { Messenger, Outgoing } from "./engine/sent-messages.ts";

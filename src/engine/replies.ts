@@ -19,6 +19,7 @@ import {
   closeQuestion,
   personAnswer,
   stepQuestions,
+  type NextMessage,
   type PersonAnswer,
   type Question,
 } from "./questions.ts";
@@ -26,6 +27,7 @@ import type { SentMessageState } from "./sent-messages.ts";
 import { SessionDoc } from "./session-doc.ts";
 import { deliverAll } from "./signals.ts";
 import { replyText } from "./unread.ts";
+import { emptyInbox, EventInbox } from "./waits.ts";
 
 /** The session a new run goes on with, and the agent that session keeps. */
 export type RepliedSession = { readonly id: ConversationId; readonly agent: string };
@@ -60,8 +62,9 @@ export type WrittenReply = ReplyTo & {
 export type Reply = PressedReply | WrittenReply;
 
 /**
- * `answered`: it went to the question. `joined`: the agent at work reads it after its current tools. `kept`: it goes along
- * with the session's next prompt. `known`: it was taken before. `closed`: the question of the button takes no answer any more.
+ * `answered`: it went to the question. `joined`: the agent at work reads it after its current tools, or the run that waited for it
+ * goes on with it. `kept`: it goes along with the session's next prompt. `known`: it was taken before. `closed`: the question
+ * of the button takes no answer any more.
  * `ending`: the session's agent finishes right now; try again in a moment.
  */
 export type ReplyResult =
@@ -83,7 +86,9 @@ export type ReplyHost = {
   /** Starts the reply's run in this commit. */
   start(tx: Tx, reply: WrittenReply, session: RepliedSession | undefined, text: string): Promise<TaskId>;
   /** Delivers to a wait of any run; false when it takes no value any more. */
-  deliver(tx: Tx, run: TaskId, key: string, answer: PersonAnswer): Promise<boolean>;
+  deliver(tx: Tx, run: TaskId, key: string, answer: PersonAnswer | NextMessage): Promise<boolean>;
+  /** Whether this host has the workflow version of the run; without it the run does not go on. */
+  serves(run: AnyTaskRecord): boolean;
 };
 
 /**
@@ -161,6 +166,9 @@ async function takeSessionReply(
     await tellReceived(tx, host, reply, run, newest.id);
     return { result: "kept", id: nextRun.id };
   }
+  const from = { by: reply.by, tags: { ...reply.tags } };
+  // Should no agent read this reply, it becomes the next message, and the answer to that goes to the newest one.
+  if (session.listens !== undefined) session.listens = { ...session.listens, last: from };
   if (open && working) {
     const step = answerDoc.agentTaskId as TaskId; // stored as a number
     const said: PersonAnswer = { text: reply.text, choice: null, by: reply.by };
@@ -181,12 +189,48 @@ async function takeSessionReply(
     await tellReceived(tx, host, reply, run, newest.id);
     return { result: "kept", id: run.id };
   }
+  const { listens } = session;
+  if (listens !== undefined && isLive(run) && host.serves(run)) {
+    if (listens.key === null) {
+      session.early = [...session.early ?? [], reply.text];
+      await tellReceived(tx, host, reply, run, newest.id);
+      return { result: "kept", id: run.id };
+    }
+    // Only a reminder's turn leaves unread replies beside an open wait. A wait whose time is up takes none.
+    const text = [...session.early ?? [], reply.text].join("\n\n");
+    if (await host.deliver(tx, run.id, listens.key, { text, ...from })) {
+      session.early = [];
+      session.listens = { key: null };
+      return { result: "joined", id: run.id };
+    }
+  }
   if (working) return { result: "ending" };
   const texts = [...session.early ?? [], ...next?.early ?? [], reply.text];
   const id = await host.start(tx, reply, { id: newest.id, agent: session.agent ?? "default" }, texts.join("\n\n"));
   session.early = [];
   session.next = { run: id, session: null, early: [] };
   return { result: "started", id };
+}
+
+/**
+ * The wait `key` of a run opens for the next message in this session; called in the commit that creates it, ahead of it.
+ * Replies that were kept until now are its message at once.
+ */
+export async function listen(tx: Tx, conversationId: ConversationId, key: string, inboxKey: string): Promise<void> {
+  const session = await tx.doc(SessionDoc, conversationId);
+  const { early = [], listens } = session;
+  if (early.length === 0) {
+    session.listens = { key };
+    return;
+  }
+  const inbox = await tx.doc(EventInbox, inboxKey, emptyInbox());
+  const { by = null, tags = {} } = listens?.last ?? {};
+  inbox.empty = false;
+  inbox.delivered = true;
+  inbox.by = by;
+  inbox.value = { text: early.join("\n\n"), by, tags: { ...tags } };
+  session.early = [];
+  session.listens = { key: null };
 }
 
 function isLive(task: AnyTaskRecord | undefined): boolean {

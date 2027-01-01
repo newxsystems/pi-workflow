@@ -162,7 +162,9 @@ async function handle(
     ...(session === undefined ? {} : { session: session.id, agent: session.agent }),
   });
   const fresh = agentText(message, "new", replied, bot);
-  if (await mentions(message, api)) return { kind: "start", workflow, key, input: input(fresh), tags };
+  if (await mentions(message, api)) {
+    return { kind: "start", workflow, key, input: input(fresh), tags, done: () => showSeen(api, chat, id) };
+  }
   if (replied === undefined || String(asRecord(replied["from"])?.["id"]) !== bot) return { kind: "ignore" };
   return {
     kind: "reply",
@@ -174,6 +176,7 @@ async function handle(
     tags,
     start: (session, words) => ({ workflow, input: session === undefined ? input(fresh) : input(words, session) }),
     done: async (result) => {
+      await showSeen(api, chat, id);
       if (result.result === "answered" && replied["reply_markup"] !== undefined) {
         await takeButtonsAway(api, chat, numberOf(replied["message_id"]));
       }
@@ -201,6 +204,11 @@ function handlePress(press: JsonRecord, api: TelegramApi, allow: ReadonlySet<num
       await takeButtonsAway(api, chat, id);
     },
   };
+}
+
+/** Shows the person that the message was received. A courtesy: a group may allow no reactions. */
+async function showSeen(api: TelegramApi, chat: number, message: number): Promise<void> {
+  await api.call("setMessageReaction", { chat_id: chat, message_id: message, reaction: [{ type: "emoji", emoji: "👀" }] }).catch(() => {});
 }
 
 /** A courtesy: the answer counts also when Telegram refuses, for example because the buttons are already gone. */

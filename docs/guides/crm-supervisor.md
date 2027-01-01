@@ -41,7 +41,8 @@ The environment variables of before, such as `RESEARCH_MODEL` or `FORM_PER_HOUR`
      -d secret_token="$TELEGRAM_WEBHOOK_SECRET" -d 'allowed_updates=["message","callback_query"]'
    ```
 
-Mention the bot to begin a conversation; reply to one of its messages to go on with it. When a group becomes a supergroup its ID changes.
+Mention the bot to begin a conversation; reply to one of its messages to go on with it. A conversation is one run, which ends after `supervisor.idle-hours` (24) without a message;
+a later reply goes on in a new run that remembers everything. When a group becomes a supergroup its ID changes.
 
 ## What it can do
 

@@ -3,6 +3,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
   LiveDoc,
+  ProviderDoc,
   type ConversationId,
   type EntryId,
   type Harness,
@@ -98,5 +99,7 @@ async function forkAt(
   const copy = await tx.forkConversation(source, at, { ownership: { kind: "task", taskId: run } });
   // A fork's session document starts empty, like a new session's.
   await fillSession(tx, copy.id, facts);
+  // Durable gives a copy a new ID for the provider. The source's own leads the provider to what it has cached of this text.
+  (await tx.doc(ProviderDoc, copy.id)).sessionId = (await tx.doc(ProviderDoc, source)).sessionId;
   return copy.id;
 }

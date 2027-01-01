@@ -52,8 +52,9 @@ import {
 import { initialRunDoc, RunDoc, type RunDocState, type RunRestore } from "./run-doc.ts";
 import { REMINDER_TOOLS } from "./reminder-tools.ts";
 import { assertSchema, formatValidationErrors } from "./schema.ts";
-import { PersonAnswer, type Question } from "./questions.ts";
+import { NextMessage, PersonAnswer, type Question } from "./questions.ts";
 import { recordSent, type Messenger, type Outgoing } from "./sent-messages.ts";
+import { listen } from "./replies.ts";
 import { createSession, SessionDoc, type SessionFacts } from "./session-doc.ts";
 import {
   filterEntryProblem,
@@ -1195,6 +1196,48 @@ async function execute<I extends JsonValue, R extends JsonValue>(
     });
   };
 
+  /** `before` runs in the commit that creates the wait, ahead of it. */
+  const wait = <A extends Schema = Schema<JsonValue>>(
+    key: string,
+    options: WaitOptions<A> | undefined,
+    before?: (tx: Tx) => Promise<void>,
+  ): Promise<EventResult<Static<A>>> => {
+    claim(key, "wait");
+    const pending = waiter(key);
+    if (ops[key] === undefined) {
+      const schemaJson = toJsonValue(options?.schema ?? unknown());
+      if ("problem" in schemaJson) {
+        throw new Error(`The schema of wait "${key}" is ${jsonProblemText(schemaJson.problem)}`);
+      }
+      assertSchema(schemaJson.value, `The schema of wait "${key}"`);
+      const timeoutMs = options?.timeoutMs;
+      if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) {
+        throw new Error(`Wait "${key}" has an invalid timeoutMs value: ${String(timeoutMs)}`);
+      }
+      const deadline = timeoutMs === undefined ? null : runtime.now() + timeoutMs;
+      ensureCreate(key, {
+        kind: "wait",
+        make: async (tx) => {
+          await before?.(tx);
+          return createWaitTask(
+            tx,
+            {
+              executionId,
+              runId: task.id,
+              key,
+              inboxKey: `${task.id}:${key}`,
+              schema: schemaJson.value,
+              deadline,
+              owner: { kind: "task", taskId: task.id },
+            },
+            (reason) => refusedEvents.push({ key, reason }),
+          );
+        },
+      });
+    }
+    return pending.promise as Promise<EventResult<Static<A>>>; // the wait task stores an EventResult
+  };
+
   const contextOperations: WorkflowContext = {
     runId: task.id,
     trigger,
@@ -1214,6 +1257,12 @@ async function execute<I extends JsonValue, R extends JsonValue>(
       const choices = [...options.choices ?? []];
       await post(`${key}:question`, via, { text: question, choices }, session, { kind: "wait", key, choices }, {});
       return contextOperations.waitFor(key, { schema: PersonAnswer, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
+    },
+    nextMessage: (key, { session, timeoutMs }) => {
+      const conversationId = sessions[session];
+      if (conversationId === undefined) return fail(`Wait "${key}" names session "${session}", which this run does not have`);
+      return wait(key, { schema: NextMessage, ...(timeoutMs === undefined ? {} : { timeoutMs }) }, (tx) =>
+        listen(tx, conversationId, key, `${task.id}:${key}`));
     },
     checkpoint: (key, options) => {
       claim(key, "checkpoint");
@@ -1331,6 +1380,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
           make: (tx) =>
             createAgentTask(tx, {
               executionId,
+              listens: options.listens === true,
               runId: task.id,
               key,
               session,
@@ -1420,40 +1470,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
       }
       return pending.promise as Promise<CR>; // the child stores its workflow result
     },
-    waitFor: <A extends Schema = Schema<JsonValue>>(key: string, options?: WaitOptions<A>) => {
-      claim(key, "wait");
-      const pending = waiter(key);
-      if (ops[key] === undefined) {
-        const schemaJson = toJsonValue(options?.schema ?? unknown());
-        if ("problem" in schemaJson) {
-          throw new Error(`The schema of wait "${key}" is ${jsonProblemText(schemaJson.problem)}`);
-        }
-        assertSchema(schemaJson.value, `The schema of wait "${key}"`);
-        const timeoutMs = options?.timeoutMs;
-        if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) {
-          throw new Error(`Wait "${key}" has an invalid timeoutMs value: ${String(timeoutMs)}`);
-        }
-        const deadline = timeoutMs === undefined ? null : runtime.now() + timeoutMs;
-        ensureCreate(key, {
-          kind: "wait",
-          make: (tx) =>
-            createWaitTask(
-              tx,
-              {
-                executionId,
-                runId: task.id,
-                key,
-                inboxKey: `${task.id}:${key}`,
-                schema: schemaJson.value,
-                deadline,
-                owner: { kind: "task", taskId: task.id },
-              },
-              (reason) => refusedEvents.push({ key, reason }),
-            ),
-        });
-      }
-      return pending.promise as Promise<EventResult<Static<A>>>; // the wait task stores an EventResult
-    },
+    waitFor: (key, options) => wait(key, options),
     sleep: (key, ms) => {
       claim(key, "sleep");
       const pending = waiter(key);
@@ -2203,6 +2220,8 @@ function createAgentTask(
     tags: Record<string, string>;
     sessions: Record<string, ConversationId>;
     sessionCreated: (name: string) => void;
+    /** Whether the run waits for a person's next message after this step; a reminder's turn leaves that as it is. */
+    listens?: boolean;
     /** The end of the session this step continues, or why it cannot. */
     origin?: SessionEnd | { problem: string };
   },
@@ -2230,7 +2249,10 @@ function createAgentTask(
       options.sessions[options.session] = conversationId;
       options.sessionCreated(options.session);
     }
-    (await tx.doc(SessionDoc, conversationId)).promptAhead = true;
+    const session = await tx.doc(SessionDoc, conversationId);
+    session.promptAhead = true;
+    if (options.listens === true) session.listens = { key: null };
+    else if (options.listens === false) delete session.listens;
     const input: AgentInput = {
       conversationId,
       prompt: options.prompt,

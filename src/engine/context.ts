@@ -4,7 +4,7 @@ import type { Task, TaskId, TaskOutcome } from "@earendil-works/pi-durable";
 import type { Schema, Static } from "@earendil-works/pi-schema";
 import type { EnvironmentReference, WorkspaceHandle } from "./environments.ts";
 import type { Trigger } from "./run-doc.ts";
-import type { PersonAnswer } from "./questions.ts";
+import type { NextMessage, PersonAnswer } from "./questions.ts";
 import type { Messenger } from "./sent-messages.ts";
 import type { RunTaskInput, WorkflowState } from "./state.ts";
 
@@ -49,6 +49,14 @@ export type AskOptions = {
   timeoutMs?: number;
 };
 
+/** Options of `ctx.nextMessage`. */
+export type NextMessageOptions = {
+  /** A session of this run. A reply to any message it sent counts. */
+  session: string;
+  /** Without it the run waits until somebody writes. */
+  timeoutMs?: number;
+};
+
 /** Options of `ctx.agent`. The schema is also the answer the model is asked for. */
 export type AgentOptions<S extends Schema> = {
   prompt: string;
@@ -76,6 +84,8 @@ export type AgentOptions<S extends Schema> = {
    * only for the step that creates the session. The agent must be the one of that session.
    */
   continues?: number;
+  /** The run calls `ctx.nextMessage` for this session after the step, so a reply that comes in between is kept for it. */
+  listens?: boolean;
   /** Limit of this agent step; the default is one hour. */
   timeoutMs?: number;
 };
@@ -122,6 +132,11 @@ export type WorkflowContext = {
   readonly send: (key: string, options: SendOptions) => Promise<void>;
   /** Asks a person and waits for the answer. */
   readonly ask: (key: string, options: AskOptions) => Promise<EventResult<PersonAnswer>>;
+  /**
+   * Waits for the next message of a person in a session of this run. Its `tags` say where it was written: with `ctx.tag` the
+   * next messages of the run answer it.
+   */
+  readonly nextMessage: (key: string, options: NextMessageOptions) => Promise<EventResult<NextMessage>>;
   readonly waitFor: WaitOperation;
   readonly sleep: (key: string, ms: number) => Promise<void>;
   /** A named point a branch can start from, and with an environment also a snapshot of that workspace. */

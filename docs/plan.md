@@ -146,7 +146,7 @@ The reviewer traces each one through the code, including a crash between any two
   subagents, holds no slot once its calls rest (MQ1).
 - **I21 Replies (ME1).** A person's reply is taken once, in one commit that sees what the session does. The agent it joins cannot
   finish before it read the reply; one that a step leaves unread goes along with the session's next prompt or reply. A question takes
-  one answer. A session at rest is continued by one new run at a time, so replies stay in one conversation.
+  one answer. A run that listens takes the next message of its session (MC1); any other session at rest is continued by one new run at a time, so replies stay in one conversation.
 - **I22 Settings (MV1).** The database holds changes of settings, the code what they are and may be. A value that does not fit its schema and every
   place it is used in never comes into force. An agent changes only what the code lets agents change, within its bounds and after its wait;
   a person's change and lock stand against it.
@@ -378,6 +378,11 @@ the run it is part of. One example workflow the owner can talk to.
 
 **6. MQ1 Ask** — `docs/tasks/mq1-ask.md`. An `ask` tool for agents and `ctx.ask` for workflows: a question to a person, answered by a reply or a
 button. While it waits it holds no slot and its time limit stops, with the parts MP1 makes.
+
+**7. MC1 Conversations** — `docs/tasks/mc1-conversation.md`. `ctx.nextMessage`: one run holds a whole conversation with a person, and a copied
+session keeps the provider's session ID for its cache.
+
+**8. ME2 Seen** — `docs/tasks/me2-seen.md`. The Telegram bot reacts with 👀 to a message it has taken.
 
 ### M7 Port `crm-research`
 

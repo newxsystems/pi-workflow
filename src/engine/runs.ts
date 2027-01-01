@@ -692,6 +692,10 @@ export function createRuns(options: RunsOptions): Runs {
           if (record === undefined || !isRunTask(record)) return false;
           return (await deliverIn(tx, record, key, answer, answer.by)).result === "delivered";
         },
+        serves(run) {
+          const input = parseInput(run.input);
+          return options.workflows.some(({ name, version }) => name === input?.workflow && version === input.version);
+        },
       };
       const sent = await harness.snapshot(SentMessage, reply.to, BACKGROUND_CONTEXT);
       for (;;) {
