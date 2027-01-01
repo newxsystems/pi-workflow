@@ -314,7 +314,7 @@ const bot: Telegram = telegram({
   token: () => process.env.TELEGRAM_TOKEN,
   secret: () => process.env.TELEGRAM_SECRET,
   allow: [123456789],   // the Telegram user IDs that may use it
-  home: 123456789,      // where runs write that nobody asked for in Telegram
+  home: 123456789,      // where runs write that nobody asked for in Telegram; onlyHome: true ignores every other chat
   onMention: chat,
 });
 export default defineApp({ webhooks: [bot.webhook], agents: [defineAgent({ name: "operator", tools: [bot.sendMessage] })], … });

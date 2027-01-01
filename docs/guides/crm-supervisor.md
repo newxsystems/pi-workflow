@@ -30,7 +30,7 @@ The environment variables of before, such as `RESEARCH_MODEL` or `FORM_PER_HOUR`
    | `TELEGRAM_BOT_TOKEN` | from @BotFather |
    | `TELEGRAM_WEBHOOK_SECRET` | a long random text of letters, digits, `_` and `-` |
    | `TELEGRAM_ALLOW` | the user IDs that may use it, separated by commas |
-   | `TELEGRAM_HOME` | the group's ID |
+   | `TELEGRAM_HOME` | the group's ID: the bot listens in this chat only, and ignores every other one |
 
 4. Make **only the path `/hooks/telegram`** reachable from the internet, on port 8792. In Dokploy: a domain for the `crm` service with that path. The
    rest of the app stays as private as it is now.
@@ -44,7 +44,8 @@ The environment variables of before, such as `RESEARCH_MODEL` or `FORM_PER_HOUR`
    `https://<your domain>/hooks/telegram/app`. Until then the bot sends its text and says that the page cannot be opened.
 
 Mention the bot to begin a conversation; reply to one of its messages to go on with it. A conversation is one run, which ends after `supervisor.idle-hours` (24) without a message;
-a later reply goes on in a new run that remembers everything. When a group becomes a supergroup its ID changes.
+a later reply goes on in a new run that remembers everything. When a group becomes a supergroup its ID changes,
+and the bot is silent until `TELEGRAM_HOME` has the new one.
 
 ## What it can do
 

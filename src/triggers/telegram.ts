@@ -55,6 +55,8 @@ export type TelegramOptions = {
   allow: readonly number[];
   /** The chat for messages of runs that nobody asked for in Telegram. */
   home: number;
+  /** Listen only in `home`: what anyone, also of `allow`, writes or presses in another chat is ignored. */
+  onlyHome?: boolean;
   /** The workflow that a mention or a reply starts. */
   onMention: Workflow<TelegramMessage, JsonValue>;
   /** Another Bot API server than Telegram's own. */
@@ -75,6 +77,7 @@ export function telegram(options: TelegramOptions): Telegram {
   const { allow, home } = options;
   if (!Array.isArray(allow) || !allow.every(Number.isSafeInteger)) throw new Error("telegram needs allow: a list of user IDs");
   if (!Number.isSafeInteger(home)) throw new Error("telegram needs home: the ID of a chat");
+  const access: Access = { allow: new Set(allow), onlyIn: options.onlyHome === true ? home : undefined };
   const api = telegramApi(options.api ?? "https://api.telegram.org", options.token);
 
   const messenger: Messenger = {
@@ -102,15 +105,22 @@ export function telegram(options: TelegramOptions): Telegram {
     webhook: defineWebhook({
       path: options.path,
       verify: secretHeader(options.secret),
-      handle: (request) => handle(request, api, new Set(allow), options.onMention),
+      handle: (request) => handle(request, api, access, options.onMention),
     }),
     appWebhooks: telegramAppWebhooks({
       path: options.path,
       token: options.token,
-      allow: new Set(allow),
-      reply: (visitor, app, to, call, data) => miniAppReply(visitor, app, to, call, data, home, options.onMention),
+      allow: access.allow,
+      reply: (visitor, app, to, call, data) => miniAppReply(visitor, app, to, call, data, home, access, options.onMention),
     }),
   };
+}
+
+/** Who may use the bot, and where. */
+type Access = { readonly allow: ReadonlySet<number>; readonly onlyIn: number | undefined };
+
+function mayUse({ allow, onlyIn }: Access, person: unknown, chat: unknown): person is number {
+  return typeof person === "number" && allow.has(person) && (onlyIn === undefined || chat === onlyIn);
 }
 
 /** The chat of a run's messages: below the message that asked for it, or the bot's home. */
@@ -176,17 +186,17 @@ function secretHeader(read: () => string | undefined): WebhookVerify {
 async function handle(
   request: WebhookCall,
   api: TelegramApi,
-  allow: ReadonlySet<number>,
+  access: Access,
   workflow: Workflow<TelegramMessage, JsonValue>,
 ): Promise<WebhookAction> {
   const update = asRecord(request.json);
   const press = asRecord(update?.["callback_query"]);
-  if (press !== undefined) return handlePress(press, api, allow);
+  if (press !== undefined) return handlePress(press, api, access);
   const message = asRecord(update?.["message"]);
   const from = asRecord(message?.["from"]);
   const person = from?.["id"];
   // Access comes first: nothing of anyone else is read, answered or stored.
-  if (message === undefined || from === undefined || typeof person !== "number" || !allow.has(person)) return { kind: "ignore" };
+  if (message === undefined || from === undefined || !mayUse(access, person, asRecord(message["chat"])?.["id"])) return { kind: "ignore" };
   const text = textOf(message);
   if (text === "") return { kind: "ignore" };
   const bot = api.botId();
@@ -233,12 +243,15 @@ function miniAppReply(
   call: string,
   data: string,
   home: number,
+  access: Access,
   workflow: Workflow<TelegramMessage, JsonValue>,
 ): WebhookAction {
   const head = tag("mini_app", { title: app.title, from: nameOf(user), username: user["username"], sent: new Date().toISOString() });
   const text = [head, escaped(data), "</mini_app>"].join("\n");
   const place = app.tags[PLACE_TAG];
   const [, , chat = home, message = 0] = place?.split("/") ?? [];
+  // A page that was made in another chat before the bot listened only in its home.
+  if (!mayUse(access, person, Number(chat))) return { kind: "ignore" };
   const input = (words: string, session?: RepliedSession): TelegramMessage => ({
     text: words,
     by: nameOf(user),
@@ -259,10 +272,10 @@ function miniAppReply(
 }
 
 /** A press on a button of a question. */
-function handlePress(press: JsonRecord, api: TelegramApi, allow: ReadonlySet<number>): WebhookAction {
+function handlePress(press: JsonRecord, api: TelegramApi, access: Access): WebhookAction {
   const person = asRecord(press["from"])?.["id"];
   const message = asRecord(press["message"]);
-  if (typeof person !== "number" || !allow.has(person) || message === undefined) return { kind: "ignore" };
+  if (message === undefined || !mayUse(access, person, asRecord(message["chat"])?.["id"])) return { kind: "ignore" };
   const bot = api.botId();
   const chat = numberOf(asRecord(message["chat"])?.["id"]);
   const id = numberOf(message["message_id"]);

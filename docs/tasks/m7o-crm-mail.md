@@ -48,6 +48,11 @@ workflow marks the form as `FAILED`. The mail side changes no form.
 Mail is text by strangers. The agent only reads; the code does all writing. The most a message can cause is a wrong notice, and a lead that is paused
 or marked as do not contact.
 
+## The bot listens in its home only
+
+Added by the owner on 2027-01-02. `telegram({ onlyHome: true })` ignores messages, presses on buttons and replies of pages from every chat but `home`, also
+those of people in `allow`. The CRM sets it, so the group for mail is for reading.
+
 ## Settings
 
 On when `NIGHTMAIL_API_KEY` is set; then `NIGHTMAIL_INBOX`, `NIGHTMAIL_WEBHOOK_SECRET`, `TYPESAFE_API_KEY`, the Telegram variables and

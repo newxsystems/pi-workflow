@@ -29,7 +29,7 @@ function allowed(): number[] {
   return ids;
 }
 
-/** The chat for what nobody asked for in Telegram: the group. */
+/** The group: the only chat the bot listens in, and where it writes what nobody asked for. */
 function home(): number {
   if (variable("TELEGRAM_HOME") === "") throw new Error("TELEGRAM_HOME needs the ID of the group");
   return Number(variable("TELEGRAM_HOME"));
@@ -116,12 +116,14 @@ export function supervisor(): Supervisor {
     secret: () => variable("TELEGRAM_WEBHOOK_SECRET"),
     allow: allowed(),
     home: home(),
+    // Its answers show leads to everyone in the chat (owner, 2027-01-02).
+    onlyHome: true,
     onMention: chat,
     // Another Bot API server, for a local check.
     ...(variable("TELEGRAM_API") === "" ? {} : { api: variable("TELEGRAM_API") }),
   };
   const bot: Telegram = telegram(options);
-  // Only for posting: its webhook is the one above, which also takes the replies in that group.
+  // Only for posting: nobody can talk to the bot in that group.
   const mailHome = variable("TELEGRAM_MAIL_HOME");
   const agent = defineAgent({
     name: "supervisor",

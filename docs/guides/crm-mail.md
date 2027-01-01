@@ -14,7 +14,8 @@ lead's outreach to `ACTIVE` in Twenty to go on.
 ## Setting it up
 
 1. Telegram must work first: `docs/guides/crm-supervisor.md`. Make a second group, add the same bot, and note the group's ID.
-   To get the ID, mention the bot in the new group: "Read the run of this conversation and tell me `chat` from its input."
+   To get the ID, open the group on `https://web.telegram.org/a/`: it is the number after `#` in the address, with its minus sign. The bot only
+   writes in this group; talk to it in the first one.
 2. Create an API key that can read and change this one mailbox, and not send. NightMail's page offers only keys for the whole workspace; the API makes
    this one. `$ADMIN_KEY` is a key with full access, which you can revoke afterwards; the answer shows the new key once, as `secret`:
 
