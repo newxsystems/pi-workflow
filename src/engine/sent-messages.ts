@@ -5,6 +5,9 @@ import type { Question } from "./questions.ts";
 /** A text for a person, with the answers they can pick when it is a question. */
 export type Outgoing = { text: string; choices?: readonly string[] };
 
+/** A file for a person: its name, and where its copy lies on the host while it is posted. */
+export type OutgoingFile = { name: string; path: string };
+
 /** A connection that can post messages, such as a Telegram bot. */
 export type Messenger = {
   /**
@@ -12,6 +15,8 @@ export type Messenger = {
    * reply will name the posted messages.
    */
   post(message: Outgoing, tags: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<readonly string[]>;
+  /** Posts files for the same place, and returns the keys of their messages. */
+  postFiles?(files: readonly OutgoingFile[], tags: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<readonly string[]>;
 };
 
 /** `conversationId` is null for a notice: a message of workflow code that belongs to no session. */

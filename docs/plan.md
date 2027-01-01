@@ -386,6 +386,9 @@ session keeps the provider's session ID for its cache.
 
 **9. ME3 Idle** — `docs/tasks/me3-idle.md`. A run that waits only for the next message of a person is shown as `idle`.
 
+**10. ME4 Files** — `docs/tasks/me4-files.md`. An answer can carry files from the agent's workspace; an idle run's containers stop; the supervisor
+has a workspace with a browser.
+
 ### M7 Port `crm-research`
 
 It acts on a real system (CRM rows). It starts only after the owner says so, and runs against test data first.

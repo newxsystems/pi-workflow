@@ -30,6 +30,8 @@ const image = (process.env["RESEARCH_IMAGE"] ?? "").trim();
 export const RESEARCH_IMAGE = image === "" ? "pi-workflows-research:1" : image;
 export const RESEARCH_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "research" };
 export const FORM_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "form" };
+/** The supervisor's own workspace, one per conversation; the image has a browser. Without Docker it still answers. */
+export const CHAT_ENV: EnvironmentReference = { kind: "docker", image: RESEARCH_IMAGE, workspace: "chat", onUse: true };
 export const FORM_REPLY_TO = (process.env["FORM_REPLY_TO"] ?? "").trim();
 /**
  * The Twenty workspace member that approves reviewer-passed form drafts (owner, 2026-12-18: no manual approval).

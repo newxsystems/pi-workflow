@@ -21,6 +21,8 @@ export type EnvironmentView = {
   executionEndedAt(executionId: number): Promise<number | undefined>;
   /** Whether the execution's run still lives; a missing run is not live. */
   executionLive(executionId: number): Promise<boolean>;
+  /** Whether only the next message of a person wakes the execution. */
+  executionRests(executionId: number): Promise<boolean>;
   report(error: unknown): void;
 };
 
@@ -80,6 +82,11 @@ export type EnvironmentDefinition = {
   open?(view: EnvironmentView): Promise<void>;
   /** Called after an execution ended, in any way. Background removal belongs here. */
   released?(executionId: number): void | Promise<void>;
+  /**
+   * Called when only the next message of a person wakes a live execution, and has for some minutes. What runs for it may stop, and has to start again at
+   * its next use; its files stay.
+   */
+  rest?(executionId: number): Promise<void>;
   /** Called once when a host closes; live containers must stay. */
   close?(): void | Promise<void>;
   /**

@@ -35,6 +35,8 @@ export type SendOptions = StepOptions & {
   text: string;
   /** The session of this run that a reply goes to. Without one the message is a notice, and a reply starts a new session. */
   session?: string;
+  /** Files of an environment of this run, posted after the text in a step of their own, `<key>:files`. */
+  files?: { from: EnvironmentReference; paths: readonly string[] };
 };
 
 /** Options of `ctx.ask`. */
@@ -84,6 +86,11 @@ export type AgentOptions<S extends Schema> = {
    * only for the step that creates the session. The agent must be the one of that session.
    */
   continues?: number;
+  /**
+   * The name of an answer field that lists files of the step's environment. An answer with a file that cannot be sent is not
+   * accepted, and the agent is told why.
+   */
+  files?: string;
   /** The run calls `ctx.nextMessage` for this session after the step, so a reply that comes in between is kept for it. */
   listens?: boolean;
   /** Limit of this agent step; the default is one hour. */

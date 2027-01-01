@@ -171,6 +171,7 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
+    if (reference["onUse"] === true) return undefined;
     const known = workspaceImages.get(ensureKey(scope, fields.workspace));
     if (known !== undefined && known !== fields.image) {
       return `workspace "${fields.workspace}" already uses image "${known}"; this step names "${fields.image}"`;
@@ -211,31 +212,17 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
     return undefined;
   };
 
-  const create = async (reference: EnvironmentReference, scope: EnvironmentScope): Promise<ExecutionEnv> => {
-    const wanted = await describe(reference, scope);
+  /** Asks Docker nothing: a tool that needs no container works without one, and the first command starts it. */
+  const create = (reference: EnvironmentReference, scope: EnvironmentScope): ExecutionEnv => {
+    const { workspace } = basicFields(reference, scope, resolved.images);
     return new RemoteExecutionEnv({
-      connection: connectionFor(wanted, scope),
-      id: `docker:${wanted.name}`,
+      connection: connectionByReference(reference, scope),
+      id: `docker:${containerName(scope, workspace)}`,
       cwd: WORKSPACE_PATH,
     });
   };
 
-  const connectionFor = (wanted: Wanted, scope: EnvironmentScope): Connection => {
-    const existing = connections.get(wanted.name);
-    if (existing !== undefined) return existing;
-    const connection = new PiEnvConnection({
-      command: async () => {
-        if (closed) throw new Error("The docker environment is closed");
-        await ensureRunning(wanted, scope);
-        return ["docker", "exec", "-i", wanted.name, PI_ENV_PATH];
-      },
-    });
-    connections.set(wanted.name, connection);
-    connectionExecutions.set(wanted.name, scope.executionId);
-    return connection;
-  };
-
-  /** A connection whose start validates the reference again, for MCP and other host code that has no check first. */
+  /** The connection of a workspace. Its start validates the reference, because not every use has a check first. */
   const connectionByReference = (reference: EnvironmentReference, scope: EnvironmentScope): Connection => {
     const fields = basicFields(reference, scope, resolved.images);
     const name = containerName(scope, fields.workspace);
@@ -254,18 +241,23 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
     return connection;
   };
 
-  /** Drops the in-memory state of one execution: its image reservations and its connections, closed. */
-  const dropExecution = (executionId: number): void => {
-    const prefix = `${databaseId}:${executionId}:`;
-    for (const key of [...workspaceImages.keys()]) {
-      if (key.startsWith(prefix)) workspaceImages.delete(key);
-    }
+  /** Closes the connections of one execution; the next use makes a new one. */
+  const closeConnections = (executionId: number): void => {
     for (const [name, execution] of [...connectionExecutions]) {
       if (execution !== executionId) continue;
       connections.get(name)?.close();
       connections.delete(name);
       connectionExecutions.delete(name);
     }
+  };
+
+  /** Drops the in-memory state of one execution: its image reservations and its connections, closed. */
+  const dropExecution = (executionId: number): void => {
+    const prefix = `${databaseId}:${executionId}:`;
+    for (const key of [...workspaceImages.keys()]) {
+      if (key.startsWith(prefix)) workspaceImages.delete(key);
+    }
+    closeConnections(executionId);
   };
 
   const ensureRunning = async (wanted: Wanted, scope: EnvironmentScope): Promise<void> => {
@@ -503,6 +495,19 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
     return removed;
   };
 
+  /**
+   * Stops the containers of an execution that rests. Under the lock of ensureRunning(): a command that comes meanwhile gets a
+   * new connection, whose start waits here and then starts the container again.
+   */
+  const stopResting = (executionId: number): Promise<void> => withCreateLock(async () => {
+    if (closed || view === undefined || !await view.executionRests(executionId)) return;
+    closeConnections(executionId);
+    for (const name of await runningContainers(databaseId, executionId)) {
+      const result = await runDocker(["stop", "--time", "2", name]);
+      if (result.code !== 0) throw new Error(`Could not stop container ${name}: ${result.stderr.trim()}`);
+    }
+  });
+
   const cleanupAtOpen = async (): Promise<void> => {
     if (view === undefined) return;
     try {
@@ -512,7 +517,11 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
         const info = await inspectContainer(name);
         if (info === undefined) continue;
         const executionId = executionIdOf(info.labels);
-        if (executionId !== undefined && await view.executionLive(executionId)) continue;
+        if (executionId !== undefined && await view.executionLive(executionId)) {
+          // The host ended before it could stop this one.
+          if (info.running) await stopResting(executionId);
+          continue;
+        }
         const result = await runDocker(["rm", "-f", name]);
         if (result.code !== 0) report(new Error(`Could not remove container ${name}: ${result.stderr.trim()}`));
       }
@@ -652,6 +661,7 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
       dropExecution(executionId);
       void removeExecutionResources(executionId).catch(report);
     },
+    rest: stopResting,
     async close() {
       closed = true;
       for (const connection of connections.values()) connection.close();
@@ -937,11 +947,12 @@ function parseDate(value: unknown): number {
   return Number.isFinite(at) ? at : 0;
 }
 
-async function runningContainers(databaseId: string): Promise<string[]> {
+async function runningContainers(databaseId: string, executionId?: number): Promise<string[]> {
   return listNames([
     "ps",
     "--filter", `label=${MANAGED}=${MANAGED_VALUE}`,
     "--filter", `label=${DATABASE}=${databaseId}`,
+    ...(executionId === undefined ? [] : ["--filter", `label=${EXECUTION}=${String(executionId)}`]),
     "--filter", "status=running",
     "--format", "{{.Names}}",
   ]);

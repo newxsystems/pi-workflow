@@ -104,6 +104,7 @@ function pullView(databaseId: string): EnvironmentView {
     databaseId,
     executionEndedAt: async () => 0,
     executionLive: async () => false,
+    executionRests: async () => false,
     report: () => {
       // Pull reports its own failures; a cleanup error must not hide its result.
     },

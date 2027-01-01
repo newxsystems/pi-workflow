@@ -21,6 +21,7 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
+import { answerFilesProblem } from "./answer-files.ts";
 import { boundValue, toJsonValue } from "./bounds.ts";
 import { ASK_TOOL, hasOpenQuestions, stepQuestions } from "./questions.ts";
 import { schemaProblem } from "./schema.ts";
@@ -48,6 +49,8 @@ export type AnswerDocState = {
   signalKey: string;
   /** The step's schema, checked inside finish. */
   schema: JsonValue | null;
+  /** The field of the answer that lists files to send, when the step names one. */
+  files?: string;
   /** How many chances failed, whether a refused finish or a run that ended without an answer. */
   failures: number;
   /** Tool calls already counted: a replayed call after a crash must not count a second time. */
@@ -312,9 +315,13 @@ export function finishTool(schema: JsonValue, hash: string): ToolRegistration {
       const value = raw.found ? raw.value : fallback.found ? fallback.value : undefined;
       if (value === undefined) return answerResult("The finish call carried no value; call finish with one.", true);
       const checked = finishValue(stored, value);
-      if ("problem" in checked) {
-        const { abandoned } = await refuseAnswer(api, checked.problem, context);
-        const text = `Your answer was not usable: ${checked.problem}.`;
+      const answer = "problem" in checked ? null : checked.value;
+      const unusable = "problem" in checked
+        ? checked.problem
+        : doc.files === undefined ? undefined : await answerFilesProblem(answer, doc.files, api.env, context);
+      if (unusable !== undefined) {
+        const { abandoned } = await refuseAnswer(api, unusable, context);
+        const text = `Your answer was not usable: ${unusable}.`;
         return abandoned
           ? { ...answerResult(text, true), control: { terminate: true } }
           : answerResult(`${text} Call finish again with a corrected value.`, true);
@@ -328,7 +335,7 @@ export function finishTool(schema: JsonValue, hash: string): ToolRegistration {
         if (wait !== undefined) return;
         const takeBack = await takeBackUnread(tx, api.conversationId);
         takeBack();
-        current.answer = checked.value;
+        current.answer = answer;
         current.answeredAt = api.now();
         current.lastProblem = null;
         written = true;

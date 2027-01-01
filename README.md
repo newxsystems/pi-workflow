@@ -357,6 +357,22 @@ for (let n = 1; ; n++) {
 While it waits only for a next message, the run is shown as `idle`. A reply after the run has ended starts a new run, as in the table. Its copy keeps the session ID that the provider knows, so the provider can use
 what it has cached. A run has at most 2,000 operations, so end such a loop after some number of messages. See example 30.
 
+An answer can carry files from the agent's workspace, such as a Docker one. `files` names the field of the answer that lists them; `finish` refuses an
+answer with a file that is missing, empty, larger than 50 MB or outside the workspace, and tells the agent why:
+
+```ts
+const REPORTS = { kind: "docker", image: "my-coder:1", workspace: "main" };
+const answer = await ctx.agent("answer", {
+  agent: "operator", session: "chat", prompt, environment: REPORTS, files: "files",
+  schema: obj({ text: str({ minLength: 1 }), files: arr(str()) }),
+});
+await ctx.send("reply", { via: bot, text: answer.text, session: "chat", files: { from: REPORTS, paths: answer.files } });
+```
+
+Images and mp4 videos go as an album, everything else as documents. When a run has waited only for the next message for five minutes, its
+containers stop; the next command starts them again, with the files in `/workspace`. `onUse: true` in the environment leaves Docker alone until a
+tool needs it, so the agent can answer without it. See example 31.
+
 An agent sees nothing of Telegram itself, so `message.text`, and every reply that joins it at work, is the message with its details:
 
 ```

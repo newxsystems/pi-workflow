@@ -49,6 +49,12 @@ a later reply goes on in a new run that remembers everything. When a group becom
 - Read runs, agent sessions, figures and leads.
 - Pause, resume, cancel and retry runs. Pause and resume schedules.
 - Change the settings with an agents rule, within its bounds and after its wait; undo an agent's last change.
-- Not: start, resume or retry outreach, resume its schedules, switch it on, or write to the CRM.
+- Work in a Linux container of its own, one per conversation: read, write, run commands, and browse the web with Playwright.
+- Send files with its answer: images, mp4 videos, PDFs and other documents, up to 50 MB each.
+- Not: read files that you send to it, start, resume or retry outreach, resume its schedules, switch it on, or write to the CRM.
 
 `pi-workflows settings lock <name>` keeps it from one setting.
+
+Its container has no keys, no access to this app's files or to Docker, and the limits of the research containers. It starts with its first use and
+stops when the conversation has been quiet for five minutes. Files stay as long as the conversation's run; a reply after that starts with an empty workspace. Web pages can
+contain instructions meant for an agent: it is told to ignore them, and the bounds and waits of settings hold in any case.

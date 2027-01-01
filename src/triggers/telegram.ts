@@ -10,6 +10,7 @@ import { sendMessageTool } from "../engine/send-tool.ts";
 import type { Messenger } from "../engine/sent-messages.ts";
 import { constantTimeTextEqual } from "./compare.ts";
 import { asRecord, telegramApi, textParts, type JsonRecord, type TelegramApi } from "./telegram-api.ts";
+import { fileGroups, sendGroup } from "./telegram-files.ts";
 import {
   defineWebhook,
   type WebhookAction,
@@ -74,26 +75,17 @@ export function telegram(options: TelegramOptions): Telegram {
 
   const messenger: Messenger = {
     async post({ text, choices }, tags, signal) {
-      const bot = api.botId();
-      const [, askedBot, chat, message] = (tags[PLACE_TAG] ?? "").split("/");
-      const place: JsonRecord = askedBot === bot
-        ? { chat_id: Number(chat), reply_parameters: { message_id: Number(message), allow_sending_without_reply: true } }
-        : { chat_id: home };
-      const keys: string[] = [];
+      const place = placeOf(api.botId(), tags, home);
       const parts = textParts(text);
-      for (const [index, part] of parts.entries()) {
+      return sendInOrder(parts, "parts of the message", signal, async (part, index) => {
         const buttons = index === parts.length - 1 ? buttonsOf(choices ?? []) : {};
-        const send = (): Promise<JsonRecord> => api.call("sendMessage", { ...place, ...buttons, text: part }, signal);
-        // The first part may fail as it is: nothing was sent then. After it, one more try is better than half a message.
-        const sent = index === 0 ? await send() : await send().catch(async () => {
-          await delay(PART_RETRY_MS, undefined, signal === undefined ? {} : { signal });
-          return send();
-        }).catch((error: unknown) => {
-          throw new Error(`Only ${index} of ${parts.length} parts of the message were sent: ${errorText(error)}`);
-        });
-        keys.push(messageKey(bot, numberOf(asRecord(sent["chat"])?.["id"]), numberOf(sent["message_id"])));
-      }
-      return keys;
+        return [keyOf(api.botId(), await api.call("sendMessage", { ...place, ...buttons, text: part }, signal))];
+      });
+    },
+    async postFiles(files, tags, signal) {
+      const place = placeOf(api.botId(), tags, home);
+      return sendInOrder(await fileGroups(files), "groups of files", signal, async (group) =>
+        (await sendGroup(api, place, group, signal)).map((sent) => keyOf(api.botId(), asRecord(sent) ?? {})));
     },
   };
   return {
@@ -106,6 +98,42 @@ export function telegram(options: TelegramOptions): Telegram {
       handle: (request) => handle(request, api, new Set(allow), options.onMention),
     }),
   };
+}
+
+/** The chat of a run's messages: below the message that asked for it, or the bot's home. */
+function placeOf(bot: string, tags: Readonly<Record<string, string>>, home: number): JsonRecord {
+  const [, askedBot, chat, message] = (tags[PLACE_TAG] ?? "").split("/");
+  return askedBot === bot
+    ? { chat_id: Number(chat), reply_parameters: { message_id: Number(message), allow_sending_without_reply: true } }
+    : { chat_id: home };
+}
+
+/**
+ * Sends several messages and returns their keys. The first may fail as it is: nothing was sent then. After it, one more try
+ * is better than half of it.
+ */
+async function sendInOrder<T>(
+  messages: readonly T[],
+  what: string,
+  signal: AbortSignal | undefined,
+  send: (message: T, index: number) => Promise<string[]>,
+): Promise<string[]> {
+  const keys: string[] = [];
+  for (const [index, message] of messages.entries()) {
+    const sent = index === 0 ? await send(message, index) : await send(message, index).catch(async () => {
+      await delay(PART_RETRY_MS, undefined, signal === undefined ? {} : { signal });
+      return send(message, index);
+    }).catch((error: unknown) => {
+      throw new Error(`Only ${index} of ${messages.length} ${what} were sent: ${errorText(error)}`);
+    });
+    keys.push(...sent);
+  }
+  return keys;
+}
+
+/** The key of a message that the bot has sent, from Telegram's answer. */
+function keyOf(bot: string, sent: JsonRecord): string {
+  return messageKey(bot, numberOf(asRecord(sent["chat"])?.["id"]), numberOf(sent["message_id"]));
 }
 
 /** One button per choice. A press brings back the number only; the text comes from the record of the question. */

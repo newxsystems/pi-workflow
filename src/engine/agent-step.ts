@@ -89,6 +89,8 @@ export type AgentInput = {
   environment: JsonValue;
   /** The step's own narrowing of its agent's tools, stored with the request. */
   filter?: AgentToolFilter;
+  /** The field of the answer that lists files to send. */
+  files?: string;
   timeoutMs: number;
   /** Set for a subagent: the step whose tool call created this one. */
   parent?: SubagentOf;
@@ -735,6 +737,8 @@ export const AgentStep = defineTask<AgentInput, AgentState, JsonValue>({
         answer.agentTaskId = task.id;
         answer.signalKey = `abandoned-${task.id}`;
         answer.schema = task.input.schema;
+        if (task.input.files === undefined) delete answer.files;
+        else answer.files = task.input.files;
         answer.failures = 0;
         answer.refusedCalls = {};
         answer.lastProblem = null;

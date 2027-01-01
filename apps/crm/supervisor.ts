@@ -1,14 +1,20 @@
 // The supervisor: an agent in a Telegram group that looks after this app's runs, schedules and settings.
-import { obj, str } from "@earendil-works/pi-schema";
+import { arr, obj, opt, str, type Static } from "@earendil-works/pi-schema";
 import {
   defineAgent, defineWorkflow, manageTools, StepFailed, telegram, TelegramMessage,
   type AgentDefinition, type Telegram, type WebhookDefinition, type Workflow,
 } from "../../src/index.ts";
-import { SUPERVISOR_PROMPT } from "./config.ts";
+import { CHAT_ENV, SUPERVISOR_PROMPT } from "./config.ts";
 import { supervisorIdleHours, supervisorMinutes, supervisorModel, supervisorThinking, supervisorTurns } from "./settings.ts";
 import { findLeads, readLead } from "./supervisor-tools.ts";
 
-const Answer = obj({ text: str({ description: "Your whole answer: this is what gets posted in Telegram, as a reply to the message" }) });
+const Answer = obj({
+  text: str({ minLength: 1, description: "Your whole answer: this is what gets posted in Telegram, as a reply to the message" }),
+  files: opt(arr(str(), {
+    maxItems: 20,
+    description: "Paths of files in /workspace to send along, such as a PDF, an image or a video; at most 50 MB each",
+  })),
+});
 
 /** A run has a limited number of operations; a reply after this many messages goes on in a new run, with a copy of the session. */
 const MAX_MESSAGES = 100;
@@ -38,7 +44,7 @@ export function supervisor(): Supervisor {
   const chat = defineWorkflow({
     name: "supervisor-chat",
     description: "One conversation with the supervisor in Telegram",
-    version: 2,
+    version: 3,
     input: TelegramMessage,
     // Only a message in Telegram starts one.
     peopleOnly: true,
@@ -50,29 +56,37 @@ export function supervisor(): Supervisor {
           timeoutMs: supervisorMinutes.get() * 60_000,
           idleMs: supervisorIdleHours.get() * 60 * 60_000,
         }));
-        let text: string;
+        let answer: Static<typeof Answer>;
         try {
-          const answer = await ctx.agent(`answer-${n}`, {
+          answer = await ctx.agent(`answer-${n}`, {
             agent: message.agent ?? "supervisor",
             session: "chat",
             prompt,
             schema: Answer,
+            files: "files",
+            environment: CHAT_ENV,
             timeoutMs: limits.timeoutMs,
             listens: !last,
             ...(message.session === undefined ? {} : { continues: message.session }),
           });
-          text = answer.text;
         } catch (error) {
           if (!(error instanceof StepFailed)) throw error;
           // Without this the person would wait for an answer that never comes. The conversation goes on with their next message.
-          text = `I could not finish this (run ${ctx.runId}): ${error.message}`.slice(0, 1_000);
+          answer = { text: `I could not finish this (run ${ctx.runId}): ${error.message}`.slice(0, 1_000) };
           if (n === 1 && message.session !== undefined) {
             // The copy of the older session may not exist, and replies to that one would wait for it as long as this run is open.
-            await ctx.send("failed", { via: bot, text, session: "chat" });
+            await ctx.send("failed", { via: bot, text: answer.text, session: "chat" });
             throw error;
           }
         }
-        await ctx.send(`reply-${n}`, { via: bot, text, session: "chat" });
+        const { text, files = [] } = answer;
+        try {
+          await ctx.send(`reply-${n}`, { via: bot, text, session: "chat", files: { from: CHAT_ENV, paths: files } });
+        } catch (error) {
+          if (!(error instanceof StepFailed)) throw error;
+          const problem = `I could not send ${files.length === 0 ? "my answer" : "everything"} (run ${ctx.runId}): ${error.message}`;
+          await ctx.send(`unsent-${n}`, { via: bot, text: problem.slice(0, 1_000), session: "chat" });
+        }
         if (last) return { messages: n };
         const next = await ctx.nextMessage(`message-${n + 1}`, { session: "chat", timeoutMs: limits.idleMs });
         if (next.kind === "expired") return { messages: n };
@@ -106,6 +120,7 @@ export function supervisor(): Supervisor {
       manageTools.listSettings, manageTools.changeSetting, manageTools.undoSetting, manageTools.measureSetting, manageTools.measureWork,
       findLeads, readLead, bot.sendMessage, bot.ask,
     ],
+    environmentTools: ["read", "write", "edit", "bash"],
     maxTurns: supervisorTurns,
   });
   return { workflows: [chat], agents: [agent], webhooks: [bot.webhook] };

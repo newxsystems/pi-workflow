@@ -171,6 +171,8 @@ export type AgentHost = {
   readonly snapshots?: SnapshotStore;
   /** A top-level run ended: remove its containers and networks in the background. */
   readonly executionEnded?: (executionId: number) => void;
+  /** Only the next message of a person wakes this live execution. */
+  readonly executionRests?: (executionId: number) => void;
   /** A directory checkpoint was stored: add it to the host's index and catalog copy, which decide nothing. */
   readonly snapshotCaptured?: (executionId: number, captured: SnapshotCapture) => void;
   /** The host's locked MCP tools, when it has MCP servers. */

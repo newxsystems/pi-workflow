@@ -70,6 +70,9 @@ import { ProcessLock } from "./lock.ts";
 import type { McpServerState } from "./mcp/manager.ts";
 import { buildMcpRuntime, type McpOptions, type McpRuntime } from "./mcp/runtime.ts";
 
+/** How long a conversation is quiet before its containers stop: quick replies find the browser as it was. */
+const REST_AFTER_MS = 5 * 60_000;
+
 /** A failure of host code that is not a Durable task: the HTTP server, a webhook, or a schedule's poll. */
 export type HostFailure =
   | { kind: "http" }
@@ -312,6 +315,15 @@ export async function openHost(options: HostOptions): Promise<Host> {
     index.start();
     const openHarness = harness;
     const openStorage = storage;
+    const executionRests = async (executionId: number): Promise<boolean> =>
+      (await runs.get(executionId as RunId))?.idle === true; // execution IDs are top-level run task IDs
+    const restTimers = new Map<number, NodeJS.Timeout>();
+    /** Ends what runs in the environments of an execution that still rests. */
+    const restExecution = async (executionId: number): Promise<void> => {
+      if (!await executionRests(executionId)) return;
+      mcpRuntime?.executionEnded(executionId);
+      for (const definition of environments.values()) await definition.rest?.(executionId);
+    };
     const environmentView: EnvironmentView = {
       databaseId,
       executionEndedAt: async (executionId) => {
@@ -323,6 +335,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
         if (record === undefined) return false;
         return record.state.status !== "terminal";
       },
+      executionRests,
       report: (error) => options.onReport?.({ kind: "environment_error", error }),
     };
     for (const definition of environments.values()) {
@@ -392,6 +405,15 @@ export async function openHost(options: HostOptions): Promise<Host> {
             options.onReport?.({ kind: "environment_error", error });
           });
         }
+      },
+      executionRests: (executionId) => {
+        clearTimeout(restTimers.get(executionId));
+        const timer = setTimeout(() => {
+          restTimers.delete(executionId);
+          void restExecution(executionId).catch((error: unknown) => options.onReport?.({ kind: "environment_error", error }));
+        }, REST_AFTER_MS);
+        timer.unref();
+        restTimers.set(executionId, timer);
       },
       agentOf: async (conversationId, context) => {
         const conversation = await openHarness.conversation(conversationId, context);
@@ -472,6 +494,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
       async close() {
         if (closed) return;
         closed = true;
+        for (const timer of restTimers.values()) clearTimeout(timer);
         try {
           // The daily prune timer stops and a pending catalog copy is written, then the index stops writing.
           await retention?.close();

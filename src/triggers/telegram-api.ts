@@ -1,8 +1,11 @@
 // Calls to Telegram's Bot API: one method at a time, its rate limit, and texts cut into parts that Telegram takes.
 import { setTimeout as delay } from "node:timers/promises";
+import { openAsBlob } from "node:fs";
 import type { JsonValue } from "@earendil-works/chord/json";
+import type { OutgoingFile } from "../engine/sent-messages.ts";
 
 const CALL_TIMEOUT_MS = 20_000;
+const UPLOAD_TIMEOUT_MS = 5 * 60_000;
 /** A longer rate limit is an error for the caller, who has its own retries. */
 const MAX_LIMIT_SECONDS = 30;
 const MAX_TRIES = 3;
@@ -17,9 +20,15 @@ export type TelegramApi = {
   /** The bot's name as people mention it, without the @. Asked for once. */
   username(): Promise<string>;
   call(method: string, params: JsonRecord, signal?: AbortSignal): Promise<JsonRecord>;
+  /** Calls a method with files, each under the name of its form field. */
+  upload(method: string, params: JsonRecord, files: ReadonlyMap<string, OutgoingFile>, signal?: AbortSignal): Promise<JsonValue>;
 };
 
-type Answer = { ok: true; result: JsonRecord } | { ok: false; problem: string; waitSeconds: number | undefined };
+/** Telegram does not take what was sent. A rate limit is none of these. */
+export class TelegramRefusal extends Error {}
+
+type Files = ReadonlyMap<string, OutgoingFile>;
+type Answer = { ok: true; result: JsonValue } | { ok: false; problem: string; waitSeconds: number | undefined };
 
 export function telegramApi(server: string, readToken: () => string | undefined): TelegramApi {
   const token = (): string => {
@@ -29,15 +38,17 @@ export function telegramApi(server: string, readToken: () => string | undefined)
     return value;
   };
 
-  const ask = async (method: string, params: JsonRecord, signal: AbortSignal | undefined): Promise<Answer> => {
+  const ask = async (method: string, params: JsonRecord, files: Files | undefined, signal: AbortSignal | undefined): Promise<Answer> => {
     const url = `${server}/bot${token()}/${method}`;
-    const limit = AbortSignal.timeout(CALL_TIMEOUT_MS);
+    const limit = AbortSignal.timeout(files === undefined ? CALL_TIMEOUT_MS : UPLOAD_TIMEOUT_MS);
+    const content = files === undefined
+      ? { headers: { "content-type": "application/json" }, body: JSON.stringify(params) }
+      : { body: await formOf(params, files) };
     let body: JsonRecord | undefined;
     try {
       const response = await fetch(url, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(params),
+        ...content,
         signal: signal === undefined ? limit : AbortSignal.any([limit, signal]),
       });
       body = asRecord(await response.json() as JsonValue); // response.json() returns parsed JSON
@@ -45,7 +56,7 @@ export function telegramApi(server: string, readToken: () => string | undefined)
       // The address holds the token (I17), so only the kind of the error goes on, never its text.
       throw new Error(`Telegram did not answer ${method} (${error instanceof Error ? error.name : "unknown"})`);
     }
-    if (body?.["ok"] === true) return { ok: true, result: asRecord(body["result"]) ?? {} };
+    if (body?.["ok"] === true) return { ok: true, result: body["result"] ?? null };
     const waitSeconds = asRecord(body?.["parameters"])?.["retry_after"];
     const problem = body?.["description"];
     return {
@@ -55,15 +66,20 @@ export function telegramApi(server: string, readToken: () => string | undefined)
     };
   };
 
-  const call = async (method: string, params: JsonRecord, signal?: AbortSignal): Promise<JsonRecord> => {
+  const send = async (method: string, params: JsonRecord, files: Files | undefined, signal: AbortSignal | undefined): Promise<JsonValue> => {
     for (let tries = 1; ; tries++) {
-      const answer = await ask(method, params, signal);
+      const answer = await ask(method, params, files, signal);
       if (answer.ok) return answer.result;
       const { problem, waitSeconds } = answer;
-      if (waitSeconds === undefined || waitSeconds > MAX_LIMIT_SECONDS || tries >= MAX_TRIES) throw new Error(problem);
+      if (waitSeconds === undefined || waitSeconds > MAX_LIMIT_SECONDS || tries >= MAX_TRIES) {
+        throw waitSeconds === undefined ? new TelegramRefusal(problem) : new Error(problem);
+      }
       await delay(waitSeconds * 1_000, undefined, signal === undefined ? {} : { signal });
     }
   };
+
+  const call = async (method: string, params: JsonRecord, signal?: AbortSignal): Promise<JsonRecord> =>
+    asRecord(await send(method, params, undefined, signal)) ?? {};
 
   let name: string | undefined;
   return {
@@ -77,7 +93,18 @@ export function telegramApi(server: string, readToken: () => string | undefined)
       return name;
     },
     call,
+    upload: send,
   };
+}
+
+/** Telegram wants objects and lists as JSON text inside a form. The files are read while they are sent. */
+async function formOf(params: JsonRecord, files: Files): Promise<FormData> {
+  const form = new FormData();
+  for (const [name, value] of Object.entries(params)) {
+    if (value !== undefined) form.append(name, typeof value === "string" ? value : JSON.stringify(value));
+  }
+  for (const [field, file] of files) form.append(field, await openAsBlob(file.path), file.name);
+  return form;
 }
 
 /** The object in a JSON value from outside, or undefined when it is something else. */

@@ -26,6 +26,7 @@ import {
 import type {
   AgentOptions,
   EventResult,
+  SendOptions,
   StepInfo,
   StepOptions,
   WaitOptions,
@@ -55,6 +56,7 @@ import { assertSchema, formatValidationErrors } from "./schema.ts";
 import { NextMessage, PersonAnswer, type Question } from "./questions.ts";
 import { recordSent, type Messenger, type Outgoing } from "./sent-messages.ts";
 import { listen } from "./replies.ts";
+import { withCopies } from "./answer-files.ts";
 import { createSession, SessionDoc, type SessionFacts } from "./session-doc.ts";
 import {
   filterEntryProblem,
@@ -1181,7 +1183,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
   const post = async (
     key: string,
     via: Messenger,
-    message: Outgoing,
+    message: Outgoing | NonNullable<SendOptions["files"]>,
     session: string | undefined,
     question: Question | undefined,
     options: StepOptions,
@@ -1189,12 +1191,19 @@ async function execute<I extends JsonValue, R extends JsonValue>(
     const conversationId = session === undefined ? null : sessions[session];
     if (conversationId === undefined) return fail(`Message "${key}" names session "${session}", which this run does not have`);
     posts.set(key, { conversationId, ...(question === undefined ? {} : { question }) });
-    await contextOperations.step(key, async ({ signal }) => [...await via.post(message, tags, signal)], {
+    await contextOperations.step(key, async ({ signal, workspace }) => {
+      if ("text" in message) return [...await via.post(message, tags, signal)];
+      if (via.postFiles === undefined) throw new Error("This connection cannot post files");
+      return withCopies(await workspace(message.from), message.paths, async (files) => [...await via.postFiles?.(files, tags, signal) ?? []]);
+    }, {
       attempts: 3,
-      timeoutMs: 120_000,
+      timeoutMs: "text" in message ? 120_000 : 10 * 60_000,
       ...options,
     });
   };
+
+  /** The waits of `ctx.nextMessage`. */
+  const personWaits = new Set<string>();
 
   /** `before` runs in the commit that creates the wait, ahead of it. */
   const wait = <A extends Schema = Schema<JsonValue>>(
@@ -1249,8 +1258,9 @@ async function execute<I extends JsonValue, R extends JsonValue>(
       return pending.promise as Promise<T>; // the step stores a JSON value
     },
     send: async (key, options) => {
-      const { via, text, session, ...stepOptions } = options;
+      const { via, text, session, files, ...stepOptions } = options;
       await post(key, via, { text }, session, undefined, stepOptions);
+      if (files !== undefined && files.paths.length > 0) await post(`${key}:files`, via, files, session, undefined, stepOptions);
     },
     ask: async (key, options) => {
       const { via, question, session, timeoutMs } = options;
@@ -1261,6 +1271,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
     nextMessage: (key, { session, timeoutMs }) => {
       const conversationId = sessions[session];
       if (conversationId === undefined) return fail(`Wait "${key}" names session "${session}", which this run does not have`);
+      personWaits.add(key);
       return wait(key, { schema: NextMessage, ...(timeoutMs === undefined ? {} : { timeoutMs }) }, (tx) =>
         listen(tx, conversationId, key, `${task.id}:${key}`));
     },
@@ -1381,6 +1392,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
             createAgentTask(tx, {
               executionId,
               listens: options.listens === true,
+              ...(options.files === undefined ? {} : { files: options.files }),
               runId: task.id,
               key,
               session,
@@ -1742,6 +1754,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
   // What a new operation needs to read first: a commit cannot scan after its first write.
   for (const [key, entry] of creates) if (ops[key] === undefined) await entry.prepare?.();
   let parked = false;
+  let rests = false;
   let conflictEnded = false;
   let written: WrittenChanges | undefined;
   try {
@@ -1862,6 +1875,7 @@ async function execute<I extends JsonValue, R extends JsonValue>(
         });
         await appendInOrder(tx, [...childEvents, ...eventsForWritten(written), ...firedEvents]);
         parked = true;
+        rests = on.size === 1 && [...personWaits].some((key) => ops[key] !== undefined && on.has(ops[key].taskId));
         return { status: "waiting", checkpoint: runningCheckpoint(), on: [...on], policy: "any" };
       }, context),
     );
@@ -1876,6 +1890,8 @@ async function execute<I extends JsonValue, R extends JsonValue>(
   if (written !== undefined) {
     markWritten(written);
     if (parked) committed();
+    // A child that rests says nothing about the rest of its execution.
+    if (parked && rests && task.input.runId === undefined) runHost?.executionRests?.(executionId);
     if (conflictEnded) notifyEnded();
   }
   if (parked) reportRefusedEvents();
@@ -2222,6 +2238,8 @@ function createAgentTask(
     sessionCreated: (name: string) => void;
     /** Whether the run waits for a person's next message after this step; a reminder's turn leaves that as it is. */
     listens?: boolean;
+    /** The field of the answer that lists files to send. */
+    files?: string;
     /** The end of the session this step continues, or why it cannot. */
     origin?: SessionEnd | { problem: string };
   },
@@ -2264,6 +2282,7 @@ function createAgentTask(
       agent: options.agent,
       environment: options.environment,
       ...(options.filter === undefined ? {} : { filter: options.filter }),
+      ...(options.files === undefined ? {} : { files: options.files }),
       timeoutMs: options.timeoutMs,
       ...(problem === undefined ? {} : { problem }),
     };
