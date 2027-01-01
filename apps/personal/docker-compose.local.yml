@@ -1,0 +1,12 @@
+# Local override for running apps/personal/docker-compose.yml without Dokploy:
+#   PERSONAL_AUTH_HOST_PATH=./.auth.json docker compose -f apps/personal/docker-compose.yml -f apps/personal/docker-compose.local.yml up -d
+services:
+  personal:
+    ports:
+      - "127.0.0.1:8793:8793"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+networks:
+  dokploy-network:
+    external: false

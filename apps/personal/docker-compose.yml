@@ -1,0 +1,55 @@
+# Docker Compose stack for deploying apps/personal (e.g. via Dokploy with Compose Path `./apps/personal/docker-compose.yml`).
+services:
+  # Builds and tags the agent workspace image on the host Docker daemon, then idles.
+  # It keeps running so the image stays in use and Dokploy's Docker cleanup does not prune it.
+  workspace-image:
+    build:
+      context: ./image
+      dockerfile: Dockerfile
+    image: pi-workflows-personal-workspace:1
+    entrypoint: ["sleep", "infinity"]
+    init: true
+    restart: unless-stopped
+
+  personal:
+    build:
+      context: ../..
+      dockerfile: apps/personal/Dockerfile
+    # Started means the workspace image exists on the host daemon.
+    depends_on:
+      workspace-image:
+        condition: service_started
+    init: true
+    stop_grace_period: 20s
+    restart: unless-stopped
+    expose:
+      - "8793"
+    volumes:
+      # Talk to the host Docker daemon to spawn sibling workspace containers.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Persistent SQLite DB, search index and snapshots.
+      - personal_data:/app/data
+      # Provider API keys JSON (place on host or replace with a Dokploy File Mount to /run/secrets/auth.json).
+      - ${PERSONAL_AUTH_HOST_PATH:-/srv/pi-workflows/auth.json}:/run/secrets/auth.json:ro
+    environment:
+      PERSONAL_AUTH_FILE: /run/secrets/auth.json
+      PERSONAL_PORT: ${PERSONAL_PORT:-8793}
+      PI_WORKFLOWS_TOKEN: ${PI_WORKFLOWS_TOKEN:?PI_WORKFLOWS_TOKEN is required}
+      # Defaults for settings; `pi-workflows settings` changes them while it runs.
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-opencode-go/deepseek-v4.1-flash}
+      ASSISTANT_THINKING: ${ASSISTANT_THINKING:-medium}
+      PERSONAL_WORKSPACE_IMAGE: ${PERSONAL_WORKSPACE_IMAGE:-pi-workflows-personal-workspace:1}
+      # Telegram bot (docs/guides/personal.md); without the token the bot is off.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      TELEGRAM_ALLOW: ${TELEGRAM_ALLOW:-}
+      TELEGRAM_HOME: ${TELEGRAM_HOME:-}
+    networks:
+      - dokploy-network
+
+volumes:
+  personal_data:
+
+networks:
+  dokploy-network:
+    external: true

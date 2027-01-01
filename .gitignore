@@ -9,3 +9,4 @@ data/
 
 .env
 apps/crm/.auth.json
+apps/personal/.auth.json

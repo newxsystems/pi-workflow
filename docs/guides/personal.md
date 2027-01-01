@@ -1,0 +1,55 @@
+# Guide: the personal assistant in Telegram
+
+## Settings
+
+```sh
+pi-workflows settings --url http://127.0.0.1:8793
+pi-workflows settings set assistant.model opencode-go/deepseek-v4.1-flash --url http://127.0.0.1:8793
+pi-workflows settings set assistant.thinking high --url http://127.0.0.1:8793
+pi-workflows settings set assistant.idle-hours 48 --url http://127.0.0.1:8793
+```
+
+All commands need `PI_WORKFLOWS_TOKEN`. In Docker: `docker exec <personal container> node src/cli.ts settings --url http://127.0.0.1:8793`.
+The full list of settings is in `apps/personal/settings.ts`.
+
+## Telegram
+
+1. Create a bot with @BotFather. If you talk to it in a group, turn privacy mode off (`/setprivacy`) before adding it to the group.
+2. Find your user ID and chat ID: send a message in your group (or DM the bot), then open
+   `https://api.telegram.org/bot<token>/getUpdates` and read `from.id` and `chat.id`. For a private DM, `chat.id` equals `from.id`.
+3. Set the environment variables (in `apps/personal/.env` locally, or in Dokploy); without `TELEGRAM_BOT_TOKEN` the bot stays off, and with it all
+   four are required:
+
+   | Variable | Value |
+   |---|---|
+   | `TELEGRAM_BOT_TOKEN` | from @BotFather |
+   | `TELEGRAM_WEBHOOK_SECRET` | a long random text of letters, digits, `_` and `-` |
+   | `TELEGRAM_ALLOW` | the user IDs that may use the bot, separated by commas |
+   | `TELEGRAM_HOME` | the chat ID the bot listens in (a personal group ID, or your user ID for DMs) |
+
+4. Make **only `/hooks/telegram`** reachable from the internet, on port 8793. Keep the rest of the server private.
+5. Register the webhook:
+
+   ```sh
+   curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" -d url=https://<your domain>/hooks/telegram \
+     -d secret_token="$TELEGRAM_WEBHOOK_SECRET" -d 'allowed_updates=["message","callback_query"]'
+   ```
+6. For mini apps, once: in @BotFather send `/mybots`, pick the bot, then Bot Settings, Configure Mini App, Enable Mini App, and send
+   `https://<your domain>/hooks/telegram/app`.
+
+Mention the bot (`@<bot>`) to begin a new conversation; reply to one of its messages to continue it. A conversation is one run (`assistant-chat`),
+ending after `assistant.idle-hours` (24) without a message; a later reply continues it in a new run that remembers the session.
+
+## Dokploy
+
+Create a Docker Compose service with Compose Path `./apps/personal/docker-compose.yml` and set **Watch Paths** (Auto Deploy, On Push) to:
+
+```text
+src/**
+ui/**
+apps/personal/**
+package.json
+pnpm-lock.yaml
+tsconfig.json
+.dockerignore
+```
