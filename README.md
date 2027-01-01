@@ -336,6 +336,23 @@ and `agent` as shown, because a session keeps its agent. Agents write with the t
 the message that asked for the run, or write to `home`. Runs carry the tags `asked-by` and `telegram`. The text is sent as it is,
 without formatting. When a send step or its host stops at the moment of sending, a message can arrive twice.
 
+An agent sees nothing of Telegram itself, so `message.text`, and every reply that joins it at work, is the message with its details:
+
+```
+<telegram_message conversation="continued" from="Ada" username="ada" chat="Team" chat_type="supergroup" sent="2027-01-01T09:30:00Z" message_id="12">
+<replies_to from="you" sent="2027-01-01T09:28:10Z" message_id="11">
+Two runs failed.
+</replies_to>
+<text>
+why?
+</text>
+</telegram_message>
+```
+
+`conversation` is `new` for a mention and for a reply to a notice. `from="you"` is the bot. What Telegram does not give is left out, and `<` is
+written `&lt;` in all that people wrote. Explain this form in the agent's instructions, and say that only its answer is posted:
+`apps/crm/prompts/supervisor.md` does both.
+
 Setting it up:
 
 1. Create the bot with @BotFather. For mentions in groups, turn its privacy mode off (`/setprivacy`) or make it an admin.

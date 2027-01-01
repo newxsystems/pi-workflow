@@ -114,14 +114,14 @@ const job = defineWorkflow({
   },
 });
 
-// The scripted model answers with all that was written to it, without quotes and their headings: what the session knows.
+// The scripted model answers with all that was written to it, without quotes and details: what the session knows.
 const models = createModels();
 const faux = fauxProvider();
 models.setProvider(faux.provider);
 faux.setResponses(Array.from({ length: 100 }, (): FauxResponseStep => (context: TranscriptContext) => {
   const lines = context.messages.flatMap((message) =>
     message.role === "user"
-      ? contentText(message.content).split("\n").filter((line) => line !== "" && !line.startsWith(">") && !line.endsWith(":"))
+      ? wordsOf(contentText(message.content))
       : []);
   const last = context.messages.at(-1);
   const first = last?.role === "user" ? lines.at(-1) : undefined;
@@ -190,7 +190,7 @@ try {
   const why = await write({ chat: OWNER, text: "why?", to: part2.id });
   equal("the answer about the notice", (await answerTo(why.message)).text, "why?");
   const prompt = (await firstPrompt(why.run)) ?? "";
-  if (!prompt.startsWith("Your earlier message:\n> x")) throw new Error(`The notice is not quoted: ${prompt.slice(0, 80)}`);
+  if (!/^<telegram_message conversation="new" from="Ada" [^>]*>\n<replies_to from="you" [^>]*>\nx/.test(prompt)) throw new Error(`The notice is not quoted: ${prompt.slice(0, 80)}`);
   console.log("a job wrote by itself, its long text in two parts; replies found its agent, or started fresh from the notice");
 
   // 5. A reply that joined a run is not lost when that run is cancelled before its agent read it.
@@ -209,6 +209,12 @@ try {
 } finally {
   await close();
   fakeTelegram.close();
+}
+
+/** What people wrote in the messages of a prompt; a prompt that is no Telegram message counts as it is. */
+function wordsOf(prompt: string): string[] {
+  if (!prompt.includes("<telegram_message")) return [prompt];
+  return [...prompt.matchAll(/<text>\n([^]*?)\n<\/text>/g)].map(([, words = ""]) => words);
 }
 
 async function open(): Promise<{ host: Host; http: HttpServer }> {
@@ -245,6 +251,7 @@ async function write(options: { text: string; from?: number; chat?: number; to?:
       update_id: ++updates,
       message: {
         message_id: message,
+        date: 1_798_000_000 + message,
         from: { id: options.from ?? OWNER, first_name: "Ada" },
         chat: { id: options.chat ?? GROUP },
         text: options.text,

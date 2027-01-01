@@ -203,7 +203,7 @@ try {
   const again = await asked("Where to?");
   equal("a reply beside the question", (await write(newest("I begin."), "stop it")).result, "joined");
   const said = await resultOf(other);
-  if (!String(said).includes("did not answer this question") || !String(said).endsWith("stop it")) throw new Error(`The agent got ${String(said)}`);
+  if (!String(said).includes("did not answer this question") || !String(said).includes("<text>\nstop it\n</text>")) throw new Error(`The agent got ${String(said)}`);
   equal("a press after it", (await press(again.id, 0)).result, "closed");
   console.log("a reply to another message of the agent ended its question, and the agent read it");
 
@@ -212,7 +212,7 @@ try {
   await until("the slow question", () => slowPosts === 1);
   equal("a reply before the question opened", (await write(newest("I begin."), "take the first")).result, "joined");
   const both = String(await resultOf(slowly));
-  if (!both.startsWith("The person has just written another message") || !both.endsWith("take the first")) throw new Error(`The agent got ${both}`);
+  if (!both.startsWith("The person has just written another message") || !both.includes("<text>\ntake the first\n</text>")) throw new Error(`The agent got ${both}`);
   equal("an answer to it", (await press(newest(SLOW_QUESTION), 0)).result, "closed");
   console.log("a question did not open while a reply was waiting to be read");
 
@@ -225,8 +225,8 @@ try {
   await until("the cancel", async () => (await host.runs.get(dropped))?.status === "cancelled");
   const next = await write(newest("I begin."), "and be quick");
   equal("a reply after the cancel", next.result, "started");
-  const quoted = ["use the old one", "and be quick"].map((words) => `Your earlier message:\n> I begin.\n\n${words}`);
-  equal("both replies", await resultOf(next.id as RunId), quoted.join("\n\n")); // the host's own run ID
+  const unread = String(await resultOf(next.id as RunId)); // the host's own run ID
+  equal("both replies", [...unread.matchAll(/<text>\n(.*)\n<\/text>/g)].map(([, words]) => words), ["use the old one", "and be quick"]);
   console.log("a reply that a cancelled agent had not read went along with the next one");
 
   // 4. An answer during a pause counts, and the agent goes on after the resume.

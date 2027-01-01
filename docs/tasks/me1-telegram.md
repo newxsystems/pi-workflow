@@ -52,6 +52,10 @@ await ctx.send("reply", { via: bot, text, session: "chat" });
    and Telegram's own description. The webhook's secret header is compared in constant time.
 9. `api` sets another Bot API server (Telegram supports self-hosted ones); the example uses it for a local fake.
 
+10. **What the agent reads** (2027-01-01): the owner's first real conversation showed that the agent did not know it was in Telegram. Each message is a
+    `<telegram_message>` with the writer, the chat, the time, `conversation="new"` or `"continued"`, and the message it replies to. This takes the place
+    of the plain quotes of rules 1 and 2.
+
 ## Work items
 
 1. `src/engine/sent-messages.ts`: `Messenger`, the records. `src/engine/replies.ts`: rule 3. `src/engine/send-tool.ts`: the tool.

@@ -26,7 +26,10 @@ const PART_RETRY_MS = 3_000;
 
 /** The input of the workflow that a mention or a reply starts. */
 export const TelegramMessage = obj({
-  /** What the person wrote, below a quote of the message it replies to. */
+  /**
+   * The message as an agent should read it: a `<telegram_message>` with who wrote it, where and when, whether it begins a
+   * conversation, and the message it replies to. Several when earlier replies were not read yet.
+   */
   text: str(),
   /** The person's name. */
   by: str(),
@@ -158,7 +161,7 @@ async function handle(
     message: id,
     ...(session === undefined ? {} : { session: session.id, agent: session.agent }),
   });
-  const fresh = `${quoteOf(message, replied, bot)}${text}`;
+  const fresh = agentText(message, "new", replied, bot);
   if (await mentions(message, api)) return { kind: "start", workflow, key, input: input(fresh), tags };
   if (replied === undefined || String(asRecord(replied["from"])?.["id"]) !== bot) return { kind: "ignore" };
   return {
@@ -166,7 +169,7 @@ async function handle(
     key,
     to: messageKey(bot, chat, numberOf(replied["message_id"])),
     words: text,
-    text: `${quoteOf(message, replied, bot, SHORT_QUOTE)}${text}`,
+    text: agentText(message, "continued", replied, bot, SHORT_QUOTE),
     by: `telegram:${person}`,
     tags,
     start: (session, words) => ({ workflow, input: session === undefined ? input(fresh) : input(words, session) }),
@@ -216,16 +219,60 @@ function repliedMessage(message: JsonRecord): JsonRecord | undefined {
   return replied?.["forum_topic_created"] === undefined ? replied : undefined;
 }
 
-/** The message replied to as a quote, or only the part of it that the person marked. */
-function quoteOf(message: JsonRecord, replied: JsonRecord | undefined, bot: string, limit = Infinity): string {
-  if (replied === undefined) return "";
+/**
+ * The message for an agent, which sees nothing of Telegram itself. People cannot fake a part of it: `<` is escaped in all that
+ * they wrote.
+ */
+function agentText(
+  message: JsonRecord,
+  conversation: "new" | "continued",
+  replied: JsonRecord | undefined,
+  bot: string,
+  limit = Infinity,
+): string {
+  const from = asRecord(message["from"]) ?? {};
+  const chat = asRecord(message["chat"]) ?? {};
+  const head = tag("telegram_message", {
+    conversation,
+    from: nameOf(from),
+    username: from["username"],
+    chat: chat["title"],
+    chat_type: chat["type"],
+    sent: timeOf(message),
+    message_id: message["message_id"],
+  });
+  return [head, ...quoteOf(message, replied, bot, limit), "<text>", escaped(textOf(message)), "</text>", "</telegram_message>"].join("\n");
+}
+
+/** The message replied to, or only the part of it that the person marked. */
+function quoteOf(message: JsonRecord, replied: JsonRecord | undefined, bot: string, limit: number): string[] {
+  if (replied === undefined) return [];
   const marked = asRecord(message["quote"])?.["text"];
   const text = typeof marked === "string" ? marked : textOf(replied);
-  if (text === "") return "";
   const author = asRecord(replied["from"]);
-  const whose = String(author?.["id"]) === bot ? "Your earlier message" : `${author === undefined ? "Someone" : nameOf(author)} wrote`;
-  const cut = text.length > limit ? `${text.slice(0, limit)}…` : text;
-  return `${whose}:\n${cut.split("\n").map((line) => `> ${line}`).join("\n")}\n\n`;
+  const head = tag("replies_to", {
+    from: String(author?.["id"]) === bot ? "you" : author === undefined ? "someone" : nameOf(author),
+    sent: timeOf(replied),
+    message_id: replied["message_id"],
+  });
+  return [head, escaped(text.length > limit ? `${text.slice(0, limit)}…` : text), "</replies_to>"];
+}
+
+/** An opening tag with the attributes that Telegram gave. */
+function tag(name: string, attributes: JsonRecord): string {
+  const parts = Object.entries(attributes).flatMap(([key, value]) =>
+    value === undefined || value === null || value === "" ? [] : [` ${key}="${escaped(String(value)).replaceAll('"', "&quot;").replace(/\s+/g, " ")}"`]);
+  return `<${name}${parts.join("")}>`;
+}
+
+function escaped(text: string): string {
+  return text.replaceAll("<", "&lt;");
+}
+
+/** Telegram counts in seconds. */
+function timeOf(message: JsonRecord): string | undefined {
+  const date = message["date"];
+  return typeof date === "number" && date > 0 ? new Date(date * 1_000).toISOString().replace(".000Z", "Z") : undefined;
 }
 
 /** Whether the message mentions the bot: by its name, or as a user without one. */

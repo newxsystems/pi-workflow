@@ -8,7 +8,7 @@ import { SUPERVISOR_PROMPT } from "./config.ts";
 import { supervisorMinutes, supervisorModel, supervisorThinking, supervisorTurns } from "./settings.ts";
 import { findLeads, readLead } from "./supervisor-tools.ts";
 
-const Answer = obj({ text: str({ description: "Your whole answer, as the person will read it" }) });
+const Answer = obj({ text: str({ description: "Your whole answer: this is what gets posted in Telegram, as a reply to the message" }) });
 
 const variable = (name: string): string => (process.env[name] ?? "").trim();
 
@@ -46,7 +46,7 @@ export function supervisor(): Supervisor {
         const answer = await ctx.agent("answer", {
           agent: message.agent ?? "supervisor",
           session: "chat",
-          prompt: `${message.by}: ${message.text}`,
+          prompt: message.text,
           schema: Answer,
           timeoutMs,
           ...(message.session === undefined ? {} : { continues: message.session }),
