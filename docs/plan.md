@@ -391,6 +391,8 @@ has a workspace with a browser.
 
 **11. ME5 Mini apps** — `docs/tasks/me5-mini-apps.md`. An agent can answer with a page of its own, which reads live data and sends data back.
 
+**12. ME6 Cleanup** — `docs/tasks/me6-cleanup.md`. Old workspaces and pages are removed once a day.
+
 ### M7 Port `crm-research`
 
 It acts on a real system (CRM rows). It starts only after the owner says so, and runs against test data first.

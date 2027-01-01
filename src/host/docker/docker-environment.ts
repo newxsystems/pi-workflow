@@ -508,6 +508,27 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
     }
   });
 
+  /** Removes the workspaces of runs that ended more than `keepDays` ago. */
+  const removeOldVolumes = async (host: EnvironmentView): Promise<void> => {
+    const now = Date.now();
+    for (const name of await listNames(
+      ["volume", "ls", "--filter", `label=${MANAGED}=${MANAGED_VALUE}`, "--filter", `label=${DATABASE}=${databaseId}`, "--format", "{{.Name}}"],
+    )) {
+      const volume = await inspectVolume(name);
+      if (volume === undefined) continue;
+      // The pi-env volumes are not workspace data: the cleanup at open decides about them.
+      if (volume.labels[PI_ENV_HASH_LABEL] !== undefined) continue;
+      const executionId = executionIdOf(volume.labels);
+      if (executionId !== undefined && await host.executionLive(executionId)) continue;
+      const endedAt = executionId === undefined ? undefined : await host.executionEndedAt(executionId);
+      if (endedAt !== undefined && now - endedAt < resolved.keepDays * KEEP_MS_PER_DAY) continue;
+      const result = await runDocker(["volume", "rm", name]);
+      if (result.code !== 0) report(new Error(`Could not remove volume ${name}: ${result.stderr.trim()}`));
+    }
+  };
+
+  let cleaner: NodeJS.Timeout | undefined;
+
   const cleanupAtOpen = async (): Promise<void> => {
     if (view === undefined) return;
     try {
@@ -535,21 +556,7 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
         const result = await runDocker(["network", "rm", name]);
         if (result.code !== 0) report(new Error(`Could not remove network ${name}: ${result.stderr.trim()}`));
       }
-      const now = Date.now();
-      for (const name of await listNames(
-        ["volume", "ls", "--filter", `label=${MANAGED}=${MANAGED_VALUE}`, "--filter", `label=${DATABASE}=${databaseId}`, "--format", "{{.Name}}"],
-      )) {
-        const volume = await inspectVolume(name);
-        if (volume === undefined) continue;
-        // The pi-env volumes are not workspace data: their own pass below decides about them.
-        if (volume.labels[PI_ENV_HASH_LABEL] !== undefined) continue;
-        const executionId = executionIdOf(volume.labels);
-        if (executionId !== undefined && await view.executionLive(executionId)) continue;
-        const endedAt = executionId === undefined ? undefined : await view.executionEndedAt(executionId);
-        if (endedAt !== undefined && now - endedAt < resolved.keepDays * KEEP_MS_PER_DAY) continue;
-        const result = await runDocker(["volume", "rm", name]);
-        if (result.code !== 0) report(new Error(`Could not remove volume ${name}: ${result.stderr.trim()}`));
-      }
+      await removeOldVolumes(view);
       // A pi-env volume of a binary this host no longer has, used by no container, only wastes space.
       const current = await currentPiEnvVolumes();
       for (const name of await listNames(
@@ -656,6 +663,8 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
       view = openView;
       databaseId = openView.databaseId;
       await cleanupAtOpen();
+      cleaner = setInterval(() => void removeOldVolumes(openView).catch(report), KEEP_MS_PER_DAY);
+      cleaner.unref();
     },
     released(executionId) {
       dropExecution(executionId);
@@ -664,6 +673,7 @@ export function dockerEnvironment(options: DockerEnvironmentOptions): Environmen
     rest: stopResting,
     async close() {
       closed = true;
+      clearInterval(cleaner);
       for (const connection of connections.values()) connection.close();
       connections.clear();
       connectionExecutions.clear();

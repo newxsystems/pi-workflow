@@ -15,5 +15,5 @@ Built on ME4.
 5. **When to build one**: the description of the field and the supervisor's prompt say that text is the normal answer, then `ask`, then a file.
 6. The supervisor is version 4. Old conversations are not carried over (owner: this is still a trial).
 
-Known limits: pages stay in the database for good. Browsers have no rule against WebRTC, so the page loses it by script, and nested frames are removed; a page made to get
+Known limits: pages go after 30 days (ME6). Browsers have no rule against WebRTC, so the page loses it by script, and nested frames are removed; a page made to get
 around that could still send out what it reads. The agent that wrote it has `bash` with internet and the same tools, so this gives it nothing new. Two presses on a page are two messages, unless the page prevents it.

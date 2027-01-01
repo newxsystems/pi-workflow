@@ -2,7 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { BACKGROUND_CONTEXT, withAbortSignal, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { defineDocFamily, type ConversationId, type Harness, type ToolExecutionApi } from "@earendil-works/pi-durable";
+import { defineDocFamily, type ConversationId, type Cursor, type Harness, type Storage, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { obj, str } from "@earendil-works/pi-schema";
 import type { AgentDefinition } from "./agents.ts";
@@ -12,6 +12,9 @@ import { schemaProblem } from "./schema.ts";
 import { SessionDoc } from "./session-doc.ts";
 
 const MAX_PAGE_BYTES = 1024 * 1024;
+const KEEP_MS = 30 * 24 * 60 * 60_000;
+/** Mini apps began on this day, and the first ones have no time. */
+const FIRST_SENT = Date.UTC(2027, 0, 1);
 /** Below the time that a webhook has for its answer. */
 const READ_TIMEOUT_MS = 8_000;
 
@@ -42,6 +45,8 @@ export type MiniAppState = {
   conversationId: ConversationId | null;
   /** The tags of the run that sent it, which say where it was asked for. */
   tags: Record<string, string>;
+  /** When it was sent. */
+  at?: number;
 };
 
 const MiniAppDoc = defineDocFamily<MiniAppState, MiniAppState>({
@@ -67,18 +72,33 @@ export type MiniApps = {
 
 export type MiniAppStore = MiniApps & {
   /** Stores a page and returns its ID, which nobody can guess. */
-  save(app: MiniAppState): Promise<string>;
+  save(app: Omit<MiniAppState, "at">): Promise<string>;
+  /** Deletes the pages sent more than 30 days ago. */
+  prune(): Promise<void>;
 };
 
-export function miniAppStore(harness: Harness, agents: ReadonlyMap<string, AgentDefinition>): MiniAppStore {
+export function miniAppStore(harness: Harness, storage: Storage, agents: ReadonlyMap<string, AgentDefinition>): MiniAppStore {
   const open = (id: string): Promise<Readonly<MiniAppState> | undefined> => harness.snapshot(MiniAppDoc, id, BACKGROUND_CONTEXT);
   return {
     open,
     async save(app) {
       if (Buffer.byteLength(app.html) > MAX_PAGE_BYTES) throw new Error(`A mini app has at most ${MAX_PAGE_BYTES} bytes`);
       const id = randomBytes(16).toString("hex");
-      await harness.commit(async (tx) => void await tx.doc(MiniAppDoc, id, structuredClone(app)), BACKGROUND_CONTEXT);
+      await harness.commit(async (tx) => void await tx.doc(MiniAppDoc, id, { ...structuredClone(app), at: Date.now() }), BACKGROUND_CONTEXT);
       return id;
+    },
+    async prune() {
+      let cursor: Cursor | undefined;
+      do {
+        const query = { scope: { kind: "session" }, at: "current", kind: MiniAppDoc.definition.kind } as const;
+        const page = await storage.scanDocuments(query, 100, cursor, BACKGROUND_CONTEXT);
+        for (const { key } of page.items) {
+          const app = key === undefined ? undefined : await open(key);
+          if (key === undefined || app === undefined || Date.now() - (app.at ?? FIRST_SENT) < KEEP_MS) continue;
+          await harness.commit((tx) => tx.retireDoc(MiniAppDoc, key), BACKGROUND_CONTEXT);
+        }
+        cursor = page.next;
+      } while (cursor !== undefined);
     },
     async read(id, name, input) {
       const conversationId = (await open(id))?.conversationId;

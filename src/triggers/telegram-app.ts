@@ -47,7 +47,7 @@ async function handle(request: WebhookCall, apps: MiniApps, options: TelegramApp
   // Access comes first, as for messages.
   if (visitor === undefined || !options.allow.has(visitor.person)) return refuse(403, "You may not use this bot");
   const app = visitor.app === "" ? undefined : await apps.open(visitor.app);
-  if (app === undefined) return refuse(404, "Open a page with the button under a message of the bot");
+  if (app === undefined) return refuse(404, visitor.app === "" ? "Open a page with the button under a message of the bot" : "This page is no longer there. Ask the bot for a new one.");
   const body = asRecord(request.json) ?? {};
   if (body["do"] === "open") return json(200, { html: app.html, title: app.title });
   if (body["do"] === "read") {

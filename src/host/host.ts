@@ -16,7 +16,8 @@ import {
   type Report,
   type TaskId,
 } from "@earendil-works/pi-durable";
-import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
+import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { AgentStep } from "../engine/agent-step.ts";
 import { AnswerExtension, InvalidFinishTask } from "../engine/answer.ts";
 import {
@@ -69,10 +70,12 @@ import { checkSnapshots, createSnapshots } from "./snapshots.ts";
 import { createSnapshotRetention, type SnapshotAdmin } from "./snapshot-retention.ts";
 import { ProcessLock } from "./lock.ts";
 import type { McpServerState } from "./mcp/manager.ts";
+import { oldImagesPruner } from "./old-images.ts";
 import { buildMcpRuntime, type McpOptions, type McpRuntime } from "./mcp/runtime.ts";
 
 /** How long a conversation is quiet before its containers stop: quick replies find the browser as it was. */
 const REST_AFTER_MS = 5 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
 
 /** A failure of host code that is not a Durable task: the HTTP server, a webhook, or a schedule's poll. */
 export type HostFailure =
@@ -168,7 +171,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
   const alive = new HostAlive(options.database, now);
   // A fresh id names this open of the database; no durable input holds it beyond the host limits document.
   const hostId = randomUUID();
-  let storage: Awaited<ReturnType<typeof openNodeSqliteStorage>> | undefined;
+  let storage: SqliteStorage | undefined;
   let harness: Harness | undefined;
   let indexer: Indexer | undefined;
   let settings: OpenSettings | undefined;
@@ -186,7 +189,8 @@ export async function openHost(options: HostOptions): Promise<Host> {
     else options.onReport({ kind: "schedule_error", name: where.name, error });
   };
   try {
-    storage = await openNodeSqliteStorage(options.database);
+    const sqlite = await openNodeSqliteDatabase(options.database);
+    storage = await SqliteStorage.open(sqlite);
     for (const [kind, definition] of Object.entries(options.environments ?? {})) {
       if (kind !== definition.kind) {
         throw new Error(`Environment "${kind}" declares kind "${definition.kind}"`);
@@ -320,6 +324,7 @@ export async function openHost(options: HostOptions): Promise<Host> {
     const openStorage = storage;
     const executionRests = async (executionId: number): Promise<boolean> =>
       (await runs.get(executionId as RunId))?.idle === true; // execution IDs are top-level run task IDs
+    let closed = false;
     const restTimers = new Map<number, NodeJS.Timeout>();
     /** Ends what runs in the environments of an execution that still rests. */
     const restExecution = async (executionId: number): Promise<void> => {
@@ -382,7 +387,10 @@ export async function openHost(options: HostOptions): Promise<Host> {
     const definitions = new Map<string, ScheduleDefinition>();
     for (const schedule of schedules) definitions.set(schedule.name, schedule);
     const scheduleControl = createSchedules({ harness: openHarness, definitions, now });
-    const miniApps = miniAppStore(openHarness, agents);
+    const miniApps = miniAppStore(openHarness, openStorage, agents);
+    const pruneMiniApps = (): void => void miniApps.prune().catch((error: unknown) => {
+      if (!closed) report(error, { kind: "http" });
+    });
     installAgentHost(hostId, {
       definitions: agents,
       defaultModel: options.defaultModel,
@@ -447,7 +455,13 @@ export async function openHost(options: HostOptions): Promise<Host> {
     // The index is built in the background; opening does not wait for it before runs resume.
     retention?.start();
     harness.resume();
-    let closed = false;
+    pruneMiniApps();
+    const miniAppPruner = setInterval(pruneMiniApps, DAY_MS);
+    miniAppPruner.unref();
+    const oldImages = oldImagesPruner(sqlite, openHarness, now, (error) => {
+      if (!closed) report(error, { kind: "http" });
+    });
+    oldImages.start();
     return {
       runs,
       schedules: scheduleControl,
@@ -500,7 +514,9 @@ export async function openHost(options: HostOptions): Promise<Host> {
       async close() {
         if (closed) return;
         closed = true;
+        clearInterval(miniAppPruner);
         for (const timer of restTimers.values()) clearTimeout(timer);
+        await oldImages.close();
         try {
           // The daily prune timer stops and a pending catalog copy is written, then the index stops writing.
           await retention?.close();

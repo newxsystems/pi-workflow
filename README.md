@@ -386,7 +386,7 @@ await ctx.send("reply", { via: bot, text: answer.text, session: "chat", ...(answ
 The page is one HTML file without internet, in a frame without cookies or access to this server. It has `window.app`: `send(data)` gives data back as the
 person's next message, and `read(tool, input)` runs a tool that the agent's definition lists in `miniAppTools`; list only tools that read. Serve
 `bot.appWebhooks` next to `bot.webhook`, and give BotFather `https://<your domain><webhook path>/app` as the address of the bot's main Mini App. Only people
-in `allow` can open a page. See example 32.
+in `allow` can open a page, for 30 days. See example 32.
 
 An agent sees nothing of Telegram itself, so `message.text`, and every reply that joins it at work, is the message with its details:
 
