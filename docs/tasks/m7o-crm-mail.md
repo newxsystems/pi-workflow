@@ -58,4 +58,5 @@ those of people in `allow`. The CRM sets it, so the group for mail is for readin
 On when `NIGHTMAIL_API_KEY` is set; then `NIGHTMAIL_INBOX`, `NIGHTMAIL_WEBHOOK_SECRET`, `TYPESAFE_API_KEY`, the Telegram variables and
 `TELEGRAM_MAIL_HOME` are needed. Missing folders are created and subscribed, or mail programs do not show them.
 
-Measured before the code on 95 real and 32 made-up messages: 27 of 27 answers of people reached the agent, 4 of 100 automatic ones did too.
+Measured on 95 real and 50 made-up messages, three times: 37 of 37 answers of people reached the agent, and 4 or 5 of 108 automatic ones did too.
+The live test of 2027-01-02 had filed a person's bare thank-you as a confirmation; the wording of both kinds was changed for it and measured again.
