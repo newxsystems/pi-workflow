@@ -32,3 +32,7 @@ if (!Number.isInteger(port) || port < 0 || port > 65_535) {
 export const PORT = port;
 
 export const ASSISTANT_PROMPT = await readFile(new URL("assistant.md", PROMPT_DIR), "utf8");
+
+/** Host-only SSH key and known_hosts paths; never mounted into the agent's Docker workspace. */
+export const SSH_KEY_PATH = (process.env["SSH_KEY_PATH"] ?? "").trim() || join(DATA_DIR, "ssh", "id_air");
+export const SSH_KNOWN_HOSTS = (process.env["SSH_KNOWN_HOSTS"] ?? "").trim() || join(DATA_DIR, "ssh", "known_hosts");

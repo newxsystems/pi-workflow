@@ -6,6 +6,7 @@ import {
 } from "../../src/index.ts";
 import { ASSISTANT_PROMPT, CHAT_ENV } from "./config.ts";
 import { assistantIdleHours, assistantMinutes, assistantModel, assistantThinking, assistantTurns } from "./settings.ts";
+import { sshExec, sshListServers } from "./ssh/tools.ts";
 
 const Answer = obj({
   text: str({ minLength: 1, description: "Your whole answer: this is what gets posted in Telegram, as a reply to the message" }),
@@ -134,6 +135,7 @@ export function assistant(): Assistant {
       manageTools.pauseRun, manageTools.resumeRun, manageTools.cancelRun, manageTools.retryRun,
       manageTools.listSchedules, manageTools.pauseSchedule, manageTools.resumeSchedule,
       manageTools.listSettings, manageTools.changeSetting, manageTools.undoSetting, manageTools.measureSetting, manageTools.measureWork,
+      sshListServers, sshExec,
       bot.sendMessage, bot.ask,
     ],
     environmentTools: ["read", "write", "edit", "bash"],
@@ -142,6 +144,7 @@ export function assistant(): Assistant {
     miniAppTools: [
       manageTools.listWorkflows, manageTools.listRuns, manageTools.readRun, manageTools.readSession,
       manageTools.listSchedules, manageTools.listSettings, manageTools.measureSetting, manageTools.measureWork,
+      sshListServers,
     ],
     reminders: true,
     maxTurns: assistantTurns,

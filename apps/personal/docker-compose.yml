@@ -48,6 +48,9 @@ services:
       # Google Calendar MCP (docs/guides/personal.md); defaults live in personal_data so refreshed tokens persist.
       GOOGLE_OAUTH_CREDENTIALS: ${GOOGLE_OAUTH_CREDENTIALS:-/app/data/google-calendar-oauth.keys.json}
       GOOGLE_CALENDAR_MCP_TOKEN_PATH: ${GOOGLE_CALENDAR_MCP_TOKEN_PATH:-/app/data/google-calendar-tokens.json}
+      # SSH access to allowlisted servers (docs/guides/personal.md); key and known_hosts persist in personal_data.
+      SSH_KEY_PATH: ${SSH_KEY_PATH:-/app/data/ssh/id_air}
+      SSH_KNOWN_HOSTS: ${SSH_KNOWN_HOSTS:-/app/data/ssh/known_hosts}
     networks:
       - dokploy-network
 

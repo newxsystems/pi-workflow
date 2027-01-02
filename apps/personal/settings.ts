@@ -1,6 +1,6 @@
 // The personal app's settings: changed while the host runs via CLI or HTTP. Environment variables provide defaults.
 import "./env.ts";
-import { int, str } from "@earendil-works/pi-schema";
+import { arr, int, obj, opt, str, type Static } from "@earendil-works/pi-schema";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { defineSetting, ThinkingLevel, type Setting } from "../../src/index.ts";
 
@@ -31,14 +31,38 @@ export const assistantIdleHours = count(
   "assistant.idle-hours", "Hours without a message after which a conversation's run ends; a later reply goes on in a new one", 24, 7 * 24,
 );
 
+/** One allowlisted SSH server; host and user cannot start with "-" so they can never be parsed as ssh flags. */
+export const SshServer = obj({
+  name: str({ minLength: 1, maxLength: 40, pattern: "^[a-z0-9][a-z0-9._-]*$" }),
+  host: str({ minLength: 1, maxLength: 253, pattern: "^[a-zA-Z0-9:][a-zA-Z0-9._:-]*$" }),
+  user: str({ minLength: 1, maxLength: 64, pattern: "^[a-zA-Z0-9_][a-zA-Z0-9._-]*$" }),
+  port: opt(int({ minimum: 1, maximum: 65_535 })),
+  description: opt(str({ maxLength: 200 })),
+});
+export type SshServer = Static<typeof SshServer>;
+
+export const sshServers = defineSetting({
+  name: "ssh.servers",
+  description: "Allowlisted servers the assistant may SSH into (people-only; JSON array of {name, host, user, port?, description?})",
+  schema: arr(SshServer, { maxItems: 50 }),
+  default: envJson<SshServer[]>("SSH_SERVERS", []),
+});
+
 export const SETTINGS: readonly Setting[] = [
   assistantModel,
   assistantThinking,
   assistantTurns,
   assistantMinutes,
   assistantIdleHours,
+  sshServers,
 ];
 
 function env(name: string, fallback: string): string {
   return (process.env[name] ?? "").trim() || fallback;
+}
+
+function envJson<T>(name: string, fallback: T): T {
+  const raw = (process.env[name] ?? "").trim();
+  if (raw === "") return fallback;
+  return JSON.parse(raw) as T; // validated against the setting schema when the host opens
 }

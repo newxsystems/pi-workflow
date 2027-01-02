@@ -75,3 +75,25 @@ tsconfig.json
 
    (Locally, place both files in `data/google-calendar-oauth.keys.json` and `data/google-calendar-tokens.json`, or set `GOOGLE_OAUTH_CREDENTIALS` and `GOOGLE_CALENDAR_MCP_TOKEN_PATH`.)
 
+## SSH
+
+The assistant can run commands on allowlisted servers through host-only `ssh_list_servers` and `ssh_exec` tools. The private key never enters the
+agent's `/workspace` container.
+
+1. Copy your private key (`id_air`) into the `personal` container's persistent `/app/data/ssh/` folder:
+
+   ```sh
+   docker exec <personal-container> mkdir -p /app/data/ssh
+   docker cp ~/.ssh/id_air <personal-container>:/app/data/ssh/id_air
+   docker exec <personal-container> sh -c "chmod 700 /app/data/ssh && chmod 600 /app/data/ssh/id_air"
+   ```
+
+2. Set the allowlisted servers live (no redeploy needed; people-only setting so the agent cannot add hosts itself):
+
+   ```sh
+   docker exec <personal-container> node src/cli.ts settings set ssh.servers \
+     '[{"name":"hetzner","host":"1.2.3.4","user":"root","port":22,"description":"Main server"}]' \
+     --url http://127.0.0.1:8793
+   ```
+
+
