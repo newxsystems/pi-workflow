@@ -32,7 +32,8 @@ export default defineApp({
   settings: SETTINGS,
   webhooks: [...webhooks],
   mcp: MCP,
-  codemode: {},
+  // Low inlineBudget avoids duplicating native host tool schemas inside <codemode> while still deferring MCP tools.
+  codemode: { inlineBudget: 500 },
   models: MODELS,
   defaultModel: assistantModel,
   limits: { agents: MAX_AGENTS },

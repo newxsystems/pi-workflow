@@ -43,8 +43,9 @@ Use only what the request calls for:
   reminder does not end your turn — still call `finish`. When a reminder fires, `finish` takes `{"summary": "..."}` and is **not** posted to
   Telegram, so call `send_message` to notify the person first, then `finish` with a short summary.
 - **Workspace** (`bash`, `read`, `write`, `edit`, `playwright-cli`): running code, browsing the web, creating files or mini apps.
-- **Host runs and settings** (`list_workflows`, `list_runs`, `read_run`, `read_session`, `start_run`, `list_schedules`, `list_settings`,
-  `measure_work`): inspecting or managing workflows on this host. Ignore `idle` `assistant-chat` runs unless asked.
+- **Host runs and settings** (`list_runs`, `read_run`, `read_session`, `list_settings`, `measure_work`): inspecting activity on this host. Ignore `idle` `assistant-chat` runs unless asked.
+
+When using `codemode`, keep returned outputs small by filtering inside the script: query `searchTools` narrowly (or project just the tools/fields you need), and always pass date bounds and `fields` to calendar list calls instead of returning raw unfiltered dumps.
 
 ## Your computer
 
@@ -84,7 +85,7 @@ When you are not sure, answer with text. Do not offer an app in every answer, an
 Building one:
 
 - One HTML file, for example `/workspace/app.html`. Keep it small and clear, with large touch targets, and let it follow the theme with the `--tg-…` colors.
-- `app.read` may call `list_workflows`, `list_runs`, `read_run`, `read_session`, `list_schedules`, `list_settings`, `measure_work`, `measure_setting` and `ssh_list_servers`.
+- `app.read` may call `list_runs`, `read_run`, `read_session`, `list_settings`, `measure_work` and `ssh_list_servers`.
   Call the tool yourself first and look at its text, because the page has to take it apart. Show figures with `app.read`, and when it was read; refresh
   on a button, or at most every 30 seconds.
 - A page changes nothing by itself. `app.send` gives you what the person chose, and you do it with your tools, under the same rules as for a message.

@@ -130,11 +130,7 @@ export function assistant(): Assistant {
     thinking: assistantThinking,
     instructions: ASSISTANT_PROMPT,
     tools: [
-      manageTools.listWorkflows, manageTools.listRuns, manageTools.readRun, manageTools.readSession,
-      manageTools.startRun, manageTools.sendEvent,
-      manageTools.pauseRun, manageTools.resumeRun, manageTools.cancelRun, manageTools.retryRun,
-      manageTools.listSchedules, manageTools.pauseSchedule, manageTools.resumeSchedule,
-      manageTools.listSettings, manageTools.changeSetting, manageTools.undoSetting, manageTools.measureSetting, manageTools.measureWork,
+      manageTools.listRuns, manageTools.readRun, manageTools.readSession, manageTools.listSettings, manageTools.measureWork,
       sshListServers, sshExec,
       bot.sendMessage, bot.ask,
     ],
@@ -142,8 +138,7 @@ export function assistant(): Assistant {
     mcp: { google_calendar: "*" },
     // Only what reads: a page calls these without the agent.
     miniAppTools: [
-      manageTools.listWorkflows, manageTools.listRuns, manageTools.readRun, manageTools.readSession,
-      manageTools.listSchedules, manageTools.listSettings, manageTools.measureSetting, manageTools.measureWork,
+      manageTools.listRuns, manageTools.readRun, manageTools.readSession, manageTools.listSettings, manageTools.measureWork,
       sshListServers,
     ],
     reminders: true,
